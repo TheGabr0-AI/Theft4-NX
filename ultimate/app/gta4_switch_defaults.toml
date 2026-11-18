@@ -41,7 +41,27 @@ blur_renut_target_bias_rgb = false
 # reference of every lighting fix since U12). The clamp's pipelines are stable (no draw had it in one frame and not the
 # next: every one of the 223 clamped pipelines exists only with it), so the disc came from the clamp acting on the
 # light's own output values, not from a key that flapped. Only GTA IV's toml: the other games keep the base's default.
-dishonored_renut_clamp_7e3 = false
+# U19 (2026-11-19, section 2.29): the clamp back ON, except for additive lights. With it off everywhere (MAX-B A, L, V0)
+# the windows of the taxi office and garage went black in 2 of 3 captures 120 ms apart (U17-A and MAX-A P, clamp on:
+# never): the clamp also turns NaN into 0, as the Xenos stores a 7e3 target, and the alpha-blended glass (166 of the 223
+# clamped pipelines blend SRC_ALPHA / INV_SRC_ALPHA) produces NaN there. The lamp's disc came from the clamp on its
+# additive lights: all seven candidate pixel shaders blend ONE/ONE. gta4_renut_clamp_7e3_skip_additive keeps the clamp
+# off on a colour ONE/ONE/ADD target only: each class of pipeline as a console run already showed it right (the lights
+# as MAX-A L3 / MAX-B, everything else as U17 / MAX-A). Rollback: gta4_renut_clamp_7e3_skip_additive = false (MAX-A) or
+# dishonored_renut_clamp_7e3 = false (MAX-B) in gta4.toml.
+dishonored_renut_clamp_7e3 = true
+gta4_renut_clamp_7e3_skip_additive = true
+# U18 MAX-B: port 161's vertex texture barrier ON for GTA IV (the base ships it off: a fix from fnxf_xiii, whose flare
+# blinked). deko3d's Fragments barrier of a texture made readable does not hold vertex work back; 124 of GTA IV's 666
+# vertex shaders sample textures, 34 of them in the U18 MAX-A runs, some with five depth taps around a point (the lights'
+# visibility test, e.g. vs_44297F746E7C4B27). Small lights outside (a door lamp, neon) switched on and off between
+# frames 120 ms apart with the camera still (run L3, 141 s). A HYPOTHESIS for that blinking, to be checked by the MAX-B
+# run: a draw whose vertex shader samples textures waits for the GPU's earlier writes (a Primitives barrier, only after
+# a write since the last one). Rollback: banjo_deko3d_vertex_texture_barrier = false in gta4.toml.
+# U19 (section 2.29): MAX-B L (on) against V0 (off): 9,684 against 3,861 Primitives barriers in ~210 s, the GPU's ms a
+# frame the same; the glass blinked black in both (not this). The outside lights' blinking was not in view (daylight):
+# still a hypothesis, kept on (no measured cost).
+banjo_deko3d_vertex_texture_barrier = true
 
 # The base's Switch choices for its renderer (katamari_switch_defaults.toml), game-agnostic: the display-synchronised
 # frame limiter. The frame rate cap itself (frame_cap) is the player's option, gta4.toml.

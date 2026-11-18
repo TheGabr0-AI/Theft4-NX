@@ -40,7 +40,15 @@ enum Stage : uint32_t {
   kStageCount
 };
 
-bool On();  // blur_renut_diag_stage_census (banjo_renut_tuning.cpp), read once
+// blur_renut_diag_stage_census (banjo_renut_tuning.cpp), read once. Theft4-NX (U19): tested inline, the key latched in
+// g_on_state (-1: not read yet): the out-of-line call and its static's guard were 1.9 % of the render thread's samples
+// in the street (console run MAX-B A), each Scope asking once.
+extern std::atomic<int8_t> g_on_state;
+bool OnSlow();
+inline bool On() {
+  const int8_t s = g_on_state.load(std::memory_order_relaxed);
+  return s >= 0 ? s != 0 : OnSlow();
+}
 
 struct Acc {
   std::atomic<uint64_t> ticks{0};

@@ -56,6 +56,14 @@ if (-not (Select-String -Path (Join-Path $Logs "post_codegen.log") -Pattern "opt
 }
 Write-Host ("regenerate: post_codegen done in {0:N0} s" -f ((Get-Date) - $t1).TotalSeconds)
 
+# Theft4-NX (U19, docs/switch-port/20 section 2.29): GTA IV's hand-written audio natives, written from the localized
+# copies just generated (app/generated/hot/n_828C2D28.h, n_828C6740.h, n_828C5A58.h) into app/src/cpu/hot/*.inc, which
+# banjo_hand_natives.h includes. Game code like generated/: never committed (.gitignore), made here from the game.
+foreach ($native in "biquad", "reverb", "limiter") {
+    & $env:THEFT4_PYTHON -I (Join-Path $PSScriptRoot "gen_${native}_native.py")
+    if ($LASTEXITCODE -ne 0) { throw "gen_${native}_native.py failed" }
+}
+
 & $env:THEFT4_PYTHON (Join-Path $PSScriptRoot "generation_manifest.py") --ultimate $Ult --logs $Logs --out $Manifest
 if ($LASTEXITCODE -ne 0) { throw "generation_manifest.py failed" }
 Write-Host "regenerate: done"

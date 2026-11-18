@@ -5,6 +5,7 @@
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/gpu/render/smaa.h"
+#include "renut_engine/gpu/render/clamp7e3_rule.h"  // Theft4-NX (U19): gta4_renut_clamp_7e3_skip_additive
 #include "renut_engine/gpu/render/ui_scale.h"  // banjo-nx (2026-10-21, internal resolution)  // banjo-nx (2026-10-21): banjo_renut_smaa
 
 #include <algorithm>
@@ -7716,7 +7717,8 @@ static_assert(sizeof(SasrtSpecWords::w) == sizeof(PipelineKey::sasrt_words));
 [[gnu::always_inline]] inline SasrtSpecWords SasrtSpecWordsOf(const SharedConstants &sc, const ShaderCacheEntry *vs_entry,
                                                               const ShaderCacheEntry *ps_entry,
                                                               const FloatConstants *vsc = nullptr,
-                                                              const Targets *targets = nullptr) {
+                                                              const Targets *targets = nullptr,
+                                                              const u32 *blend_control = nullptr) {
   SasrtSpecWords s{};
   if (!IsDeko3D())
     return s;
@@ -7728,11 +7730,13 @@ static_assert(sizeof(SasrtSpecWords::w) == sizeof(PipelineKey::sasrt_words));
   // its highlights far above 31.875 (a washed-out frame). With a bias the Xenos clamps the biased value, which Renut
   // scales only at the resolve: left unclamped, as dishonored-nx does. In the spec words, not the key's reserved bits
   // (all of them taken), so the fast paths' word compares see it.
+  // Theft4-NX (U19, gta4_renut_clamp_7e3_skip_additive; render/clamp7e3_rule.h): not on a target the draw blends
+  // ONE/ONE/ADD. blend_control: FastRenderState's words 0-3 or the key's, the same RB_BLENDCONTROL words MakeKey reads.
   if (ps_entry && targets && banjo::renut_gpu::Clamp7e3On()) {
+    const bool skip_additive = banjo::renut_gpu::Clamp7e3SkipAdditiveOn();
     for (u32 i = 0; i < targets->color_count && i < 4; ++i) {
       const HostSurface *c = targets->colors[i];
-      if (c && (((c->color_info_word >> 16) & 0xFu) == 3u || ((c->color_info_word >> 16) & 0xFu) == 12u) &&
-          ((c->color_info_word >> 20) & 0x3Fu) == 0u)
+      if (c && clamp7e3::ClampTarget(c->color_info_word, blend_control, i, skip_additive))
         s.w[7] |= 0x10000000u << i;
     }
   }
@@ -11696,7 +11700,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // mesh: a new address at 69 % of the shadow draws) keeps the key and the pipeline; compared with the key's own.
   const u32 plain_fetches = SasrtPlainFetchMask(sc, ps_entry, vs->entry);  // sasrt-nx (2026-11-08); vivapinata-nx: vs
   const u32 clip_bit = SasrtClipBit(sc);  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
-  const SasrtSpecWords spec_words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets);  // sasrt-nx (third round)
+  const SasrtSpecWords spec_words =
+      SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, f.rs);  // sasrt-nx (third round); f.rs[0-3]: blend
   const bool key_inputs = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
                           std::memcmp(f.kp->sasrt_words, spec_words.w, sizeof(spec_words.w)) != 0 ||  // sasrt-nx
                           misc != f.key_misc || f.prebuild_epoch != prebuild_epoch ||
@@ -13776,7 +13781,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   }
   key.reserved = (key.reserved & ~8u) | SasrtClipBit(sc);  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
   {  // sasrt-nx (2026-11-08, the third round: SasrtSpecWordsOf)
-    const SasrtSpecWords words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets);
+    const SasrtSpecWords words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, key.blend_control);
     std::memcpy(key.sasrt_words, words.w, sizeof(words.w));
   }
   if (reuse_on) {

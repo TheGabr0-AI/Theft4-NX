@@ -2108,6 +2108,106 @@ riconfigurare oggi rilancerebbe proprio quel passo).
 scarsa del sistema (non un errore della build) a 166/407, senza errori di compilazione fino lì; gli oggetti restano e la build
 riprende incrementale. Nessuna NRO MAX-B ancora: il pacchetto `u18max-b` (run L, A, V0 in quest'ordine) si prepara dopo.
 
+### 2.29 MAX-B letto sulla console; la regola del clamp 7e3 per modo di miscela; U19 (2026-11-18/19)
+
+**Build MAX-B finita (2026-11-18 sera).** Ripresa incrementale dagli oggetti esistenti (246 passi: i 242 rimasti + 4 per lo
+stamp `fe59f5d93e6f-dirty+u18max-b`), 1 job, avviata **fuori dall'albero dei processi di Claude Code** (WMI,
+`out/u18max-b/resume_switch.ps1`, ora `tools/ultimate/run_detached.ps1`, con un watchdog della memoria): `cc1plus` al massimo 2,25 GB, commit disponibile mai sotto
+7,5 GB. Le due fermate a 166/407 non erano memoria esaurita (il log finisce sulla riga di comando di
+`masseffect_native_draws.cpp`, nessun messaggio di GCC): il processo veniva ucciso da fuori.
+`CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP` era vuota nelle shell dello strumento. Il file di paging del PC è di 1 GB
+(limite di commit 16,9 GB). NRO `7ddd3988…`, 67.758.277 byte; pacchetti `out/console-runs/u18max-b-{A,L,V0}` (stessa NRO,
+`gta4.toml` diversi).
+
+**Identità e configurazioni (dimostrate, non presunte).** In A, L e V0 il log dice `build fe59f5d93e6f-dirty+u18max-b`
+(riga 58) e i clock sono quelli standard (CPU 1020, GPU 460,8, memoria 1331,2 MHz; `[apm]` e ogni blocco del profilo).
+- *Il toml della run è caricato:* A `Una captura cada 5 s (maximo 80)`, una cattura ogni 5 s; L e V0 `cada 2 s (maximo 70)`
+  e raffiche da 3 (`banjo_captura_rafaga`).
+- *Il clamp 7e3 è davvero spento per i draw:* le 4 righe `[7e3] a pipeline with the 7e3 clamp (constant 990 = 1)` di
+  ogni log vengono dal **precaricamento** delle chiavi di `pipeline_list.bin` (chiavi complete registrate quando il clamp
+  era acceso, ricostruite all'avvio), non dai draw. Prova (`tools/ultimate/run_analysis/clamp_twins.py`): le varianti nuove di
+  ogni run col clamp spento sono le gemelle senza `990` di pipeline col clamp: MAX-A L3 89 su 89, MAX-B A 38 su 39,
+  L 13 su 21, V0 6 su 6. Anche MAX-A L3 lo aveva davvero spento.
+- *La barriera dei vertex shader:* barriere Primitives nella riga `[renut] deko3d` (la barriera della porta 161 è una
+  Primitives): L 9.684 e A 14.672 contro V0 3.861 in ~210-260 s (MAX-A L3, senza la porta: 3.471). Accesa in L e A, spenta
+  in V0.
+
+**Misure (`tools/ultimate/u8_run_report.py --series`, `tools/ultimate/run_analysis/prof_sym.py`: profilo simbolizzato per thread con l'ELF
+MAX-B, intervalli con fps < 12 = strada).**
+
+| scena | U17-A | MAX-A P | MAX-B A | MAX-B L | MAX-B V0 |
+|---|---|---|---|---|---|
+| cucina fps / GPU ms | 24,2-24,9 / 38,8-40,2 | 25,6-26,6 / 36,8-38,2 | 25,0-25,6 / 37,3-38,0 | (camera in moto) | 22,2-24,0 / 37,4-37,7 |
+| strada fps | 7,8-10,4 | 7,7-10,5 | 6,3-10,9 | 7,6-9,7 | 6,8-9,6 |
+| strada render thread ms / draw a frame | 45-70 / 3.600-5.700 | 47-78 / 3.200-5.500 | 47-72 / 3.550-5.800 | 56-78 / 4.000-5.700 | 57-82 / 4.000-5.700 |
+| filmato fps | 24,6-25,6 | 23,4-25,4 | 25,7 | 20,5-26,9 | 20,2-25,3 |
+| audio consegnato | 97,2 % | 100 % | 100 % | 99,9 % | 99,8 % |
+
+Nessun guadagno né perdita misurabile di MAX-B su MAX-A (le differenze sono dentro lo scarto fra percorsi). Strada: render
+thread dell'host al **60-62 % di un core** (non saturo: ~70 ms occupati su ~115 ms a frame; FastDrawLocked 18,7-20,4 %
+dei suoi campioni, PushFloatConstants 7,1-7,4, WholeGeometryTry 5,7-6,7, FillTextures 5,2-5,5, `census::On()` 1,9 in A);
+il **mixer al 95-99 % di un core** (router `8216D7E0` 34,7-36,5 %, **nativo del filtro 15,7-16,7 %**, riverbero nativo
+11,7-12,9, `82185E38` 8,9-11,7); thread D3D del gioco 41-43 %, main 37-38 %, audio RAGE (`828A0A38`, `8289F7A8`) 25-27 %,
+streaming (`829B2600`) 12 %. I core 0-2 restano il limite (insieme) e il mixer ne prende quasi uno.
+- **Il nativo del filtro (`gta4_hand_biquad`) non dà niente sulla console:** 15,7-16,7 % del mixer contro 16,3 % della
+  copia in MAX-A. Gira (il simbolo del nativo ha i campioni), ma togliere gli slot dello stack non serve: il ciclo è
+  limitato dalla catena seriale di moltiplicazioni-somme in singola precisione con le conversioni, non dalla memoria. Resta
+  (esatto, nessun costo), annotato come senza effetto.
+- **C1 di U17 con il mixer di oggi:** il core 3 dava al mixer 90-92 % di un core quando ne chiedeva 106-111; oggi ne chiede
+  95-99: ancora troppo (l'audio scenderebbe). Spostare thread più leggeri (audio RAGE ~25 %, streaming ~12 %) sul core 3
+  richiede di riconoscerli per indirizzo d'ingresso (i nomi `XThreadXXXXXXXX` cambiano a ogni run: `switch_thread_cores`
+  non li può nominare): non fatto in questo ciclo (serve un run PC con il log delle creazioni dei thread).
+
+**I vetri neri: una regressione di MAX-B, causa il clamp spento (dimostrata dalle catture, il NaN è l'ipotesi del
+meccanismo).** Taxi office e garage: in MAX-B A le finestre del garage sono nere a 239 e 244 s; in L (raffiche 58-59,
+185-189 s) i vetri "YARD" dell'ufficio sono neri in 2 catture su 3 a 120 ms e giusti nella terza; in V0 (raffiche 59 e 61)
+le grandi finestre del garage nere in 2 su 3. **Con il clamp acceso le stesse finestre sono sempre giuste:** U17-A (250 s)
+e MAX-A P (281 s) (`run_analysis/thumbs.py`, griglie in `D:\theft4-tmp`). La barriera non c'entra (L e V0 uguali). Il clamp
+non taglia solo il massimo: porta NaN a 0 e i negativi a 0, come la Xenos registra un target 7e3 (formato senza segno e
+senza NaN). Delle 223 pipeline col clamp, 166 miscelano SRC_ALPHA / INV_SRC_ALPHA (vetri, particelle), 22 ONE/ONE
+(additive), 12 SRC_ALPHA / ONE, 19 opache (`run_analysis/blend990.py`): un NaN in un vetro miscelato rende nero tutto il
+riquadro; acceso, il vetro dà 0 e si vede la scena dietro.
+
+**L'alone della lampada.** Le sette pixel shader candidate del disco (`23C88DA6…`, `AEB7F20F…`, `55C44C1D…`,
+`45881834…`, `FD19EBDD…`, `8E604F2E…`, `2673E2AF…`) miscelano **tutte ONE/ONE** ed esistono in tre varianti (col clamp, senza,
+e sul target HDR con bias -1). In MAX-B l'alone è quello morbido di L3 e del PC; in V0, a camera ferma (57-66 s, 12
+catture), la zona della lampada resta 54,0-54,1: nessuna intermittenza. In L la camera si muoveva in ogni raffica in cucina
+(47-90 % dei pixel diversi), quindi L non misura l'intermittenza. La correzione del percorso veloce di MAX-A
+(`RenderStateIdLocked` `sig[7]`, epoca delle superfici su `color_info_word`) è intatta; i due nuovi interruttori di MAX-B
+sulla cache delle pipeline del percorso veloce (`blur_renut_fast_pipeline_two_way`, `blur_renut_provisional_key_kept`)
+controllano gli stessi ingressi della risposta di prima (`same_inputs`, con `rs_epoch` che porta i bit del bias).
+
+**Luci esterne.** Non inquadrate di notte in nessuna delle tre run (strada di giorno): l'effetto della barriera sul loro
+lampeggiamento non si può dire. Le macchie che cambiano a camera ferma in strada sono pedoni e auto (`run_analysis/burst_spots.py`).
+
+**U19: le correzioni.**
+1. **Clamp 7e3 per modo di miscela** (`gta4_renut_clamp_7e3_skip_additive`, nuova, spenta nel codice, accesa in
+   `gta4_switch_defaults.toml` con `dishonored_renut_clamp_7e3 = true`): ogni target 7e3 con bias 0 ha di nuovo il clamp,
+   tranne quando il draw lo miscela ONE/ONE/ADD sul colore. Ogni classe di pipeline torna allo stato che una run su
+   console ha già mostrato giusto: le luci additive come MAX-A L3 / MAX-B (nessun disco), tutto il resto come U17 / MAX-A
+   (vetri giusti). Nessuna shader e nessuna cache cambiano: le varianti con e senza `990` esistono già (le gemelle create
+   dalle run L3 e MAX-B sono nella cache della SD). Codice: `render/clamp7e3_rule.h` (funzioni pure delle parole dei
+   registri), `SasrtSpecWordsOf` riceve le quattro `RB_BLENDCONTROL` (percorso veloce: `f.rs[0-3]`, le stesse parole di
+   `rs_epoch`; percorso completo: `key.blend_control`). Rischio: se un vetro nero venisse da una pipeline additiva, la
+   regola non lo copre (la run L lo dice); un NaN in una luce additiva resta possibile (come in MAX-B, dove non si è visto).
+   Rollback nel toml: `gta4_renut_clamp_7e3_skip_additive = false` (= MAX-A) o `dishonored_renut_clamp_7e3 = false` (= MAX-B).
+2. **`census::On()` in linea** (`stage_census.h`): la chiave letta una volta in un atomico (-1 = non ancora letta) e
+   provata in linea; prima una chiamata fuori linea con la guardia di uno static locale per ogni `Scope` (più volte a
+   draw): 1,9 % dei campioni del render thread in strada (MAX-B A). Stessa semantica (letta una volta).
+3. **Riproducibilità dei nativi audio:** `gta4_{biquad,reverb,limiter}_native.inc` sono codice del gioco (scritti da
+   `tools/ultimate/gen_*_native.py` dalle copie in `app/generated/hot`, che non è nel repository): **non si committano**.
+   `regenerate.ps1` ora li rifà dopo `post_codegen` (i tre generatori riproducono i file attuali byte per byte),
+   `ultimate/.gitignore` li esclude, `build_switch.bat` li controlla prima di configurare (messaggio chiaro su un clone
+   senza rigenerazione). Da un clone pulito: `regenerate.ps1` -> `switch_shaders.ps1` -> `build_switch.bat`.
+
+**Prove sul PC.** `tools/ultimate/test_clamp7e3_rule.cpp` (clang dell'host): con la chiave spenta o senza parole di
+miscela la regola è l'espressione di prima su 4 M parole casuali e su ogni formato/bias; le parole delle varianti della
+console (`01010101` additiva; `07060706`, `00010001`, `01060106`, sottrazione/min/max, ONE/ONE solo sull'alfa: no);
+ogni target legge la sua parola: **tutto passato**. Build PC senza riconfigurare il tempo (run-protocol "Dalla U19":
+`SOURCE_DATE_EPOCH` = il minuto che `version.h` ha già, 20261118_1431 GMT; `version.h` stessi byte e stessa data dopo la
+configurazione), 19 passi, nessun passo del generatore, nessun avviso nei file toccati. Il clamp non si esercita sul PC
+(D3D12 esce da `SasrtSpecWordsOf` prima).
+
 ## 5. Rischi noti
 
 - **Layout e XDK:** la base è a 2.0.5632 (Katamari), GTA IV a 2.0.6274: ogni offset si riprende da `gta4_d3d.h`, non si

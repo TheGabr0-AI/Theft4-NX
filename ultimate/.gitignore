@@ -3,6 +3,9 @@ assets/
 app/assets/
 app/generated/*
 !app/generated/rexglue.cmake
+# Theft4-NX (U19): GTA IV's audio natives, game code written from app/generated/hot by tools/ultimate/gen_*_native.py
+# (tools/ultimate/regenerate.ps1 runs them after post_codegen)
+app/src/cpu/hot/gta4_*_native.inc
 app/out/
 out/
 *.xex

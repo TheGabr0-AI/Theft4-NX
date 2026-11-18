@@ -190,3 +190,25 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
   in background), poi A (misura con la cache già calda, come MAX-A), poi V0.
 - **Memoria:** la build PC a 4 job è stata interrotta per memoria (203/414, 15,9 GB di RAM); a 2 job è passata. Una
   sola build o rigenerazione alla volta, la build Switch a 1 job.
+
+**Dalla U19 (2026-11-19; `20-ultimate-base-migration.md` §2.29).**
+- **Build lunghe fuori da Claude Code:** la build Switch (e quella PC) si avvia con `Invoke-CimMethod Win32_Process Create`
+  su un lanciatore PowerShell (`tools/ultimate/run_detached.ps1 -Name <tag> -Cmd "<riga cmd>"`: log, memoria ogni 5 s,
+  watchdog sotto 700 MB di commit, file `.done`), seguita con Monitor. Lanciata come shell in background di Claude Code
+  veniva uccisa (MAX-B a 166/407, nessun errore di GCC) anche con la memoria libera.
+- **Build PC senza nuova ora di configurazione:** in un `cmd` con `tools/ultimate/env.bat`, `set SOURCE_DATE_EPOCH=<il
+  minuto che REXGLUE_BUILD_TIMESTAMP di app/out/pc/rexglue-sdk/include/rex/version.h ha già, nell'ora locale della
+  macchina>`, poi `cmake -S ultimate/app -B ultimate/app/out/pc`, `ninja -C ultimate/app/out/pc -n`, `cmake --build
+  ultimate/app/out/pc -j 2` (U19: 20261118_1431 GMT = 1795012260). La riconfigurazione (ninja la rifà a ogni build per i
+  glob) lascia `version.h` uguale (stessi byte e stessa data: controllarlo), quindi niente passo del generatore.
+- **Leggere lo stato del clamp 7e3 e della barriera dal log:** le righe `[7e3] a pipeline with the 7e3 clamp` vengono anche
+  dal precaricamento di `pipeline_list.bin` (chiavi vecchie): non dicono lo stato dei draw. Lo stato vero: le varianti
+  nuove di `deko3d_variants.txt` (con o senza ` 990=`, `tools/ultimate/run_analysis/clamp_twins.py`); la barriera: il
+  contatore `barriers: N primitives` della riga `[renut] deko3d`.
+- **Strumenti di lettura** (`tools/ultimate/run_analysis/`): `prof_sym.py` (profilo della console simbolizzato per thread
+  con l'ELF della NRO, sugli intervalli in una fascia di fps), `burst_diff.py` / `burst_spots.py` (quanto e dove cambia una
+  raffica a camera ferma), `thumbs.py` (griglia di miniature fra due tempi, per confrontare run), `clamp_twins.py`,
+  `blend990.py` (modi di miscela delle pipeline col clamp).
+- **Sessione U19:** L per prima (60 s FERMI sotto la lampada con la camera ferma, poi il percorso fino al garage e il filmato
+  dell'ufficio: la camera ferma è ciò che rende misurabile l'intermittenza), poi A (misura), G e M solo se c'è tempo (G solo se
+  L mostra ancora vetri neri). `deko3d_shaders.bin` e `pipeline_list.bin` restano quelli della SD.

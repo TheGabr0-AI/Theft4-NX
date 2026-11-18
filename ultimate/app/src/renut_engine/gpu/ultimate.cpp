@@ -381,6 +381,13 @@ REXCVAR_DEFINE_BOOL(dishonored_renut_clamp_7e3, true, "Banjo/Enhancements",
                     "highlights far above the range (a washed-out frame). Needs the shader package with the clamp7e3 pass "
                     "(constant 990). Blending past the range is not clamped. Off: the output as the shader computes it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Theft4-NX (U19, 2026-11-19, docs/switch-port/20 section 2.29): the clamp above for every pipeline but a colour
+// ONE/ONE/ADD (additive) one. GTA IV, MAX-A L / MAX-B: the clamp on the additive lights cut the lamp's halo to a flat
+// disc; off everywhere, the alpha-blended glass let NaN through (black, blinking window panes). Off: as before.
+REXCVAR_DEFINE_BOOL(gta4_renut_clamp_7e3_skip_additive, false, "Theft4/Renderer",
+                    "With dishonored_renut_clamp_7e3 on: a pipeline whose colour blend on a 7e3 target is ONE/ONE/ADD "
+                    "(an additive light) is not clamped; every other one is. false: every 7e3 target clamped, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace banjo::renut_gpu {
 int Deko3DUserClipEnable() { return REXCVAR_GET(banjo_deko3d_user_clip_enable); }
@@ -589,6 +596,10 @@ bool VertexReadableCheckOn() {
 }
 bool Clamp7e3On() {
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
+  return on;
+}
+bool Clamp7e3SkipAdditiveOn() {
+  static const bool on = REXCVAR_GET(gta4_renut_clamp_7e3_skip_additive);
   return on;
 }
 }  // namespace banjo::renut_gpu

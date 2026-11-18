@@ -12,7 +12,8 @@ rem   THEFT4_DEVKITPRO      devkitPro's folder (default C:/devkitPro: devkitA64,
 rem   THEFT4_SWITCH_JOBS    parallel jobs (default 2: GCC on the generated files needs far more memory than clang)
 rem   THEFT4_NVK_SDK        a Mesa/NVK portlibs folder for plume's Vulkan headers (default <devkitPro>/portlibs/switch;
 rem                         its libvulkan.a is not linked)
-rem Inputs it checks before configuring (none is built here): ultimate\app\generated (tools\ultimate\regenerate.ps1),
+rem Inputs it checks before configuring (none is built here): ultimate\app\generated and the audio natives
+rem ultimate\app\src\cpu\hot\gta4_*_native.inc (tools\ultimate\regenerate.ps1, both game code: never committed),
 rem ultimate\app\out\renut_switch (the shader package and table, ultimate\tools\switch_shaders.ps1), the PC tools for
 rem the host shaders (tools\ultimate\build_deko3d_tools.bat) and glslangValidator (ultimate\tools\build_glslang.bat).
 rem Every configure stamps the repository's commit into the NRO's log (THEFT4_BUILD_COMMIT, "-dirty" when ultimate\ or
@@ -48,6 +49,9 @@ for %%F in (
   "%THEFT4_NVK_SDK%\include\vulkan\vulkan.h"
   "%THEFT4_NVK_SDK%\lib\libvulkan.a"
   "%ULT%\app\generated\sources.cmake"
+  "%ULT%\app\src\cpu\hot\gta4_biquad_native.inc"
+  "%ULT%\app\src\cpu\hot\gta4_reverb_native.inc"
+  "%ULT%\app\src\cpu\hot\gta4_limiter_native.inc"
   "%ULT%\app\out\renut_switch\deko3d_glsl.bin"
   "%ULT%\app\out\renut_switch\deko3d_glsl_switch.cpp"
   "%ULT%\app\out\renut_switch\shader_cache_switch.cpp"

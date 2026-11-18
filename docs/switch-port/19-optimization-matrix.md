@@ -376,3 +376,18 @@ il percorso rappresentativo (cucina ferma, strada a piedi e in auto, filmato, ga
 macchina e i nativi del mixer. Nessun profilo di altri giochi: `pgo/` della base è di Katamari. Con il limite di 2-3
 sessioni: la NRO strumentata può accompagnare MAX-B nella stessa sessione (una run in più dopo A/L), e la terza sessione
 (MAX-C) prova PGO + LTO.
+
+## 10. U19 (2026-11-19): MAX-B letta, cosa resta e cosa si è fatto
+
+Misure e prove in `20-ultimate-base-migration.md` §2.29. Strada: render thread dell'host al 60-62 % di un core (non saturo),
+mixer al 95-99 %, i core 0-2 saturi insieme; cucina e filmato limitati dalla GPU (37-38 ms a frame).
+
+| Voce | Problema misurato | Codice | Effetto atteso | Rischio | Verifica | Stato |
+|---|---|---|---|---|---|---|
+| Clamp 7e3 per modo di miscela | vetri neri intermittenti in MAX-B (clamp spento), disco della lampada col clamp acceso | `render/clamp7e3_rule.h`, `draw.cpp` `SasrtSpecWordsOf`, `gta4_renut_clamp_7e3_skip_additive` | vetri come U17/MAX-A, lampada come MAX-B | un vetro nero da una pipeline additiva non è coperto | test host `test_clamp7e3_rule.cpp`; run U19-L | **fatto** (U19) |
+| `census::On()` in linea | 1,9 % dei campioni del render thread in strada | `stage_census.h` | ~1 % di un core sul core 1 | nessuno (stessa semantica) | build PC, run PC col census acceso (righe `stages` ogni 10 s) | **fatto** (U19) |
+| Nativo del filtro `828C2D28` | 15,7-16,7 % del mixer, uguale alla copia | `gta4_biquad_native.inc` | nessuno sulla console: il ciclo è limitato dalla catena seriale in singola precisione | - | profilo MAX-B | resta (esatto, senza effetto) |
+| Thread leggeri sul core 3 (audio RAGE ~25 %, streaming ~12 %) | core 0-2 saturi; C1 (+16 % in strada) perdeva audio col mixer | da fare: riconoscere i thread per indirizzo d'ingresso (i nomi cambiano a ogni run) | parte del guadagno di C1 senza toccare il mixer | servizi del sistema sul core 3 (C2) | run PC col log delle creazioni dei thread, poi A/B sulla console | non iniziato |
+| Main thread a 0x3A | main pronto ma senza core (~24 %) | nessun codice: `switch_thread_priorities` | qualche ms del frame in strada | i worker scendono sotto | run U19-M | da provare (toml) |
+| GPU (cucina, filmato) | 37-38 ms a frame | - | - | - | - | nessuna modifica in U19 |
+| Precaricamento delle chiavi vecchie | 223 pipeline col clamp precaricate a ogni avvio; 22 additive ora inutili | `pipeline.cpp` `LoadList` | qualche ms all'avvio | - | - | non fatto (piccolo) |
