@@ -2206,7 +2206,21 @@ console (`01010101` additiva; `07060706`, `00010001`, `01060106`, sottrazione/mi
 ogni target legge la sua parola: **tutto passato**. Build PC senza riconfigurare il tempo (run-protocol "Dalla U19":
 `SOURCE_DATE_EPOCH` = il minuto che `version.h` ha già, 20261118_1431 GMT; `version.h` stessi byte e stessa data dopo la
 configurazione), 19 passi, nessun passo del generatore, nessun avviso nei file toccati. Il clamp non si esercita sul PC
-(D3D12 esce da `SasrtSpecWordsOf` prima).
+(D3D12 esce da `SasrtSpecWordsOf` prima). Run PC di 100 s (filmato d'apertura) con `--blur_renut_diag_stage_census=true`:
+10 righe `stages (...)` (la chiave letta e tenuta), 66 fps, nessun errore nuovo (`out/u19/pc-smoke`).
+
+**Build Switch U19.** Commit `3a0c6b8` pulito (stamp `3a0c6b81b405+u19`, niente `-dirty`), `build_switch.bat everyday`, 1 job,
+fuori da Claude Code (`tools/ultimate/run_detached.ps1`): 20 passi incrementali sugli oggetti di MAX-B, exit 0, compilatore
+al massimo 1,3 GB. `package_switch.py` (cache U10 e manifest `dksh-u10.json`, `--allow-dirty` solo per l'etichetta `+u19`
+dello stamp): tutti i controlli passati. **NRO `70a2f7df43bd7a304f3e3bf41a2f156c12a7a95ef404f041372b0d5f9c207208`,
+67.762.373 byte**; nell'ELF lo stamp, `dishonored_renut_clamp_7e3 = true` e `gta4_renut_clamp_7e3_skip_additive = true`
+nelle impostazioni incorporate; contro l'ELF di MAX-B cambiano solo i simboli della nuova chiave, `ClampTarget`,
+`census::g_on_state`/`OnSlow` e la firma di `SasrtSpecWordsOf`. Pacchetto `out/console-runs/u19` (NRO, `gta4.toml` = L,
+`gta4-U19-{L,A,G,M}.toml`, README, SHA256SUMS, package.json; nessuna cache DKSH da copiare: resta quella della SD).
+
+**Aperti.** I vetri neri e l'alone sono da confermare sulla console (run U19-L); le luci esterne che lampeggiano (mai
+inquadrate di notte); la strada resta limitata dai core 0-2 (mixer ~1 core; il nativo del filtro non aiuta); nessun
+guadagno GPU per cucina e filmato in questo ciclo; i thread leggeri sul core 3 (serve l'indirizzo d'ingresso dei thread).
 
 ## 5. Rischi noti
 
