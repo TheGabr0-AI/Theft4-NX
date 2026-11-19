@@ -152,8 +152,37 @@ max, oltre 50/100 ms, 1 % low, GPU, render, draw, core 0-3, audio, mixer, CPU pe
 
 ## 7. La run comparativa (una sessione)
 
-Vedi `run-protocol.md` "Dalla U20" e `out/console-runs/u20/README-U20.txt`.
+Pacchetto `out/console-runs/u20` (README-U20.txt; generatori in `tools/ultimate/run_packages/u20/`): NRO, `gta4.toml` =
+`gta4-U20.toml` (le chiavi di U19-A senza catture periodiche né campionamento a stack) e, solo come riserva se il menu non si
+aprisse, `gta4-U20-{CPU,CPUaudio,Full}.toml`. Sessione: per ogni scena (cucina ferma, strada a piedi, strada in auto, garage)
+i preset Baseline, CPU, CPU+audio, Full dalla scheda Bench, un segmento da 60 s ciascuno dallo stesso punto; poi il
+censimento delle barriere (Full applicato, riavvio, 60 s di strada); infine Reset. Da riportare: `logs/` (con `bench/` e
+`rex/`), `deko3d.log`, `deko3d_variants.txt`, il `gta4.toml` lasciato dal menu, le note d'ascolto. Regole di lettura in
+`run-protocol.md` "Dalla U20".
 
-## 8. Prove sul PC
+## 8. Prove (2026-11-19)
 
-Vedi la sezione aggiornata alla fine del ciclo (build PC, test host, run PC del menu).
+- **Test host** `tools/ultimate/test_gta4_threads_rules.cpp` (clang 22 dell'host, `-std=c++20 -Wall`): ruoli delle 14
+  funzioni RAGE e degli ingressi XAudio/main, nomi dei thread dell'host, ogni modo di core contro le maschere di processo
+  0x3/0x7/0xB/0xF (mai un core fuori dal processo, il preferito sempre nella maschera, niente core 3 con 0x7), percentili e
+  1 % low su serie note: **tutto passato**.
+- **Build PC** (stessa ora di configurazione di U19, `SOURCE_DATE_EPOCH=1795012260`): `version.h` invariato, **nessun passo
+  del generatore** (`codegen.build.stamp` stesso mtime; copia di sicurezza di `app/generated` in
+  `D:\theft4-backups\generated-u20-before`), `rexglue.exe` ricollegato (l'SDK cambiato) senza effetto sul codegen (è una
+  dipendenza order-only). Un primo tentativo fermato da un errore di compilazione in `t4_bench.cpp`, corretto.
+- **Run PC** (`out/u20/pc-smoke`, `--game_data_root=<cartella del gioco>`, `--t4_bench_auto_after_s=20`): segmento automatico
+  di 25 s scritto (`t4_bench.csv`, `seg_001.txt`: 8.215 frame, p50/p95/p99, GPU e render thread, le opzioni), menu aperto e
+  chiuso con F8/Esc (log). **Il PC non disegna gli overlay ImGui** in questo percorso (né il menu né l'FPS della base:
+  catture identiche con e senza): il menu si verifica sulla console. Senza `--game_data_root` il PC aspetta il dialogo della
+  cartella subito dopo "Vsync off" (sembra un blocco, non lo è).
+- **Build Switch** (`tools/ultimate/build_switch.bat everyday`, 1 job, `THEFT4_BUILD_LABEL=u20`, fuori dall'albero dei
+  processi di Claude Code): commit `0216cef` poi `ef845a0` (l'etichetta del preset nei segmenti), incrementale, exit 0;
+  stamp **`ef845a0d3cb9+u20`** (pulito). `package_switch.py` (cache U10 `uam110-sw8-bnx4`, manifest `dksh-u10.json`):
+  tutti i controlli passati; **NRO 67.922.117 byte, SHA-256 `43225c90302e8cdd7651299df08d038a4f4036e2f3ae596a09d8ae0df9698953`**;
+  manifest `ultimate-manifests/switch-u20.json`. Nell'ELF: `RexAppGuestThreadStarting` definito (il riferimento debole
+  dell'SDK si risolve), `ApplyLayout`, `OnGameFrame`, `DrawLive`, le chiavi `t4_*` e i testi del menu.
+- **Non verificato (serve la console):** che il kernel accetti le maschere con il core 3 per i thread dell'applicazione
+  (C1/C2 di U17 dicono di sì), quanto del core 3 resta ai thread spostati, l'effetto su fps/p95/p99, l'audio con il preset
+  CPU+audio, il disegno e la navigazione del menu.
+- **Push:** `git@github.com: Permission denied (publickey)`; commit locali su `sync-clean` (nessuna chiave o credenziale
+  toccata).

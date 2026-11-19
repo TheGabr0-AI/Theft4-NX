@@ -212,3 +212,23 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Sessione U19:** L per prima (60 s FERMI sotto la lampada con la camera ferma, poi il percorso fino al garage e il filmato
   dell'ufficio: la camera ferma è ciò che rende misurabile l'intermittenza), poi A (misura), G e M solo se c'è tempo (G solo se
   L mostra ancora vetri neri). `deko3d_shaders.bin` e `pipeline_list.bin` restano quelli della SD.
+
+**Dalla U20 (2026-11-19; `21-u20-cpu-layout.md`).**
+- **Una sessione, molti preset, dal Debug Menu.** Il menu di gioco (A+B+X+Y+L+R, chiuso con +; L/R cambiano scheda) ha
+  le schede Debug (ogni opzione per categoria; `*` = presa al prossimo avvio), Bench (preset, scena, durata, Start/Stop,
+  Reset) e Threads (CPU, maschera e priorità di ogni thread ora). Le chiavi del layout (`t4_core_*`, `t4_prio_*`) si
+  applicano subito ai thread in corsa: niente toml per variante, niente riavvii tra un preset e l'altro.
+- **Ordine:** per ogni scena (cucina ferma, strada a piedi, strada in auto, garage) i preset Baseline, CPU, CPU+audio,
+  Full, un segmento da 60 s ciascuno, partendo dallo stesso punto. Poi il censimento delle barriere (riga `*`): Full
+  applicato, riavvio, 60 s di strada. Infine Reset.
+- **Cosa conta:** `logs/bench/t4_bench.csv` (fps, frame medio/p50/p95/p99/max, oltre 50/100 ms, 1 % low, GPU, render
+  thread, draw, core 0-3 occupati, audio consegnato, ms del mixer per blocco, CPU per ruolo, opzioni) e
+  `logs/bench/seg_NNN.txt` (ogni thread con maschera e priorità **rilette dal kernel**). Le righe `[threads]` del log dicono
+  cosa è stato applicato a ogni thread a ogni cambio; `[bench]` l'inizio e il risultato di ogni segmento. Un confronto vale
+  solo fra segmenti della stessa scena e della stessa sessione; la media fps da sola non basta (p95/p99, oltre 50 ms).
+- **Misura pulita:** il `gta4.toml` della U20 non fa catture periodiche e non campiona gli stack (entrambi costano tempo
+  di thread). Il campionatore del benchmark (`t4_bench_sampler`, ~0,3 ms al secondo) si spegne dalla scheda Debug per
+  misurare senza; i segmenti portano allora solo frame, GPU e render thread.
+- **Il PC non mostra gli overlay ImGui** nel percorso D3D12 di GTA IV (né il menu né l'FPS della base): il menu si prova
+  sulla console. Sul PC il benchmark si prova con `--t4_bench_auto_after_s=N` (un segmento automatico) e
+  `--game_data_root=<cartella del gioco>` (senza, il PC aspetta il dialogo della cartella dopo "Vsync off").

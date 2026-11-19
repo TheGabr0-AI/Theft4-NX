@@ -391,3 +391,23 @@ mixer al 95-99 %, i core 0-2 saturi insieme; cucina e filmato limitati dalla GPU
 | Main thread a 0x3A | main pronto ma senza core (~24 %) | nessun codice: `switch_thread_priorities` | qualche ms del frame in strada | i worker scendono sotto | run U19-M | da provare (toml) |
 | GPU (cucina, filmato) | 37-38 ms a frame | - | - | - | - | nessuna modifica in U19 |
 | Precaricamento delle chiavi vecchie | 223 pipeline col clamp precaricate a ogni avvio; 22 additive ora inutili | `pipeline.cpp` `LoadList` | qualche ms all'avvio | - | - | non fatto (piccolo) |
+
+## 11. U20 (2026-11-19): il layout dei thread, il Debug Menu, il benchmark integrato
+
+Diagnosi e studio in `21-u20-cpu-layout.md`. Il limite della strada non è un thread saturo ma la **contesa dei core 0-2**:
+main e [GTA] RenderThread (~40 % ciascuno, la catena del frame) a 0x3B insieme a streaming, audio RAGE, worker e
+compilatore di shader, mentre il core 3 del processo non esegue nessun thread del gioco. U17-C2 (il mixer sul core 3) ha già
+mostrato +53 % in strada liberando un core; U20 sposta i thread che non fanno l'audio.
+
+| Voce | Problema misurato | Codice | Effetto atteso | Rischio | Verifica | Stato |
+|---|---|---|---|---|---|---|
+| Ruoli dei thread di GTA IV | i thread si chiamano XThreadXXXXXXXX (U19: "serve l'indirizzo d'ingresso") | `XThread::Execute` -> `RexAppGuestThreadStarting`; `cpu/gta4_threads_rules.h` (14 funzioni RAGE lette dall'immagine) | il profilo e il layout li riconoscono | un ruolo sbagliato sposta il thread sbagliato | test host; scheda Threads e righe `[threads]` sulla console | **fatto** (U20) |
+| Thread leggeri sul core 3 | core 0-2 a ~338 %, core 3 libero | `t4_core_*` (streamer, diskcache, path, misc, log, uam, renut_bg: solo core 3) | ~30-55 % di core tolti ai core 0-2 (stima dal profilo MAX-B) | il sistema usa ~metà del core 3: streaming più lento | benchmark: core 0-3, CPU per thread, fps/p95/p99 per scena | **fatto**, da misurare |
+| Worker con il core 3 permesso | 3 worker x ~11 % su 0-2 | `t4_core_task_workers`, `_anim_workers` = 4 | il kernel li sposta sul core 3 quando è libero | nessuno noto (il kernel sceglie) | come sopra | **fatto**, da misurare |
+| Audio RAGE / update sul core 3 | 27 % di un core sui core 0-2 | `t4_core_rage_audio`, `_audio_update` = 3 (preset CPU+audio) | altri ~30 % | consegna dell'audio (U17 C1/C2) | audio consegnato %, ms del mixer, ascolto | **fatto**, da misurare |
+| Catena del frame davanti | main "pronto ma senza core" (~24 %) | `t4_prio_main`, `t4_prio_render` = 0x3A | meno attesa di core per main e RenderThread | i thread a 0x3B aspettano di più | fps, p95/p99, CPU di main/render | **fatto** (U19-M provava il solo main) |
+| Debug Menu | ogni variante voleva un toml e un riavvio | `game_menu.cpp` (schede Debug, Bench, Threads), `cpu/gta4_debug_options.cpp` | una sessione per tutti i preset | il PC non mostra il menu (overlay ImGui) | console | **fatto** |
+| Benchmark integrato | fps medio a 10 s nel log, nessun percentile per segmento | `cpu/t4_bench.cpp`, `bench_stats.h` | p50/p95/p99, core, thread, audio per segmento | il campionatore costa ~0,3 ms/s (spegnibile) | test host delle statistiche; segmento automatico sul PC | **fatto** |
+| Censimento delle barriere | ~1.800 barriere Fragments a frame in strada | `sasrt_deko3d_diag_barriers` nel preset GPU/Full (*) | il motivo di ogni barriera per il lavoro GPU | contatori | riga del report deko3d | **pronto** (prossimo avvio) |
+| Port 144-151 spenti da Deadpool-NX | (Deadpool: pacing, texture nere) | `banjo_async_present`, `blur_small_alloc_mb` nel menu (*) | A/B di pacing | - | p99 | disponibile, non nei preset |
+| LTO / PGO | +9,2 % fps su SASRT (guida della base) | `BANJO_SWITCH_LTO`, `BANJO_PGO` | da misurare | memoria del link | build separata | escluso da U20 (vincolo) |
