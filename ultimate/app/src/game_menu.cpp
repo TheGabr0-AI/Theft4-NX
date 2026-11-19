@@ -521,7 +521,7 @@ constexpr const char* kBenchScene = "#bench_scene";
 constexpr const char* kBenchDuration = "#bench_duration";
 constexpr const char* kBenchRun = "#bench_run";
 constexpr const char* kBenchReset = "#bench_reset";
-const int kBenchSeconds[] = {30, 60, 90, 120, 0};
+int g_applied_preset = -1;  // the last preset applied (-1: none, or the defaults)
 
 std::vector<Setting> MakeBench() {
   std::vector<Setting> s;
@@ -828,6 +828,7 @@ void GameMenuDialog::SetDebugValues(int preset) {
     s.dirty = true;
     Apply(s);  // live keys now (the layout after each); * keys stay for the next start
   }
+  g_applied_preset = preset;
   REXLOG_INFO("debug menu: {} ({})", preset >= 0 ? theft4::debug::PresetName(preset) : "defaults",
               theft4::debug::DescribeOptions());
 }
@@ -847,22 +848,26 @@ void GameMenuDialog::BenchAction(Setting& s) {
     if (theft4::bench::Running()) {
       theft4::bench::Stop();
     } else {
-      // The preset's name only when every Debug key holds that preset's value; else "custom".
+      // The preset's name only when every live Debug key holds that preset's value (the last one applied first: CPU+audio
+      // and Full differ only in * keys); else "custom". The * keys act from the next start: the segment's options
+      // line says what runs.
       std::string preset = "custom";
       const auto& options = theft4::debug::Options();
-      for (int p = 0; p < theft4::debug::kPresetCount && preset == "custom"; ++p) {
-        bool all = true;
-        for (size_t i = 0; i < debug_.size() && i < options.size() && all; ++i) {
-          if (debug_[i].header)
+      auto matches = [&](int p) {
+        for (size_t i = 0; i < debug_.size() && i < options.size(); ++i) {
+          if (debug_[i].header || debug_[i].restart)
             continue;
           const char* raw = options[i].preset[p];
-          const int want = raw ? FindChoice(debug_[i], raw) : debug_[i].default_choice;
-          const int have = debug_[i].restart ? debug_[i].running : debug_[i].value;
-          all = want == have;
+          if ((raw ? FindChoice(debug_[i], raw) : debug_[i].default_choice) != debug_[i].value)
+            return false;
         }
-        if (all)
+        return true;
+      };
+      if (g_applied_preset >= 0 && matches(g_applied_preset))
+        preset = theft4::debug::PresetName(g_applied_preset);
+      for (int p = 0; p < theft4::debug::kPresetCount && preset == "custom"; ++p)
+        if (matches(p))
           preset = theft4::debug::PresetName(p);
-      }
       theft4::bench::Start(value_of(kBenchScene).label, preset, std::atoi(value_of(kBenchDuration).raw.c_str()));
     }
   }
