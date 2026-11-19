@@ -12,6 +12,7 @@
 #include <system_error>
 
 #include <imgui.h>
+#include <fmt/format.h>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -27,6 +28,9 @@
 
 #include "game_menu_fonts.h"
 #include "game_menu_text.h"  // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
+#include "cpu/gta4_debug_options.h"  // theft4-nx (2026-11-19, U20): the Debug, Bench and Threads tabs
+#include "cpu/gta4_threads.h"
+#include "cpu/t4_bench.h"
 
 #include <rex/system/flags.h>              // rex::system::EffectiveLanguage
 #include <rex/system/util/xdbf_utils.h>    // the game's own languages (its XDBF)  // blur-nx (2026-11-18): Dear ImGui's misc/fonts, embedded by CMake (app/CMakeLists.txt)
@@ -485,6 +489,74 @@ std::vector<Setting> MakeControls(int player) {
   return s;
 }
 
+// ---- theft4-nx (2026-11-19, U20): the Debug and Bench tabs ----------------------------------------------------------
+
+// The Debug tab: cpu/gta4_debug_options.cpp's table, a row per key and a caption per category. Never kept in the file
+// at its default (always_in_file false): Reset gives every key back to the NRO's own value.
+std::vector<Setting> MakeDebug() {
+  std::vector<Setting> s;
+  for (const theft4::debug::Option& o : theft4::debug::Options()) {
+    Setting x;
+    x.label = o.label;
+    x.help = o.help;
+    x.restart = o.restart;
+    x.always_in_file = false;
+    x.default_choice = o.default_choice;
+    if (!*o.key) {
+      x.header = true;
+      x.key = "#header";
+    } else {
+      x.key = o.key;
+    }
+    for (const theft4::debug::Choice& c : o.choices)
+      x.choices.push_back(C(c.label, c.raw, c.raw));
+    s.push_back(std::move(x));
+  }
+  return s;
+}
+
+constexpr const char* kBenchPreset = "#bench_preset";
+constexpr const char* kBenchApply = "#bench_apply";
+constexpr const char* kBenchScene = "#bench_scene";
+constexpr const char* kBenchDuration = "#bench_duration";
+constexpr const char* kBenchRun = "#bench_run";
+constexpr const char* kBenchReset = "#bench_reset";
+const int kBenchSeconds[] = {30, 60, 90, 120, 0};
+
+std::vector<Setting> MakeBench() {
+  std::vector<Setting> s;
+  auto row = [&](const char* key, const char* label, std::vector<Choice> choices, const char* help) {
+    Setting x;
+    x.key = key;
+    x.label = label;
+    x.choices = std::move(choices);
+    x.help = help;
+    x.always_in_file = false;
+    s.push_back(std::move(x));
+  };
+  std::vector<Choice> presets;
+  for (int p = 0; p < theft4::debug::kPresetCount; ++p)
+    presets.push_back(C(theft4::debug::PresetName(p), std::to_string(p), ""));
+  row(kBenchPreset, "Preset", std::move(presets),
+      "Baseline: every default. CPU: light threads to core 3, main/RenderThread first. CPU+audio: and the RAGE audio "
+      "engine. GPU: the barrier census (*). Full: all. Press Apply preset; Debug shows each key.");
+  row(kBenchApply, "Apply preset", {C("Press", "", "")},
+      "Sets every Debug key to the preset's value: the live ones at once, the * ones for the next start.");
+  row(kBenchScene, "Scene",
+      {C("Kitchen", "kitchen", ""), C("Street on foot", "street_foot", ""), C("Street by car", "street_car", ""),
+       C("Cutscene", "cutscene", ""), C("Garage", "garage", ""), C("Other", "other", "")},
+      "The segment's name in logs/bench/t4_bench.csv (the same scene for every preset compared).");
+  row(kBenchDuration, "Duration", {C("30 s", "30", ""), C("60 s", "60", ""), C("90 s", "90", ""), C("120 s", "120", ""),
+                                   C("Manual stop", "0", "")},
+      "The segment stops by itself after this (close the menu and play); Manual: press Stop.");
+  row(kBenchRun, "Benchmark", {C("Start", "", "")},
+      "Starts (or stops) a segment: frame times and percentiles, GPU, render thread, cores, threads, audio, the "
+      "options as applied. Written to logs/bench/ (t4_bench.csv and seg_NNN.txt).");
+  row(kBenchReset, "Reset Debug keys", {C("Press", "", "")},
+      "Every Debug key back to the NRO's default (removed from gta4.toml when the menu closes).");
+  return s;
+}
+
 int FindChoice(const Setting& s, const std::string& raw) {
   for (size_t i = 0; i < s.choices.size(); ++i)
     if (rex::string::compare_case(s.choices[i].raw.c_str(), raw.c_str()) == 0)
@@ -517,6 +589,9 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
 std::string TabName(int i) {
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
+  if (i == 6) return "Debug";  // theft4-nx (U20): a test tool's tabs, in English
+  if (i == 7) return "Bench";
+  if (i == 8) return "Threads";
   return TrD(T_TAB_CONTROLS, i - 1);
 }
 
@@ -657,6 +732,7 @@ void GameMenuDialog::Open() {
       Relabel();
   }
   LoadValues();
+  theft4::bench::EnsureSampler();  // theft4-nx (U20): the Bench and Threads tabs' numbers
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
   scroll_to_row_ = true;
@@ -703,9 +779,11 @@ void GameMenuDialog::LoadValues() {
     settings_ = MakeSettings(config_path_.filename().string());
     for (int p = 0; p < 4; ++p)
       controls_[p] = MakeControls(p);
+    debug_ = MakeDebug();  // theft4-nx (U20)
+    bench_ = MakeBench();
   }
   auto load = [&](Setting& s) {
-    if (s.key == kResetKey)
+    if (s.key == kResetKey || s.key[0] == '#')  // theft4-nx (U20): '#' rows hold their own value (no key)
       return;
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
     if (loaded_ && (s.restart || s.dirty))
@@ -722,10 +800,86 @@ void GameMenuDialog::LoadValues() {
   for (auto& player : controls_)
     for (Setting& s : player)
       load(s);
+  for (Setting& s : debug_)
+    load(s);
   loaded_ = true;
 }
 
+// theft4-nx (2026-11-19, U20).
+std::vector<GameMenuDialog::Setting>* GameMenuDialog::RowsOf(int tab) {
+  if (tab == kSettings) return &settings_;
+  if (tab >= kP1 && tab <= kP4) return &controls_[tab - kP1];
+  if (tab == kDebug) return &debug_;
+  if (tab == kBench) return &bench_;
+  return nullptr;
+}
+
+void GameMenuDialog::SetDebugValues(int preset) {
+  const auto& options = theft4::debug::Options();
+  for (size_t i = 0; i < debug_.size() && i < options.size(); ++i) {
+    Setting& s = debug_[i];
+    if (s.header)
+      continue;
+    const char* raw = preset >= 0 ? options[i].preset[preset] : nullptr;
+    const int want = raw ? FindChoice(s, raw) : s.default_choice;
+    if (want < 0 || want == s.value)
+      continue;
+    s.value = want;
+    s.dirty = true;
+    Apply(s);  // live keys now (the layout after each); * keys stay for the next start
+  }
+  REXLOG_INFO("debug menu: {} ({})", preset >= 0 ? theft4::debug::PresetName(preset) : "defaults",
+              theft4::debug::DescribeOptions());
+}
+
+void GameMenuDialog::BenchAction(Setting& s) {
+  auto value_of = [&](const char* key) -> const Choice& {
+    for (const Setting& b : bench_)
+      if (b.key == key)
+        return b.choices[size_t(std::max(0, b.value))];
+    return bench_[0].choices[0];
+  };
+  if (s.key == kBenchApply) {
+    SetDebugValues(std::atoi(value_of(kBenchPreset).raw.c_str()));
+  } else if (s.key == kBenchReset) {
+    SetDebugValues(-1);
+  } else if (s.key == kBenchRun) {
+    if (theft4::bench::Running()) {
+      theft4::bench::Stop();
+    } else {
+      // The preset's name only when every Debug key holds that preset's value; else "custom".
+      std::string preset = "custom";
+      const auto& options = theft4::debug::Options();
+      for (int p = 0; p < theft4::debug::kPresetCount && preset == "custom"; ++p) {
+        bool all = true;
+        for (size_t i = 0; i < debug_.size() && i < options.size() && all; ++i) {
+          if (debug_[i].header)
+            continue;
+          const char* raw = options[i].preset[p];
+          const int want = raw ? FindChoice(debug_[i], raw) : debug_[i].default_choice;
+          const int have = debug_[i].restart ? debug_[i].running : debug_[i].value;
+          all = want == have;
+        }
+        if (all)
+          preset = theft4::debug::PresetName(p);
+      }
+      theft4::bench::Start(value_of(kBenchScene).label, preset, std::atoi(value_of(kBenchDuration).raw.c_str()));
+    }
+  }
+}
+
 void GameMenuDialog::Change(Setting& s, int step) {
+  if (s.header)  // theft4-nx (U20): a caption
+    return;
+  if (s.key == kBenchApply || s.key == kBenchReset || s.key == kBenchRun) {  // theft4-nx (U20): a press
+    BenchAction(s);
+    return;
+  }
+  if (s.key[0] == '#' && s.key != kResetKey) {  // theft4-nx (U20): a Bench choice: no key behind it
+    const int n = int(s.choices.size());
+    s.value = (std::max(0, s.value) + step % n + n) % n;
+    return;
+  }
   if (s.key == kResetKey) {
     for (auto& player : controls_)
       if (&player.back() == &s)
@@ -768,6 +922,9 @@ void GameMenuDialog::Apply(Setting& s) {
   }
   if (!rex::cvar::SetFlagByName(s.key, c.raw))
     REXLOG_WARN("game menu: {} = {} not taken", s.key, c.raw);
+  // theft4-nx (2026-11-19, U20): a layout key moves the running threads now (cpu/gta4_threads.cpp).
+  if (s.key.rfind("t4_core_", 0) == 0 || s.key.rfind("t4_prio_", 0) == 0)
+    theft4::threads::ApplyLayout();
 #if REX_PLATFORM_SWITCH
   if (s.key.rfind("input_p", 0) == 0)
     rex::input::nx::RebuildButtonMaps();
@@ -793,6 +950,8 @@ void GameMenuDialog::Save() {
   for (auto& player : controls_)
     for (Setting& s : player)
       collect(s);
+  for (Setting& s : debug_)  // theft4-nx (U20): kept between starts in the player's file
+    collect(s);
   if (edits.empty())
     return;
   const bool ok = UpdateConfigFile(config_path_, edits);
@@ -820,6 +979,12 @@ bool GameMenuDialog::AnyButtonDown() const {
 int GameMenuDialog::RowCount() const {
   if (tab_ == kSettings)
     return int(settings_.size());
+  if (tab_ == kDebug)  // theft4-nx (U20)
+    return int(debug_.size());
+  if (tab_ == kBench)
+    return int(bench_.size());
+  if (tab_ == kThreads)
+    return 0;
   if (tab_ == kAchievements) {
     rex::system::AchievementManager* manager = Achievements();
     return manager ? int(manager->ListAchievements().size()) : 0;
@@ -862,8 +1027,13 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
     const int rows = RowCount();
     int& row = row_[tab_];
     if (rows > 0) {
+      // theft4-nx (U20): the Debug tab's captions are passed over (a step further the same way).
+      std::vector<Setting>* list = RowsOf(tab_);
+      auto caption = [&](int r) { return list && r >= 0 && r < int(list->size()) && (*list)[size_t(r)].header; };
       if (Pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow)) {
         row = (row + rows - 1) % rows;
+        for (int g = 0; g < rows && caption(row); ++g)
+          row = (row + rows - 1) % rows;
         scroll_to_row_ = true;
       }
       if (Pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow)) {
@@ -871,8 +1041,10 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
         scroll_to_row_ = true;
       }
       row = std::clamp(row, 0, rows - 1);
-      if (tab_ != kAchievements) {
-        Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
+      for (int g = 0; g < rows && caption(row); ++g)
+        row = (row + 1) % rows;
+      if (tab_ != kAchievements && list) {
+        Setting& s = (*list)[size_t(row)];
         // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
@@ -931,12 +1103,25 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
     if (!font)
       ImGui::SetWindowFontScale(scale);
-    if (tab_ == kSettings)
+    if (tab_ == kSettings) {
       DrawSettingsRows(settings_, false, 0);
-    else if (tab_ == kAchievements)
+    } else if (tab_ == kAchievements) {
       DrawAchievements();
-    else
+    } else if (tab_ == kDebug) {  // theft4-nx (U20)
+      DrawSettingsRows(debug_, false, 0);
+    } else if (tab_ == kBench) {
+      for (Setting& b : bench_)  // the press row says what it will do
+        if (b.key == kBenchRun)
+          b.choices[0].label = theft4::bench::Running()
+                                   ? fmt::format("Stop ({:.0f} s)", theft4::bench::RunningSeconds())
+                                   : std::string("Start");
+      DrawSettingsRows(bench_, false, 0);
+      DrawLive(false);
+    } else if (tab_ == kThreads) {
+      DrawLive(true);
+    } else {
       DrawSettingsRows(controls_[tab_ - kP1], true, tab_ - kP1);
+    }
     ImGui::EndChild();
     DrawFooter(footer_here);
   }
@@ -1062,6 +1247,10 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
       dl->AddLine(ImVec2(a.x + pad, b.y + 1.0f), ImVec2(b.x - pad, b.y + 1.0f), U32(kAccentDim, 0.35f), 1.0f);
     }
     const float ty = p.y + (row_height_ - font) * 0.5f;
+    if (s.header) {  // theft4-nx (U20): a category's caption, in the accent, no value
+      dl->AddText(ImVec2(p.x + pad * 0.6f, ty), U32(kAccent), s.label.c_str());
+      continue;
+    }
     std::string label = s.label;
     dl->AddText(ImVec2(p.x + pad * 1.6f, ty), U32(sel ? kText : kTextDim), label.c_str());
     if (s.restart) {
@@ -1204,6 +1393,63 @@ void GameMenuDialog::DrawAchievements() {
   ImGui::EndChild();
 }
 
+// theft4-nx (2026-11-19, U20): the Bench tab's live numbers (threads false) or the Threads tab's table. The numbers are
+// t4_bench.cpp's (the sampler's last ~5 s), read twice a second.
+void GameMenuDialog::DrawLive(bool threads) {
+  static theft4::bench::Live live;
+  static double read_at = -1.0;
+  const double now = ImGui::GetTime();
+  if (read_at < 0 || now - read_at > 0.5) {
+    live = theft4::bench::LiveStats();
+    read_at = now;
+  }
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float pad = ImGui::GetFontSize() * 0.7f;
+  const float line = g_text_size * 1.35f;
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  p.y += g_text_size * 0.4f;
+  float y = p.y;
+  auto text = [&](const std::string& t, const ImVec4& c) {
+    dl->AddText(g_text_font, g_text_size, ImVec2(p.x + pad, y), U32(c), t.c_str());
+    y += line;
+  };
+  auto num = [](double v, int d = 1) { return v < 0 ? std::string("-") : fmt::format("{:.{}f}", v, d); };
+  const auto& f = live.frames;
+  text(fmt::format("last 5 s: {:.1f} fps | frame mean {:.1f}  p50 {:.1f}  p95 {:.1f}  p99 {:.1f}  max {:.1f} ms",
+                   f.fps, f.mean_ms, f.p50_ms, f.p95_ms, f.p99_ms, f.max_ms),
+       kText);
+  text(fmt::format("GPU {} ms | render thread {} ms | {} draws a frame | audio delivered {} %", num(live.gpu_ms),
+                   num(live.render_ms), num(live.draws, 0), num(live.audio_delivered, 1)),
+       kText);
+  text(fmt::format("cores busy: 0 {} %  1 {} %  2 {} %  3 {} % (core 3: the system's work included)",
+                   num(live.core_busy[0], 0), num(live.core_busy[1], 0), num(live.core_busy[2], 0),
+                   num(live.core_busy[3], 0)),
+       kTextDim);
+  if (!threads) {
+    const std::string last = theft4::bench::LastResult();
+    text(fmt::format("segments written: {}{}", theft4::bench::SegmentsWritten(), last.empty() ? "" : " | last: " + last),
+         kAccent);
+    if (live.threads.empty())
+      text("(per-thread and per-core CPU: the sampler, t4_bench_sampler, on the Switch)", kTextDim);
+    for (size_t i = 0; i < live.threads.size() && i < 4; ++i) {
+      const auto& t = live.threads[i];
+      text(fmt::format("  {:5.1f} %  {}  [{}]", t.cpu, t.name, t.role), kTextDim);
+    }
+  } else {
+    text("CPU (% of one core)  thread                          role          mask  priority", kAccent);
+    const size_t fit = size_t(std::max(0.0f, (ImGui::GetWindowHeight() - (y - ImGui::GetWindowPos().y)) / line));
+    for (size_t i = 0; i < live.threads.size() && i < fit; ++i) {
+      const auto& t = live.threads[i];
+      text(fmt::format("{:6.1f}               {:<32} {:<12} {}  {}", t.cpu, t.name, t.role,
+                       t.mask ? fmt::format("0x{:X}", t.mask) : std::string("-"),
+                       t.prio >= 0 ? fmt::format("0x{:X}", t.prio) : std::string("-")),
+           i < 3 ? kText : kTextDim);
+    }
+  }
+  ImGui::Dummy(ImVec2(width, y - p.y));
+}
+
 namespace {
 // The footer's texts, in the menu's language.
 #define kNote Tr(F_NOTE)
@@ -1240,6 +1486,8 @@ float GameMenuDialog::FooterHeight(float width) const {
   };
   taller(settings_);
   taller(controls_[0]);
+  taller(debug_);  // theft4-nx (U20)
+  taller(bench_);
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
 }
@@ -1257,12 +1505,18 @@ void GameMenuDialog::DrawFooter(float height) {
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
   const std::string* help = HelpOf(tab_, row_, settings_, controls_, &warning);
+  if (tab_ == kDebug || tab_ == kBench) {  // theft4-nx (U20)
+    const std::vector<Setting>& rows = tab_ == kDebug ? debug_ : bench_;
+    help = row_[tab_] < int(rows.size()) ? &rows[size_t(row_[tab_])].help : nullptr;
+  } else if (tab_ == kThreads) {
+    help = nullptr;
+  }
   if (help && !help->empty())
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
   const char* keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
-  const bool note = tab_ == kSettings;
+  const bool note = tab_ == kSettings || tab_ == kDebug;
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;
   dl->AddText(g_text_font, g_text_size, ImVec2(p.x + width - TextSize(keys).x - font * 0.3f, keys_y), U32(kTextDim),

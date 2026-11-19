@@ -194,15 +194,20 @@ void Start() {
 #if REX_PLATFORM_SWITCH
 // Thread hooks called by the SDK's libnx wrappers (sdk/src/ui/switch_perf.cpp). Every thread is known
 // from its creation (as "thread") and renamed when it names itself through pthread_setname_np.
+// theft4-nx (2026-11-19, U20): the thread layout (app/src/cpu/gta4_threads.cpp) hears of named and closed threads too.
+void Gta4ThreadNamed(u32 handle, const char* name);
+void Gta4ThreadClosed(u32 handle);
 extern "C" {
 void RexSwitchAppThreadCreated(u32 handle) {
   os::switch_cpu_profiler::RegisterThread(handle, "thread");
 }
 void RexSwitchAppThreadNamed(u32 handle, const char* name) {
   os::switch_cpu_profiler::RegisterThread(handle, name);
+  Gta4ThreadNamed(handle, name);
 }
 void RexSwitchAppThreadClosed(u32 handle) {
   os::switch_cpu_profiler::UnregisterThread(handle);
+  Gta4ThreadClosed(handle);
 }
 }
 #endif

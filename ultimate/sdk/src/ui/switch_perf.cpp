@@ -1679,4 +1679,24 @@ void RexSwitchPerfSetThreadName(u32 handle, const char* name) {
   }
 }
 
+// theft4-nx (2026-11-19, U20): the registered threads (handle and name, up to max), for the app's benchmark and its
+// debug menu's thread table; the name is copied as it is now (the profiler's slot, 32 bytes). Returns the count.
+size_t RexSwitchPerfListThreads(u32* handles, char (*names)[32], size_t max) {
+  size_t n = 0;
+  for (auto& s : g_slots) {
+    if (n >= max) break;
+    const u32 h = s.handle.load(std::memory_order_relaxed);
+    if (!h) continue;
+    handles[n] = h;
+    std::memcpy(names[n], s.name, sizeof(s.name));
+    names[n][31] = 0;
+    ++n;
+  }
+  return n;
+}
+
+// theft4-nx (2026-11-19, U20): a counter's running total (the report's deltas come from these; 24 client audio blocks
+// mixed, 25 requests without data).
+u64 RexSwitchPerfCounterValue(unsigned id) { return id < kCounterCount ? CounterRead(id) : 0; }
+
 }  // extern "C"

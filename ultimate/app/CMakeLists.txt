@@ -230,6 +230,10 @@ set(RENUT_SOURCES
     src/cpu/gta4_job_poll.cpp
     # Theft4-NX (docs/switch-port/20 section 2.17): GTA IV's XAudio threads at the priority the game asks for (a key).
     src/cpu/gta4_xaudio_threads.cpp
+    # Theft4-NX (docs/switch-port/21, U20): the thread layout by role, the debug menu's options, the benchmark.
+    src/cpu/gta4_threads.cpp
+    src/cpu/gta4_debug_options.cpp
+    src/cpu/t4_bench.cpp
     src/cpu/banjo_hot_shard_0.cpp
     src/cpu/banjo_hot_shard_1.cpp
     src/cpu/banjo_hot_shard_2.cpp

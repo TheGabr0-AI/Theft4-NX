@@ -65,3 +65,4 @@ reviewed-file,ultimate/app/src/cpu/gta4_job_poll.cpp,GTA IV job poll loop,,"the 
 binding,82169400,Gta4XAudioSupervisor,,doc 20 s2.17: XAudio's supervisor thread entry (ExCreateThread in sub_82169578, then KeSetBasePriorityThread 15); reached only through the function table
 binding,821694C8,Gta4XAudioPeon,,doc 20 s2.17: XAudio's other processing threads' entry (the same creation loop); reached only through the function table
 reviewed-file,ultimate/app/src/cpu/gta4_xaudio_threads.cpp,GTA IV XAudio thread priority,,"hooks the two XAudio thread entries to set the host priority the game asks for (gta4_xaudio_thread_priority, -1 by default), then runs the generated entry unchanged"
+reviewed-file,ultimate/app/src/cpu/gta4_threads_rules.h,GTA IV thread roles,,"doc 21 (U20): thread entries and RAGE thread functions compared with a starting thread's entry and its trampoline block's first word; no hook, no call"

@@ -72,6 +72,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     int default_choice = 0;
     std::string custom;            // the raw value when value is -1
     bool dirty = false;
+    bool header = false;           // theft4-nx (U20): a category's caption row in the Debug tab (not chosen)
   };
 
  protected:
@@ -79,7 +80,9 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 
  private:
   enum class State { kClosed, kOpening, kOpen, kClosing };
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTabCount };
+  // theft4-nx (2026-11-19, U20): Debug (the optimisations, by category), Bench (presets and benchmark segments, the
+  // live numbers) and Threads (each thread's CPU, mask and priority now).
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kDebug, kBench, kThreads, kTabCount };
 
   void Open();
   void BeginClose();
@@ -96,6 +99,10 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void DrawTabs(float width);
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
   void DrawAchievements();
+  void DrawLive(bool threads);      // theft4-nx (U20): the Bench tab's numbers, or the Threads tab's table
+  void BenchAction(Setting& s);     // theft4-nx (U20): a Bench row pressed
+  void SetDebugValues(int preset);  // theft4-nx (U20): a preset's values (-1: the defaults), applied as rows are
+  std::vector<Setting>* RowsOf(int tab);
   void DrawFooter(float height);
   float FooterHeight(float width) const;
   float FooterKeysHeight() const;  // the footer with the buttons' line alone (the Achievements tab)
@@ -111,6 +118,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   bool scroll_to_row_ = false;
   std::vector<Setting> settings_;
   std::vector<Setting> controls_[4];
+  std::vector<Setting> debug_, bench_;  // theft4-nx (U20)
   bool loaded_ = false;
   float row_height_ = 0.0f;
 };

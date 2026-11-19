@@ -91,6 +91,13 @@ thread_local uint8_t t_guest_kind = 0;
 // one it waits for.
 extern "C" void rex_spin_hint(void) { rex::thread::MaybeYield(); }
 
+// theft4-nx (2026-11-19, U20): see XThread::Execute. entry/context: the thread's start address and parameter as the
+// guest created it; name: the XThread's name so far; game_cpu: the hardware thread the game asked for (0-5).
+#if REX_PLATFORM_SWITCH
+extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint8_t* base, const char* name,
+                                          uint32_t game_cpu) __attribute__((weak));
+#endif
+
 namespace rex::system {
 
 const uint32_t XAPC::kSize;
@@ -753,6 +760,16 @@ void XThread::Execute() {
   // Required on Windows before any CreateFiber; provides the fallback handle
   // when another fiber switches back to the main execution context.
   main_fiber_ = rex::thread::Fiber::ConvertCurrentThread();
+
+  // theft4-nx (2026-11-19, U20): the app sees each guest thread once, on that thread, before its code runs (a weak
+  // symbol: titles that do not define it pay one null check per thread start). GTA IV names and places its threads
+  // by entry (app/src/cpu/gta4_threads.cpp).
+#if REX_PLATFORM_SWITCH
+  if (RexAppGuestThreadStarting) {
+    RexAppGuestThreadStarting(creation_params_.start_address, creation_params_.start_context, base,
+                              thread_name_.c_str(), active_cpu());
+  }
+#endif
 
   // Execute the function
   REXSYS_NOISY_DEBUG("XThread::Execute - Calling function at {:08X}", address);

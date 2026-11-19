@@ -35,7 +35,11 @@
 #if REX_PLATFORM_SWITCH
 #include <pthread.h>
 #include "profiler/switch_cpu_profiler.h"  // banjo-nx (2026-10-28): the A/B halves' CPU a frame
+// theft4-nx (2026-11-19, U20): the threads' names (sdk/src/ui/switch_perf.cpp, libnx).
+extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char *name);
+extern "C" uint32_t threadGetCurHandle(void);
 #endif
+#include "cpu/t4_bench.h"  // theft4-nx (2026-11-19, U20): the benchmark's frame, render-thread and GPU times
 
 #include <plume_render_interface.h>
 #if REX_PLATFORM_SWITCH
@@ -1277,6 +1281,7 @@ std::string Report(double seconds) {
 namespace banjo::renut_gpu {
 
 void StatsGameFrame() {
+  theft4::bench::OnGameFrame();  // theft4-nx (U20): one clock read and a store
   const auto now = std::chrono::steady_clock::now();
   std::lock_guard lock(g_stats.mutex);
   if (g_stats.start == std::chrono::steady_clock::time_point{}) {
@@ -1703,6 +1708,7 @@ void StatsRenderThreadFrame(double busy_ms) {
     {  // sasrt-nx (2026-11-09; port 54): the frame's draws to its half (this runs on the render thread, which counts them)
       static uint64_t last_draws = 0;
       g_stats.halves[g_stats.half].draws += g_ab_draws - last_draws;
+      theft4::bench::OnRenderFrame(busy_ms, g_ab_draws - last_draws);  // theft4-nx (U20)
       last_draws = g_ab_draws;
     }
     target = AbTargetLocked();
@@ -1716,6 +1722,7 @@ void StatsRenderThreadFrame(double busy_ms) {
 }
 
 void StatsGpuFrame(double ms) {
+  theft4::bench::OnGpuFrame(ms);  // theft4-nx (U20)
   std::lock_guard lock(g_stats.mutex);
   ++g_stats.total.gpu_frames;
   g_stats.total.gpu_ms += ms;
@@ -2425,6 +2432,9 @@ void OnRenderThreadStart() {
               core < 0 ? std::string("not pinned")
                        : fmt::format("pinned to core {}{}", core, core_ok ? "" : " (NOT accepted)"),
               RexSwitchCurrentCore());
+  // theft4-nx (2026-11-19, U20): named, so the profile and the thread layout (cpu/gta4_threads.cpp) know it; after its
+  // pin (the layout never moves it).
+  RexSwitchPerfSetThreadName(threadGetCurHandle(), "renut render");
   // banjo-nx (2026-10-27): the four-core mode's state (sdk/src/core/threading_switch.h).
   {
     char cores[384];
@@ -2445,6 +2455,13 @@ void OnBackgroundThreadStart(const char *what) {
               priority_ok ? "" : " (NOT accepted)",
               core < 0 ? std::string("not pinned")
                        : fmt::format("pinned to core {}{}", core, core_ok ? "" : " (NOT accepted)"));
+  // theft4-nx (2026-11-19, U20): "rnbg ..." names it for the profile and the thread layout (t4_core_renut_bg), after
+  // its own pin, which the layout gives back with the key at 0.
+  {
+    char name[32];
+    std::snprintf(name, sizeof(name), "rnbg %s", what);
+    RexSwitchPerfSetThreadName(threadGetCurHandle(), name);
+  }
 #else
   (void)what;
 #endif

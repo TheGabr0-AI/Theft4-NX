@@ -1,0 +1,141 @@
+// Theft4-NX (2026-11-19, U20): the debug menu's options (gta4_debug_options.h).
+//
+// Only keys whose value changes what the code does. Live ("at once") only where the code reads the key at each use:
+// the thread layout (t4_core_*, t4_prio_*: gta4_threads.cpp applies them to the running threads when the menu changes
+// one), switch_yield_backoff (threading_posix.cpp, every backoff) and the benchmark's sampler. Every other key here is
+// latched at start (a static, Renut's LatchTuning, plume's options, the hand natives' state byte) and is marked * by
+// the menu: written to gta4.toml, taken at the next start. Defaults are the NRO's: the code's, or
+// gta4_switch_defaults.toml's where it sets the key.
+#include "gta4_debug_options.h"
+
+#include <fmt/format.h>
+
+#include <rex/cvar.h>
+
+namespace theft4::debug {
+
+const char* PresetName(int preset) {
+  static const char* const kNames[] = {"Baseline", "CPU", "CPU+audio", "GPU", "Full"};
+  return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
+}
+
+namespace {
+
+std::vector<Choice> CoreChoices() {
+  return {{"base (0-2)", "0"}, {"cores 0-2", "1"}, {"core 3 only", "2"}, {"0-3, prefer 3", "3"}, {"cores 0-3", "4"}};
+}
+std::vector<Choice> PrioChoices() { return {{"base 0x3B", "-1"}, {"0x3A", "58"}, {"0x39", "57"}, {"0x38", "56"}}; }
+std::vector<Choice> OnOff() { return {{"On", "true"}, {"Off", "false"}}; }
+std::vector<Choice> OffOn() { return {{"Off", "false"}, {"On", "true"}}; }
+
+Option Header(const char* category) { return Option{"", category, category, {}, 0, false, "", {}}; }
+
+std::vector<Option> Make() {
+  // Presets: Baseline = every default (the U19 NRO's behaviour). CPU = the light threads off cores 0-2 (streaming,
+  // disk cache, path finding, the misc threads, the shader compiler and Renut's background work to core 3; the job
+  // and animation workers allowed on core 3 too) and the frame's chain (main, RenderThread) above the other game
+  // threads. CPU+audio = CPU and the RAGE audio engine and audio update preferring core 3 (the mixer stays on 0-2: U17
+  // C1/C2). GPU = the barrier census (a diagnostic for the next GPU work; GPU time is measured the same in every
+  // preset). Full = CPU+audio and GPU.
+  // preset order:                Baseline  CPU      CPU+audio GPU      Full
+  std::vector<Option> o;
+  o.push_back(Header("CPU and scheduling"));
+  o.push_back({"t4_prio_main", "CPU and scheduling", "Main thread priority", PrioChoices(), 0, false,
+               "GTA IV's main thread (the update). Base: 0x3B, time-sliced with every game thread; 0x3A runs it first.",
+               {nullptr, "58", "58", nullptr, "58"}});
+  o.push_back({"t4_prio_render", "CPU and scheduling", "RenderThread priority", PrioChoices(), 0, false,
+               "[GTA] RenderThread (builds the frame's draws). Base: 0x3B; 0x3A runs it before the other game threads.",
+               {nullptr, "58", "58", nullptr, "58"}});
+  o.push_back({"switch_yield_backoff", "CPU and scheduling", "Spin-wait backoff", OnOff(), 0, false,
+               "Guest spin waits sleep 100 us after 16 quick yields, giving the core to the thread they wait for.",
+               {}});
+  o.push_back({"gta4_xaudio_thread_priority", "CPU and scheduling", "XAudio threads priority",
+               {{"0x2D", "45"}, {"game's 0x3B", "-1"}}, 0, true,
+               "The XAudio mixer and its helpers above the game threads (U11). 0x3B: the audio starves (U10).", {}});
+  o.push_back(Header("Thread affinity"));
+  o.push_back({"t4_core_streamer", "Thread affinity", "Streamer (LZX)", CoreChoices(), 0, false,
+               "[RAGE] pgStreamer::Worker: resource reads and LZX decompression, ~12 % of a core in the street.",
+               {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back({"t4_core_diskcache", "Thread affinity", "Disk cache", CoreChoices(), 0, false,
+               "[RAGE] DiskCache: copies streamed files to the cache.", {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back({"t4_core_path_server", "Thread affinity", "Path server", CoreChoices(), 0, false,
+               "PathServerThread: path finding for the peds and cars, answered asynchronously.",
+               {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back({"t4_core_guest_misc", "Thread affinity", "Other game threads", CoreChoices(), 0, false,
+               "Network, telemetry, content enumeration, probes and XAPI helpers (little CPU).",
+               {nullptr, "3", "3", nullptr, "3"}});
+  o.push_back({"t4_core_particles", "Thread affinity", "Particles (RMPTFX)", CoreChoices(), 0, false,
+               "RMPTFX Update: the particle systems' update.", {}});
+  o.push_back({"t4_core_rage_audio", "Thread affinity", "RAGE audio engine", CoreChoices(), 0, false,
+               "[RAGE Audio] - Engine Thread, ~27 % of a core: it feeds the mixer. Listen for gaps when moved.",
+               {nullptr, nullptr, "3", nullptr, "3"}});
+  o.push_back({"t4_core_audio_update", "Thread affinity", "GTA audio update", CoreChoices(), 0, false,
+               "GTA Audio Update: the game's sound logic.", {nullptr, nullptr, "3", nullptr, "3"}});
+  o.push_back({"t4_core_xma_decoder", "Thread affinity", "XMA decoder", CoreChoices(), 0, false,
+               "The XMA decoder (0x2B, above the system's low threads: on core 3 it can slow the SD reads, U17 C2).",
+               {}});
+  o.push_back({"t4_core_log_writer", "Thread affinity", "Log writer", CoreChoices(), 0, false,
+               "The log's writer thread (SD writes).", {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back(Header("Job system"));
+  o.push_back({"t4_core_task_workers", "Job system", "Task workers", CoreChoices(), 0, false,
+               "sysTaskManager's workers (3 x ~11 %): the jobs the main thread waits for. 0-3 lets them use core 3.",
+               {nullptr, "4", "4", nullptr, "4"}});
+  o.push_back({"t4_core_anim_workers", "Job system", "Animation workers", CoreChoices(), 0, false,
+               "[RAGE] crmtScheduler: the animation jobs.", {nullptr, "4", "4", nullptr, "4"}});
+  o.push_back({"gta4_job_poll_yield", "Job system", "Idle workers yield", OnOff(), 0, true,
+               "GTA IV's job workers give up the core when they find no job (U8: ~1.1 core freed).", {}});
+  o.push_back(Header("Rendering and deko3d"));
+  o.push_back({"banjo_deko3d_vertex_texture_barrier", "Rendering and deko3d", "Vertex texture barrier", OnOff(), 0,
+               true, "A draw whose vertex shader samples a texture waits for the GPU's earlier writes (port 161).", {}});
+  o.push_back({"gta4_renut_clamp_7e3_skip_additive", "Rendering and deko3d", "7e3 clamp off for additive", OnOff(),
+               0, true, "The 7e3 clamp kept off ONE/ONE lights only (U19: windows right, no lamp disc).", {}});
+  o.push_back({"banjo_renut_resolve_skip", "Rendering and deko3d", "Skip unchanged resolves", OnOff(), 0, true,
+               "An EDRAM resolve whose source has not changed since the last one is not done again.", {}});
+  o.push_back({"banjo_async_present", "Rendering and deko3d", "Asynchronous present", OnOff(), 0, true,
+               "The window's queue/dequeue calls on a helper thread (deadpool-nx turned it off for pacing spikes).", {}});
+  o.push_back(Header("Shaders and pipelines"));
+  o.push_back({"t4_core_uam", "Shaders and pipelines", "Shader compiler (uam)", CoreChoices(), 0, false,
+               "deko3d's uam compile thread: base pinned to core 2 (~9 % of it in the street).",
+               {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back({"t4_core_renut_bg", "Shaders and pipelines", "Renut background", CoreChoices(), 0, false,
+               "Pipeline prebuild, ring cleaner, list writer, spare image chunk: base pinned to core 2.",
+               {nullptr, "2", "2", nullptr, "2"}});
+  o.push_back(Header("Memory and caches"));
+  o.push_back({"blur_small_alloc_mb", "Memory and caches", "Small-block allocator", {{"32 MB", "32"}, {"Off", "0"}}, 0,
+               true, "Host allocations up to 512 bytes from per-thread free lists instead of the system's lock.", {}});
+  o.push_back({"banjo_xma_frame_cache", "Memory and caches", "XMA frame cache", OnOff(), 0, true,
+               "Decoded XMA frames kept and answered again (~94 % of the frames in the street).", {}});
+  o.push_back(Header("Audio"));
+  o.push_back({"gta4_hand_biquad", "Audio", "Native filter (biquad)", OnOff(), 0, true,
+               "The mixer's filter 828C2D28 as an exact native (MAX-B: no measured change).", {}});
+  o.push_back({"gta4_hand_reverb", "Audio", "Native reverb", OnOff(), 0, true,
+               "The mixer's reverb 828C6740 as an exact native (MAX-A: 15.7 -> 12.7 % of a core).", {}});
+  o.push_back({"gta4_hand_limiter", "Audio", "Native limiter", OnOff(), 0, true,
+               "The mixer's limiter 828C5A58 as an exact native (MAX-A: 12.5 -> 2.5 % of a core).", {}});
+  o.push_back(Header("Diagnostics and profiling"));
+  o.push_back({"t4_bench_sampler", "Diagnostics and profiling", "Benchmark sampler", OnOff(), 0, false,
+               "Per-core and per-thread CPU once a second (~0.3 ms a second). Off: frame, GPU, render times only.", {}});
+  o.push_back({"sasrt_deko3d_diag_barriers", "Diagnostics and profiling", "Barrier census", OffOn(), 0, true,
+               "Counts why each deko3d barrier is made (street: ~1,800 fragment barriers a frame), in the 10 s report.",
+               {nullptr, nullptr, nullptr, "true", "true"}});
+  return o;
+}
+
+}  // namespace
+
+const std::vector<Option>& Options() {
+  static const std::vector<Option> kOptions = Make();
+  return kOptions;
+}
+
+std::string DescribeOptions() {
+  std::string s;
+  for (const Option& o : Options()) {
+    if (!*o.key) continue;
+    if (!s.empty()) s += ' ';
+    s += fmt::format("{}={}{}", o.key, rex::cvar::GetFlagByName(o.key), o.restart ? "*" : "");
+  }
+  return s;
+}
+
+}  // namespace theft4::debug

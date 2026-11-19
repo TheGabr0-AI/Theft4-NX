@@ -24,6 +24,8 @@
 
 // blur-nx (2026-11-13): libnx's nvservices transfer memory size (weak, 8 MB by default), logged at device creation.
 extern "C" u32 __nx_nv_transfermem_size;
+// theft4-nx (2026-11-19, U20): the uam and spare-chunk threads named for the profile and GTA IV's thread layout.
+extern "C" void RexSwitchPerfSetThreadName(u32 handle, const char* name);
 
 namespace plume {
     // ---- helpers
@@ -1620,6 +1622,7 @@ namespace plume {
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
         logf("image heap: the spare-chunk thread started (core %d, priority 0x%X; Deko3DSetImageSpareChunk)",
              g_deko3dOptions.compileCore, uint32_t(priority));
+        RexSwitchPerfSetThreadName(threadGetCurHandle(), "rnbg spare");  // theft4-nx (U20): the layout's renut_bg
         std::unique_lock<std::mutex> lock(spareMutex);
         for (;;) {
             spareWake.wait(lock, [this] { return spareStop || spareWanted; });
@@ -2034,6 +2037,7 @@ namespace plume {
              "; a waiting thread lends its own); background compiles use at most %d%% of the core",
              g_deko3dOptions.compileCore, uint32_t(priority), uint32_t(g_deko3dOptions.compilePriority), uint32_t(asked),
              uint32_t(setResult), allowed, g_deko3dOptions.backgroundCompileShare);
+        RexSwitchPerfSetThreadName(threadGetCurHandle(), "uam compile");  // theft4-nx (U20): the layout's uam
         uam::init(true);
         // Self-test (SwitchWakerHD's): a small shader now, which also builds the resident frontend's tables before the
         // game's first variant.
