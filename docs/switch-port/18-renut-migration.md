@@ -754,3 +754,9 @@ ogni apertura i frame registrati con draw e quelli presentati, e perché gli alt
   (zlib / MIT / MPL-2.0 patches) come with their licences and notices, as `THIRD_PARTY_NOTICES.md` already does for
   plume.
 - Game data (the generated code, shaders, packages, captures) stays local.
+
+**U22 (2026-11-20).** L'overlay di debug dell'SDK (F3, "Debug") era vuoto con Renut: `ReXApp::SetGuestFrameStats` non
+aveva chiamanti; ora `renut_app.h` gli passa `renut::frame_stats::Get()` (fps, ms). Il draw log di Renut
+(`banjo_renut_diag_draw_log_s`) si ripete ogni `gta4_drawlog_every_s` secondi (al più `gta4_drawlog_max` volte) e porta
+l'hash della `PipelineKey` di ogni draw (`pk`): due frame della stessa inquadratura si confrontano passata per passata con
+`tools/ultimate/run_analysis/drawlog_diff.py` (doc 22 §7.5).

@@ -3,7 +3,7 @@ table: Baseline, CPU, CPUaudio, GPU, Full, AudioNX, CPUaudio+NX), the benchmark 
 and the glitch hunt's draw log. Refuses to overwrite."""
 import os, sys
 
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'out', 'u22', 'variants')
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'out', 'u22', 'variants')
 if os.path.exists(out):
     sys.exit(f'{out} exists')
 os.makedirs(out)

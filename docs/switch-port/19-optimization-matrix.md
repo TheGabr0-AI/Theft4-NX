@@ -426,3 +426,18 @@ Dati e catena in `22-u21-report.md`. Le run U20 (scene libere) indicano il layou
 | Mixer `sub_8216D7E0` nativo esatto | 36,5 % del mixer (~31 % di un core, MAX-A) | — | la riduzione di lavoro più grande disponibile | audio, se non esatto | A/B bit per bit | proposta (doc 22 §3.3) |
 | Render thread ReNut per draw | 60 % di un core, ~5.000 draw/frame | — | meno lavoro per draw | immagine | catture | proposta |
 | LZX `sub_829B2600` nativo | 80 % del pgStreamer | — | streaming più leggero | dati | confronto byte per byte | proposta |
+
+## 13. U22 (2026-11-20): nativi audio non esatti, layout CPU come default
+
+| intervento | dove | stato | prova | atteso / misurato |
+|---|---|---|---|---|
+| route del mix sotto -80 dB non mixate | `8216DBB0` (nel router 36,5 % del mixer) | implementato, testato su PC | PC: 97,2-97,6 % delle ~370.000 route/s saltate, livello d'uscita uguale | [S] mixer -20 punti di un core; Switch da misurare (piano U22) |
+| sorgente muta non mixata | `8216DBB0` | implementato, PC | 1,4-1,7 % | piccolo |
+| filtro voce su righe mute | `828C2D28` (15,7 %) | implementato, PC | 0,2-1,3 % saltato (scena dell'intro) | piccolo nella scena PC; strada da misurare |
+| biquad multicanale NEON 4 corsie + canali muti | `828C7848` (5,9 %) | implementato, PC (test: differenza 0) | PC: tutti i canali muti | fino a -5,9 % del mixer |
+| waveshaper nativo | `828C3AA0` (2,2 %) | implementato, test host | non chiamato nella scena PC | ≤ 2,2 % |
+| riverbero fermo sul silenzio | `828C6740` (11,7 %) | implementato, PC | PC: 100 % fermo (ingresso muto) | fino a -11,7 % dove muto |
+| ricampionatore NEON | `82188C28` (8,9 % con il chiamante) | implementato, test host ≤ 3,6e-7 | PC: ~3,6 M campioni/s | parte degli 8,9 % |
+| stereo dal gioco | `audio_speaker_config = 1` | variante toml | da ascoltare | ignoto |
+| layout CPU+audio come default | `t4_preset` | default U22 | U20 contro sessione U21 [SW, indicativo]: 11,0-12,1 contro 9,2-10,2 fps in strada | da confermare nel piano |
+| FPCR in una sola modalità | tutto il codice di gioco | proposto (variante NRO) | blur-nx +4,6 % fps | non in U22 |

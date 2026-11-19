@@ -2274,3 +2274,9 @@ guadagno GPU per cucina e filmato in questo ciclo; i thread leggeri sul core 3 (
   lancia sempre (`pthread_detach` di libnx non esiste: ENOSYS). Usare `threadCreate` di libnx (come `StartBackground` di
   `banjo_hot_guest.cpp`, port 72) o un thread che si unisce. U20 l'ha incontrata nel menu di gioco. Il menu della base
   ora si apre con L+R+Su in Theft4 (`input_menu_combo`).
+- **U22 (2026-11-20, doc 22 §7).** Tre trappole del generatore delle copie: (1) `localize_native.py` lanciato da solo
+  dopo `post_codegen` non trova dati validi in `out/reg_liveness.json` (il timbro è dell'albero prima dei passi
+  successivi): rilanciare `reg_liveness.py` prima; (2) una funzione aggiunta a `hand.txt` sparisce dai bulk se non è anche
+  in `localized.txt`; (3) un nativo senza `calls=` viene chiamato come `Native(ctx, base, s)`: va dichiarato
+  `template <class S>`, non `<class C, class S>`. Nuovo: i nativi audio non esatti di GTA IV (`gta4_audio_nx*.h`) come
+  modello per un nativo che rinuncia nelle forme della guardia e ha una chiave a caldo per l'A/B nella stessa sessione.

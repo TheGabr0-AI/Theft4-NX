@@ -249,10 +249,85 @@ non esatti rinunciano. Letti dal listato PowerPC (`tools/renut-gta4/asm.py` sul 
 | 10 | (configurazione) | il gioco mixa 5.1, la porta riduce a stereo | `audio_speaker_config = 1`: il gioco mixa stereo da sé | da ascoltare | toml `-stereo` |
 
 Non fatti, con il perché: **limiter** `828C5A58` (3,4 %: già nativo, sul bus master che in strada non è mai muto);
-**router** `8216D7E0` come nativo intero (il suo costo è nel mix #1-2 e nei cambi di FPCR: vedi §7.5); **RAGE audio**
+**router** `8216D7E0` come nativo intero (il suo costo è nel mix #1-2 e nei cambi di FPCR: vedi §7.4); **RAGE audio**
 (`828A0A38`, `8289F7A8`, `828AA448`, `82896E28`: logica di gioco, non DSP: nessuna approssimazione sicura senza capirne lo
 stato); **XMA decoder** (host, `memmove` 18,7 %: già frame cache al 92-94 %).
 
 Correttezza [PC]: `tools/ultimate/test_audio_nx.cpp` (g++ -mfma; riferimenti scritti dal listato PowerPC, nell'ordine
 dell'originale): biquad multicanale 1 e 2 stadi **differenza 0**, waveshaper **differenza 0**, ricampionatore a 5
 rapporti (0,5-2,0) **≤ 3,6e-7** assoluto, silenzio / -0 / denormali / NaN, conversione u64→double di `sub_829939A0`.
+
+### 7.3 Menu e overlay [implementato; testato su PC; da verificare su Switch]
+
+- Il menu del gioco (U21: L+R+Su, schede Options / Bench / Threads) non è cambiato: non è mai stato eseguito sulla console
+  (§7.1). Sul PC le sue finestre usano un'altra copia di ImGui e non si vedono (doc 22 §2): il PC non lo prova. La prova
+  è la tappa 1 del pacchetto U22, con `gta4-U22-menucheck.toml` di riserva (apertura automatica: separa i tasti dal
+  disegno) e i log "game menu: opening" / "ImGui frame N drawn" / "overlay so far" della U21.
+- La scheda Options ha il gruppo "Audio, inexact (U22)": le 7 chiavi dei nativi, a caldo. Il preset si sceglie anche
+  senza menu (`t4_preset`, `t4_bench_plan`: nomi `AudioNX`, `CPUaudio+NX`; `test_bench_plan` aggiornato).
+- L'overlay di debug F3 dell'SDK (la "finestra vuota" vista in U21 con la NRO U20) ora mostra fps e ms di Renut. Sulla
+  Switch L+R+Su resta del menu del gioco (U21); F3 si apre dal menu/tastiera.
+
+### 7.4 CPU oltre l'audio [analizzato; il layout come default è implementato]
+
+- **Layout CPU+audio come default** (§7.1: +15-20 % in strada [SW, indicativo]): `gta4-U22.toml` ha `t4_preset =
+  "CPUaudio"`. Il piano misura comunque Baseline contro CPUaudio nella stessa sessione.
+- **FPCR in una sola modalità** (`BLUR_FPCR_ONE_MODE`, blur-nx +4,6 % fps): GTA IV la tiene spenta dalla U15 (regola
+  dell'audio esatto). Con il via libera all'audio non esatto è la leva più ampia rimasta, ma tocca tutto il codice di
+  gioco (denormali scalari) ed è una scelta di compilazione: ricompila ogni file generato (ore a 1 job). Non in U22:
+  proposta come variante a sé (NRO separata) dopo la misura dei nativi, ed è nella richiesta a Chansey (§7.7).
+- **Router `8216D7E0` intero come nativo** (tabella delle route in un passaggio, niente cambi di FPCR): ora che il 97 %
+  delle route non si mixa (§7.6) il suo costo residuo è il giro sulle route e i cambi di modo; da misurare sulla console
+  prima di scriverlo (la quota del router nel profilo U22 dirà quanto resta).
+- **ReNut / RenderThread / LZX / task worker** (§3.3): invariati in U22; nessuna riduzione implementata. LTO e PGO: non
+  usati (vincolo delle prove: build quotidiana, nessun profilo affidabile della build attuale).
+
+### 7.5 Glitch grafici [analizzato; strumento implementato; nessuna correzione]
+
+Le prove esistenti (MAX-A: clamp 7e3 globale spento → niente disco ma finestre nere; MAX-B: varianti di barriera →
+glitch uguali; U19: clamp selettivo per le luci additive → nessuna differenza percepita; U20: ~750-1.800 barriere di
+frammento a frame) escludono le barriere come causa unica e legano il disco delle lampade alla saturazione 7e3, ma
+nessuna isola la **prima passata che diverge**. Correggere senza quella prova sarebbe un'altra ipotesi: in U22 nessun
+cambiamento di rendering. Implementato invece lo strumento per trovarla sulla console:
+- `gta4_drawlog_every_s` / `gta4_drawlog_max` (draw.cpp): il draw log di Renut (`banjo_renut_diag_draw_log_s`, ogni
+  draw di due frame: shader, target, formato, depth, stato) ripetuto ogni N secondi, con l'hash della chiave di pipeline
+  per draw (la variante: il clamp 7e3 ne fa parte);
+- `tools/ultimate/run_analysis/drawlog_diff.py`: i frame come passate (target colore + depth) e la **prima passata e il
+  primo draw che differiscono** tra due frame (o tra un log PC e uno Switch). Provato sul PC (3 catture, 17 passate).
+Un difetto che lampeggia da fermi deve mostrarsi come due frame con passate o varianti diverse; se le passate sono
+uguali, la differenza è nei dati (texture, costanti) e il passo seguente è la lettura delle costanti della passata
+(`gta4_diag_ps_constants`). Tappa 4 del pacchetto (`gta4-U22-drawlog.toml`).
+
+### 7.6 Test sul PC [testato su PC; nessuna misura di tempo valida per la console]
+
+| prova | condizioni | risultato |
+|---|---|---|
+| host `test_audio_nx` | g++ -mfma, riferimenti dal listato PowerPC | 4/4 kernel: filtro multicanale e waveshaper differenza 0; ricampionatore ≤ 3,6e-7; casi limite |
+| host `test_bench_plan` | nomi AudioNX / CPUaudio+NX | superato |
+| A: guardia | build PC U22, nativi spenti, guardia di default, 130 s (intro + gioco) | 54.999 chiamate confrontate, **0 differenze**: le copie rigenerate (`reg_liveness` + `localize_native`) uguali agli originali |
+| B: nativi accesi | tutte le chiavi, guardia spenta | mix: 3,5-3,8 M route ogni 10 s (~370.000/s), **97,2-97,6 % sotto -80 dB**, 1,4-1,7 % sorgente muta; filtro voce 0,2-0,8 % saltato; multicanale: ~5.400 canali/s tutti muti (0 eseguiti); riverbero 100 % fermo; ricampionatore ~3,6 M campioni/s; waveshaper mai chiamato in questa scena |
+| B contro C | dump di 30 s (`audio_dump_output_s`) con e senza nativi | RMS medio -32,3 / -32,4 dBFS, picco 0,168 / 0,155, 0 NaN, 0 secondi muti, 0 campioni a fondo scala; per secondo entro 1-2 dB (run non allineate) |
+| E: percorsi forzati | filtro multicanale, waveshaper e ricampionatore accesi, salti dei muti spenti | il filtro NEON elabora ~5.400 canali/s nel gioco; uscita come C (-32,4 dBFS, picco 0,155, 0 NaN) |
+| D: piano | Baseline → AudioNX → CPUaudio+NX, 15 s ciascuno, + draw log ogni 10 s | chiavi a caldo applicate e tolte (route saltate 0 → 97,4 % → 0); 3 catture del draw log |
+
+Lettura: la quasi totalità delle route XAudio di GTA IV ha guadagno nullo (matrici 5.1 con molti zeri e voci senza
+uscita): il mix NEON (`8216DBB0`, ~62 % del router, cioè ~22 % del thread del mixer [SW, U18-U20]) si riduce a circa
+3 chiamate su 100. **Stima [S]**, da misurare sulla console: il thread del mixer da ~85-95 % a ~65-75 % di un core.
+Non è una misura: la prova è il piano della tappa 2 (A/B nella stessa sessione).
+
+### 7.7 Richiesta per Chansey [preparata, non inviata]
+
+Testo pronto in `out/u22/chansey_request.md` e nella pagina condivisibile (link nel report finale): tabella thread e
+funzioni, evidenze sul mixer e su `8216D7E0`, i 10 interventi di U22, l'autorizzazione al non esatto e al lieve calo di
+qualità, e le domande: il router intero come nativo, FPCR in una modalità (tutto il gioco o solo i thread audio), mix a
+24 kHz o bus stereo, il thread RAGE audio, il "voice floor" sull'intera catena di una voce.
+
+### 7.8 Pacchetto U22
+
+`out/console-runs/u22` (generatori `tools/ultimate/run_packages/u22/`): NRO, `gta4.toml` (= `gta4-U22.toml`) e le
+varianti `-plan`, `-NX`, `-AudioNX`, `-stereo`, `-drawlog`, `-menucheck`; `README-U22.txt` con le tappe (NRO
+controllata in hbmenu, menu, A/B audio, gioco con i nativi, glitch). NRO `d7adb6c291bc+u22`, 68.143.301 byte,
+SHA-256 `b9651afb46c61fa7cd34e97e3b72a54b51bc1db55602e1f193953e11cef14aaf`, NACP `0.7.0-u22`, cache DKSH di riferimento
+U10 (`438346a3…`, non copiata: resta quella della SD). `package_switch.py` con `--allow-dirty`: l'etichetta `+u22` dello
+stamp non coincide alla lettera con HEAD e il percorso di uscita di `make_tomls.py` era stato corretto dopo il commit
+(nessun file che entri nella NRO).

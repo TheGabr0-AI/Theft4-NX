@@ -249,3 +249,17 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Confronti:** solo fra segmenti della stessa sessione, stessa scena, da fermi; le run libere (U20) sono indicative.
 - **Un thread a priorità alta che consuma un core** (U20: `main (UI)`) si vede nel profilo a 10 s: controllare
   `main (UI)` < 2 % prima di leggere gli fps.
+
+**Dalla U22 (2026-11-20; doc 22 §7).**
+- **Prima di ogni run, la NRO giusta.** In U21 tutte e cinque le run hanno eseguito la NRO U20 (stamp nel log alla riga 3:
+  `build ef845a0d3cb9+u20`). Le NRO vecchie vanno fuori da `sdmc:/switch/` (hbmenu le elenca tutte con lo stesso nome);
+  da U22 la versione NACP è `0.7.0-<etichetta>` e va letta in hbmenu prima di giocare. Leggere lo stamp nel log è il primo
+  passo dell'analisi di ogni cartella.
+- **A/B dei nativi audio nella stessa sessione:** `t4_bench_plan` con i preset `AudioNX` e `CPUaudio+NX` (chiavi a caldo);
+  la riga `[audio-nx]` (con `gta4_anx_census = true`) dice ogni 10 s quante route/righe sono state saltate.
+- **Rigenerare le copie calde a mano:** `reg_liveness.py` va rilanciato prima di `localize_native.py --list --bulk` (il
+  suo JSON vale solo per l'albero da cui è stato fatto: senza, "data NOT available" e copie diverse), poi
+  `limiter_lazy_log10.py --hot`. Una funzione con un nativo in `hand.txt` deve stare in `localized.txt` (altrimenti sparisce
+  dai bulk). Controllo: build PC con la guardia, 0 differenze.
+- **Glitch:** `banjo_renut_diag_draw_log_s` + `gta4_drawlog_every_s` da fermi davanti al difetto; `drawlog_diff.py LOG A B`
+  dà la prima passata diversa tra due frame (o tra il log PC e quello Switch con `--other`).

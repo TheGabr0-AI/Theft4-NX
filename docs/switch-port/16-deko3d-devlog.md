@@ -4674,3 +4674,15 @@ the opening is logged with the overlay's state (frames recorded with draws, pres
 `t4_preset`, `t4_bench_plan` (the benchmark from the toml alone). On the PC the overlay records frames with no draws: the
 app's dialogs use the executable's own Dear ImGui there (gpu.cmake), so the PC cannot prove the menu; the console's log
 line will. No GPU change: the glitches are not explained by U20's data (doc 22 §4).
+
+## U22 (2026-11-20): la sessione U21 era la NRO U20; nativi audio non esatti; overlay F3; draw log periodico
+
+- Le cinque cartelle U21 riportano `build ef845a0d3cb9+u20`: menu "vuoto" = overlay F3 di U20 senza statistiche;
+  crash del piano = `std::thread::detach` di U20 (`rex_crash.log` simbolizzato con l'ELF U20); preset ignorati (`t4_preset`
+  sconosciuto a U20). Strada col layout base 9,2-10,2 fps contro 11,0-12,1 dei layout CPU di U20 (doc 22 §7.1).
+- Nativi audio non esatti (via libera di Chansey; modello blur-nx): mix XAudio (route < -80 dB, sorgenti mute), filtro voce,
+  biquad multicanale NEON, waveshaper, riverbero fermo sul silenzio, ricampionatore NEON; chiavi `gta4_anx_*` a caldo,
+  preset `AudioNX` e `CPUaudio+NX`. PC: guardia 0 differenze (nativi spenti); nativi accesi: 97,4 % delle ~370.000
+  route/s saltate, livello d'uscita invariato (-32,3 contro -32,4 dBFS).
+- Overlay F3 con le statistiche di Renut; versione NACP con l'etichetta della build; draw log ogni N secondi con l'hash
+  della chiave di pipeline e `drawlog_diff.py`. Nessuna correzione grafica (nessuna passata divergente ancora isolata).
