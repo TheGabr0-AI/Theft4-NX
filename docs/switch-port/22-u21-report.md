@@ -176,3 +176,83 @@ istruzioni in `README-U21.txt`. Tappa 1 (2 minuti): L+R+Su apre il menu? Le tre 
 Un preset si applica? Se la tappa 1 fallisce: `gta4-U21-menucheck.toml` (apertura automatica) dice se il problema è
 l'input o il disegno, e la tappa 2 si fa comunque **senza menu** con `gta4-U21-plan.toml` (Baseline, CPU, CPU+audio due
 volte, 30 s ciascuno, in strada da fermi).
+
+## 7. U22 (2026-11-20): la sessione U21 letta, i nativi audio non esatti, il menu, la caccia ai glitch
+
+Livelli usati: **analizzato** · **implementato** · **testato su PC** · **verificato su Switch** · **misurato su Switch**.
+
+### 7.1 La sessione U21 [SW: log letti; nessuna misura nuova della build U21]
+
+Le cinque cartelle (`out/console-runs/u21/COPY_TO_SD/switch/theft4-ultimate/{U21,plan,CPU,CPUaudio,Full}`) dicono tutte,
+alla riga 3 del log, `build ef845a0d3cb9+u20 (everyday)` e `game menu buttons: A+B+X+Y+L+R`: **la console ha avviato
+la NRO U20** (la sua copia rinominata `theft4-ultimate-u20.nro` era nella stessa cartella, con lo stesso nome in hbmenu).
+La NRO U21 (`135452db9f16+u21`) non è mai stata eseguita. Di conseguenza:
+
+- **"Il menu si apre ma è vuoto"**: in U20 L+R+Su è la scorciatoia F3 (`menu shortcut: F3` 8 volte nella run U21, 2 in
+  `plan`), che apre l'overlay di debug dell'SDK (`overlay_debug.txt` salvato accanto al toml). Quell'overlay non ha mai
+  ricevuto le statistiche: `ReXApp::SetGuestFrameStats` non ha chiamanti, quindi la finestra "Debug" è vuota (solo il
+  titolo). **Corretto in U22** (`renut_app.h`: le statistiche di Renut, fps e ms). Il menu del gioco U21/U22 non è
+  ancora stato visto sulla console.
+- **Crash del piano**: `plan/logs/rex/rex_crash.log`, `std::terminate: std::system_error: Function not implemented`,
+  simboli con l'ELF U20: `__terminate` ← `std::thread::detach()` ← `theft4::bench::EnsureSampler()` ←
+  `theft4::bench::Start` ← `OnGameFrame` ← `D3DDevice_Swap_hook`. È il segmento automatico di U20 (`t4_bench_auto_after_s
+  = 120` del toml del piano, che U20 conosce) con il `detach()` che libnx non supporta: lo stesso difetto già corretto in
+  U21 (thread libnx). Avvenuto 2 minuti dopo l'avvio, come il toml chiedeva.
+- **CPU / CPUaudio / Full "non migliori, forse peggio"**: i toml U21 dicevano solo `t4_preset = "..."`, chiave che U20
+  non ha: le tre run sono **U20 con il layout base**. Tabella (`tools/ultimate/run_analysis/u20_runs.py`, finestre di
+  10 s raggruppate per carico; scene libere):
+
+| run (NRO) | layout reale | strada: fps mediani | p99 ms | draw/frame | CPU tot % |
+|---|---|---:|---:|---:|---:|
+| "U21" (U20) | base | 9,9 | 146 | 4.197 | 300 |
+| "plan" (U20) | base (crash a 2 min) | 15,2 (1 finestra) | 101 | 2.947 | 292 |
+| "CPU" (U20) | base | 9,2 | 156 | 4.275 | 300 |
+| "CPUaudio" (U20) | base | 9,7 | 147 | 4.309 | 300 |
+| "Full" (U20) | base | 10,2 | 130 | 3.633 | 301 |
+| U20 `CPU` (toml con le chiavi) | CPU | 12,1 | 104 | 3.988 | 332 |
+| U20 `CPUaudio` | CPU+audio | 11,0 | 121 | 4.009 | 339 |
+| U20 `Full` | Full | 11,6 | 107 | 4.068 | 340 |
+
+  Lettura [SW, indicativa: scene non identiche]: con il layout base la CPU totale si ferma a ~300 % (il core 3 non
+  lavora per il gioco); con i layout CPU di U20 sale a 332-340 % e la strada passa da 9,2-10,2 a 11,0-12,1 fps
+  (p99 da 130-156 a 104-121 ms), a carico simile (~4.000 draw/frame). È la conferma più solida finora che il layout
+  CPU aiuta: **U22 lo usa come default** (`t4_preset = "CPUaudio"`: audio riferito buono in U20; il mixer resta su 0-2).
+  La prima run U20 (5,4 fps) resta esclusa (thread UI al 104-128 %, §1.1).
+
+**Perché è successo e cosa cambia**: hbmenu mostra ogni `.nro` sotto `/switch` con il nome del NACP ("Theft4 Ultimate"
+per tutte). Da U22 la versione NACP porta l'etichetta della build (`0.7.0-u22`, `build_switch.bat` →
+`THEFT4_NRO_VERSION`) e il README chiede di spostare le NRO vecchie fuori da `/switch` e di controllare la versione in
+hbmenu prima di giocare.
+
+### 7.2 Nativi audio non esatti (via libera di Chansey) [implementato; testato su PC: §7.6; Switch: da misurare]
+
+Codice: `ultimate/app/src/cpu/hot/gta4_audio_nx.h` (nativi), `gta4_audio_nx_kernels.h` (kernel puri, testati sul PC),
+`gta4_audio_nx_tune.h` + `src/cpu/gta4_audio_nx.cpp` (chiavi, censimento). Modello: `ChanseyIsTheBest/blur-nx`
+(`app/src/cpu/hot/blur_hand_natives_audio.h`, `app/src/blur_nx_mix.cpp`, letti nel codice: soglia di silenzio dei
+guadagni #21, righe silenziose #197, effetti fermi sulle voci mute #197b, rampa costante #24, copia del ricampionatore
+#49; regola: possono cambiare i campioni, mai lo stato che il gioco rilegge). Ogni nativo ha la sua chiave **a caldo**,
+spenta di default; il preset **AudioNX** (indice 5) le accende tutte, **CPUaudio+NX** (6) le unisce al layout CPU+audio:
+il piano automatico le alterna nella stessa sessione, nello stesso punto (A/B). Nelle forme della guardia (PC) i nativi
+non esatti rinunciano. Letti dal listato PowerPC (`tools/renut-gta4/asm.py` sul codice generato):
+
+| # | funzione (quota del mixer, U20 strada [SW]) | cosa fa il gioco | intervento | esatto? | chiave |
+|---|---|---|---|---|---|
+| 1 | `8216DBB0` mix XAudio (dentro i 36,5 % del router `8216D7E0`) | per route: dst += src × rampa di guadagno, 256 campioni | route con |guadagno| < soglia su tutta la rampa: non mixata | no (-80 dB) | `gta4_anx_mix_floor` |
+| 2 | idem | | sorgente tutta zero: non mixata | sì a meno del segno di 0 | `gta4_anx_mix_silent` |
+| 3 | `828C2D28` filtro voce, 2 coppie biquad (15,7 %) | LPF/HPF in cascata su un canale | riga muta e stati < -120 dB: stati a 0, niente calcolo | no | `gta4_anx_filter_silent` |
+| 4 | `828C7848` biquad multicanale (5,9 %) | TDF-II, 1-2 stadi, maschera canali | 4 canali per vettore NEON, ogni corsia la catena del suo canale con le stesse op fuse | sì sul A57 (test: differenza 0) | `gta4_anx_mc_filter` |
+| 5 | idem | | canale muto con stati < soglia: saltato | no | `gta4_anx_filter_silent` |
+| 6 | `828C3AA0` waveshaper (2,2 %) | guadagno, clamp, tabella 201 parole, dry/wet | forma tabella in float host (la forma "curva" resta del gioco) | sì (test: 0) | `gta4_anx_shaper` |
+| 7 | idem | | riga muta: una costante | sì a meno del segno di 0 | `gta4_anx_shaper` + `filter_silent` |
+| 8 | `828C6740` riverbero Freeverb (11,7 %) | 8 comb + 4 allpass per canale | ingresso muto e uscita < -100 dB da ≥16 frame: non calcolato | no (coda < -100 dB) | `gta4_anx_reverb_idle` |
+| 9 | `82188C28` ricampionatore 16 bit (8,9 % con `82185E38`) | interpolazione lineare 32.32, rampa di guadagno, 8 campioni a blocco costruiti un halfword alla volta | campioni raccolti, interpolazione 4 corsie | no: ≤ 3,6e-7 (1/85 di un passo a 16 bit) | `gta4_anx_resampler` |
+| 10 | (configurazione) | il gioco mixa 5.1, la porta riduce a stereo | `audio_speaker_config = 1`: il gioco mixa stereo da sé | da ascoltare | toml `-stereo` |
+
+Non fatti, con il perché: **limiter** `828C5A58` (3,4 %: già nativo, sul bus master che in strada non è mai muto);
+**router** `8216D7E0` come nativo intero (il suo costo è nel mix #1-2 e nei cambi di FPCR: vedi §7.5); **RAGE audio**
+(`828A0A38`, `8289F7A8`, `828AA448`, `82896E28`: logica di gioco, non DSP: nessuna approssimazione sicura senza capirne lo
+stato); **XMA decoder** (host, `memmove` 18,7 %: già frame cache al 92-94 %).
+
+Correttezza [PC]: `tools/ultimate/test_audio_nx.cpp` (g++ -mfma; riferimenti scritti dal listato PowerPC, nell'ordine
+dell'originale): biquad multicanale 1 e 2 stadi **differenza 0**, waveshaper **differenza 0**, ricampionatore a 5
+rapporti (0,5-2,0) **≤ 3,6e-7** assoluto, silenzio / -0 / denormali / NaN, conversione u64→double di `sub_829939A0`.

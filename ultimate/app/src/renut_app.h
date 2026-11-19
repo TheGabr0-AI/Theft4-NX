@@ -14,6 +14,7 @@
 #include "renut_engine/mnk_controls.h"
 #include "renut_engine/Timer.h"
 #include "renut_engine/Fps.h"
+#include "renut_engine/perf/frame_stats.h"  // Theft4-NX (U22): the debug overlay's frame statistics
 #include "renut_engine/hooks.h"
 // katamari-nx: N&B's title update is not part of this port (Beautiful Katamari has no title update in the user's
 // files). The DLC installer is (2026-10-31, the user's 16 DLC packages): reNut upstream's, game-agnostic.
@@ -120,6 +121,17 @@ public:
         // no context at all. The emulated GPU is a reference image: no overlays.
         if (!banjo::renut_gpu::Active()) return;
 #endif
+        // Theft4-NX (U22): the SDK's debug overlay (F3, the "Debug" window; L+R+Up opened it on the Switch until U20)
+        // drew an empty window: nothing ever gave it the game's frame statistics (SetGuestFrameStats had no caller).
+        // Renut's own (one game frame = one D3DDevice_Swap).
+        SetGuestFrameStats([] {
+            const renut::frame_stats::Snapshot snap = renut::frame_stats::Get();
+            rex::ui::FrameStats f;
+            f.fps = snap.fps;
+            f.frame_time_ms = snap.frame_ms;
+            f.frame_count = snap.fps > 0.0 ? 1 : 0;
+            return f;
+        });
         //drawer->AddDialog(new FpsOverlayDialog(drawer));
         fps_dialog_ = std::make_unique<FpsOverlayDialog>(drawer);
         fps_dialog_->fpsManager = &fpsManager;

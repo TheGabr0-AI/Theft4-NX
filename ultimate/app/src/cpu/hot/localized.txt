@@ -5,3 +5,6 @@
 828C6740 GTA IV reverb (hand-written native, hand.txt: gta4_reverb_native.inc); mixer thread, U18-1 B0 15.5 %
 828C5A58 GTA IV look-ahead limiter (hand-written native, hand.txt: gta4_limiter_native.inc); mixer thread, U18-1 B0 12.1 %
 828C2D28 GTA IV audio filter, two biquad pairs (hand-written native, hand.txt: gta4_biquad_native.inc); mixer thread, U18 MAX-A street 16.3 % of a core
+828C7848 GTA IV multichannel biquad (U22 inexact native, hand.txt: gta4_filter_mc); mixer thread, U20 street 5.9 %
+828C3AA0 GTA IV waveshaper (U22 inexact native, hand.txt: gta4_shaper); mixer thread, U20 street 2.2 %
+82188C28 XAudio 16-bit resampler (U22 inexact native, hand.txt: gta4_resampler); mixer thread, U20 street 8.9 % with 82185E38

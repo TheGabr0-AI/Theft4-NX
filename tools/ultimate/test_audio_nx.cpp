@@ -1,0 +1,219 @@
+// Theft4-NX (U22): host test of the inexact audio natives' kernels (ultimate/app/src/cpu/hot/gta4_audio_nx_kernels.h)
+// against reference loops written from the PowerPC listings (tools/renut-gta4/asm.py), in the originals' own order:
+//   sub_828C7848 one channel at a time, sample by sample, with fused operations (fmadds; fmsubs after an fmuls);
+//   sub_828C3AA0 the table form with the original's fsel / frsp / fctiwz steps;
+//   sub_82188C28 eight outputs a block, the gain lanes g0 + gstep*{0..7} summed with 8*gstep per block (vaddfp), the
+//   fraction from the low 32 bits of the position (vsrw 1, vcfux 31), the int16 scaled 2^-15 (vcfsx 15).
+// Build: g++ -std=c++20 -O2 -mfma -I ultimate/sdk/thirdparty/simde -I ultimate/app/src tools/ultimate/test_audio_nx.cpp
+// (-mfma: simde's vfmaq_f32 is then a fused operation as on the A57; without it simde multiplies and adds, and the
+// multichannel filter differs from the fused reference by ~2e-4 relative near zero crossings.)
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <vector>
+
+#include "cpu/hot/gta4_audio_nx_kernels.h"
+
+using namespace theft4::anx;
+
+static int g_fail = 0;
+#define CHECK(cond, ...)                \
+  do {                                  \
+    if (!(cond)) {                      \
+      std::printf("FAIL: " __VA_ARGS__); \
+      std::printf("\n");                \
+      ++g_fail;                         \
+    }                                   \
+  } while (0)
+
+static float RelErr(float a, float b) {
+  const float d = std::fabs(a - b), m = std::fmax(std::fabs(a), std::fabs(b));
+  return m < 1e-20f ? d : d / m;
+}
+
+// ---- sub_828C7848, one channel (the listing's loc_828C7B78 and loc_828C790C bodies)
+static void RefMc(uint8_t* row, float st[4], const McCoef& c) {
+  float s1 = st[0], s2 = st[1], t1 = st[2], t2 = st[3];
+  for (int n = 0; n < 256; ++n) {
+    const float x = LoadBE(row + 4 * n);
+    float y = std::fma(x, c.b0, s1);
+    const float u = y * c.a1, v = y * c.a2;
+    s1 = std::fma(x, c.b1, -u) + s2;
+    s2 = std::fma(x, c.b2, -v);
+    if (c.cascade) {
+      const float y2 = std::fma(y, c.b0, t1);
+      const float u2 = y2 * c.a1, v2 = y2 * c.a2;
+      t1 = std::fma(y, c.b1, -u2) + t2;
+      t2 = std::fma(y, c.b2, -v2);
+      y = y2;
+    }
+    StoreBE(row + 4 * n, y * c.gain);
+  }
+  st[0] = s1;
+  st[1] = s2;
+  st[2] = t1;
+  st[3] = t2;
+}
+
+static void TestMc(std::mt19937& rng) {
+  std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+  for (int cascade = 0; cascade < 2; ++cascade) {
+    // A stable low-pass (RBJ, fc/fs ~ 0.05, Q 0.7).
+    const double w = 2 * 3.141592653589793 * 0.05, al = std::sin(w) / (2 * 0.7), a0 = 1 + al;
+    McCoef c{float((1 - std::cos(w)) / 2 / a0), float((1 - std::cos(w)) / a0), float((1 - std::cos(w)) / 2 / a0),
+             float(-2 * std::cos(w) / a0), float((1 - al) / a0), 0.8f, cascade != 0};
+    std::vector<uint8_t> rows(4 * 1024), ref(4 * 1024);
+    for (int k = 0; k < 4 * 256; ++k) StoreBE(rows.data() + 4 * k, u(rng));
+    ref = rows;
+    float st[4][4], rst[4][4];
+    for (auto& a : st)
+      for (float& v : a) v = 0.01f * u(rng);
+    std::memcpy(rst, st, sizeof(st));
+    uint8_t* lanes[4] = {rows.data(), rows.data() + 1024, rows.data() + 2048, rows.data() + 3072};
+    McBiquad4(lanes, st, c);
+    for (int k = 0; k < 4; ++k) RefMc(ref.data() + 1024 * k, rst[k], c);
+    float worst = 0.0f;
+    for (int k = 0; k < 4 * 256; ++k) worst = std::fmax(worst, RelErr(LoadBE(rows.data() + 4 * k), LoadBE(ref.data() + 4 * k)));
+    for (int k = 0; k < 4; ++k)
+      for (int j = 0; j < 4; ++j) worst = std::fmax(worst, RelErr(st[k][j], rst[k][j]));
+    std::printf("mc biquad (cascade %d): worst relative difference %.3g\n", cascade, worst);
+    CHECK(worst < 1e-5f, "mc biquad cascade %d differs by %g", cascade, worst);
+  }
+}
+
+// ---- sub_828C3AA0's table form (the listing's loc_828C3B68 .. loc_828C3BD0)
+static float RefShape(const Shaper& p, float in) {
+  const float f31 = p.gain * in;
+  const float d = f31 - p.lo;
+  const double f13 = d >= 0.0f ? double(f31) : p.lo_to;
+  const double f0 = f13;
+  const double e = f13 - p.hi;
+  const double r = e >= 0.0 ? p.hi : f0;
+  const float x = float(r);
+  const float v = (x + p.bias) * p.scale;
+  const int i = int(std::trunc(v));
+  const float t0 = LoadBE(p.table + 4 * i), t1 = LoadBE(p.table + 4 * (i + 1));
+  const float y = std::fma(t1 - t0, v - float(double(i)), t0);
+  return std::fma(y - x, p.mix, x) * p.out_gain;
+}
+
+static void TestShaper(std::mt19937& rng) {
+  std::uniform_real_distribution<float> u(-1.5f, 1.5f);
+  std::vector<uint8_t> table(201 * 4);
+  for (int k = 0; k <= 200; ++k) StoreBE(table.data() + 4 * k, std::tanh((k - 100) / 50.0f));
+  Shaper p{1.3f, 0.7f, 0.9f, -1.0f, 1.0f, 100.0f, -1.0, 1.0, table.data(), 199};
+  float worst = 0.0f;
+  for (int k = 0; k < 100000; ++k) {
+    const float in = u(rng);
+    worst = std::fmax(worst, RelErr(ShapeOne(p, in), RefShape(p, in)));
+  }
+  std::printf("waveshaper: worst relative difference %.3g\n", worst);
+  CHECK(worst < 1e-6f, "waveshaper differs by %g", worst);
+  // A silent row: the constant the curve gives at 0, written once per sample; the same with and without the shortcut.
+  std::vector<uint8_t> a(1024, 0), b(1024, 0);
+  StoreBE(a.data() + 8, -0.0f);
+  StoreBE(b.data() + 8, -0.0f);
+  CHECK(ShapeRow(p, a.data(), true), "a silent row not seen as silent");
+  ShapeRow(p, b.data(), false);
+  // The same values (a -0 left as it was where the full path writes +0: the sign of a zero only).
+  bool same = true;
+  for (int k = 0; k < 256; ++k) same = same && LoadBE(a.data() + 4 * k) == LoadBE(b.data() + 4 * k);
+  CHECK(same, "the silent shortcut gives other samples");
+}
+
+// ---- sub_82188C28 (the listing's loop at loc_82188D54)
+static void RefResample(const uint8_t* src, uint64_t pos, uint64_t step, float g0, float gstep, uint8_t* out, int count) {
+  float glo[4], ghi[4];
+  for (int k = 0; k < 4; ++k) {
+    glo[k] = std::fma(gstep, float(k), g0);
+    ghi[k] = std::fma(gstep, float(k + 4), g0);
+  }
+  const float ginc = gstep * 8.0f;
+  const uint32_t step_lo = uint32_t(step);
+  uint32_t frac[8];
+  for (int k = 0; k < 8; ++k) frac[k] = uint32_t(pos) + uint32_t(k) * step_lo;
+  const uint8_t* base = src;
+  int left = count;
+  do {
+    int16_t s0[8], s1[8];
+    uint64_t p = pos;
+    for (int k = 0; k < 8; ++k, p += step) {
+      s0[k] = LoadBE16(base + 2 * (p >> 32));
+      s1[k] = LoadBE16(base + 2 * (p >> 32) + 2);
+    }
+    base += 2 * (p >> 32);
+    pos = uint32_t(p);
+    for (int k = 0; k < 8; ++k) {
+      const float g = k < 4 ? glo[k] : ghi[k - 4];
+      const float f = float(frac[k] >> 1) * (1.0f / 2147483648.0f);
+      const float a = s0[k] / 32768.0f, b = s1[k] / 32768.0f;
+      StoreBE(out + 4 * k, std::fma(b - a, f * g, a * g));
+      frac[k] += 8u * step_lo;
+    }
+    for (int k = 0; k < 4; ++k) {
+      glo[k] += ginc;
+      ghi[k] += ginc;
+    }
+    out += 32;
+    left -= 8;
+  } while (left > 0);
+}
+
+static void TestResample(std::mt19937& rng) {
+  std::uniform_int_distribution<int> s(-32768, 32767);
+  std::vector<uint8_t> src(2 * 4096);
+  for (int k = 0; k < 4096; ++k) {
+    const uint16_t v = __builtin_bswap16(uint16_t(int16_t(s(rng))));
+    std::memcpy(src.data() + 2 * k, &v, 2);
+  }
+  const double ratios[] = {0.5, 0.7347, 1.0, 1.25, 2.0};
+  for (double ratio : ratios) {
+    const uint64_t step = uint64_t(ratio * 4294967296.0), pos = 0x7AB31234u;
+    const int count = 256;
+    std::vector<uint8_t> a(4 * count), b(4 * count);
+    const float g0 = 0.3f, gstep = (0.9f - 0.3f) / float(count);
+    Resample(src.data(), pos, step, g0, gstep, a.data(), count);
+    RefResample(src.data(), pos, step, g0, gstep, b.data(), count);
+    float worst = 0.0f;
+    for (int k = 0; k < count; ++k) {
+      const float x = LoadBE(a.data() + 4 * k), y = LoadBE(b.data() + 4 * k);
+      worst = std::fmax(worst, std::fabs(x - y));
+    }
+    std::printf("resampler ratio %.4f: worst absolute difference %.3g (a 16-bit step is 3.05e-5)\n", ratio, worst);
+    CHECK(worst < 2e-6f, "resampler ratio %g differs by %g", ratio, worst);
+  }
+}
+
+static void TestSmall() {
+  std::vector<uint8_t> row(1024, 0);
+  CHECK(RowSilent(row.data(), 1024), "zeros not silent");
+  StoreBE(row.data() + 1020, -0.0f);
+  CHECK(RowSilent(row.data(), 1024), "-0 not silent");
+  StoreBE(row.data() + 500, 1e-40f);
+  CHECK(!RowSilent(row.data(), 1024), "a denormal seen as silent");
+  StoreBE(row.data() + 500, 0.0f);
+  StoreBE(row.data() + 4, std::nanf(""));
+  CHECK(!RowSilent(row.data(), 1024), "a NaN seen as silent");
+  const uint64_t vals[] = {1, 2, 3, 0xFFFFFFFFull, 0x80000000ull, 123456789ull, 0x7AB31234ull};
+  for (uint64_t v : vals) {
+    const uint64_t bits = U64ToDoubleBits(v);
+    double d;
+    std::memcpy(&d, &bits, 8);
+    CHECK(d == double(v), "u64 %llu -> %.17g", (unsigned long long)v, d);
+  }
+  CHECK(U64ToDoubleBits(0) == 0, "u64 0");
+  const float g0[4] = {0.0f, 1e-6f, 2e-6f, 3e-6f}, sv[4] = {4e-6f, 4e-6f, 4e-6f, 4e-6f};
+  CHECK(std::fabs(RampPeak(g0, sv) - (3e-6f + 63 * 4e-6f)) < 1e-9f, "ramp peak %g", RampPeak(g0, sv));
+  CHECK(Flush(1e-40f) == 0.0f && Flush(1e-30f) == 1e-30f && Flush(-0.5f) == -0.5f, "flush");
+}
+
+int main() {
+  std::mt19937 rng(22);
+  TestSmall();
+  TestMc(rng);
+  TestShaper(rng);
+  TestResample(rng);
+  std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
+  return g_fail ? 1 : 0;
+}

@@ -23,6 +23,10 @@ int main() {
   CHECK(PresetIndex(" cpu_AUDIO ") == 2);
   CHECK(PresetIndex("GPU") == 3);
   CHECK(PresetIndex("Full") == 4);
+  CHECK(PresetIndex("AudioNX") == 5);  // U22
+  CHECK(PresetIndex("audio-nx") == 5);
+  CHECK(PresetIndex("CPUaudio+NX") == 6);
+  CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);
 

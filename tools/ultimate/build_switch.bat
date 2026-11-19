@@ -80,6 +80,9 @@ git -C "%ULT%\.." diff --quiet HEAD -- ultimate tools/ultimate || set "COMMIT=%C
 rem THEFT4_BUILD_LABEL (optional, 2026-11-16, U17): appended to the stamp ("<commit>-dirty+u17"), so two uncommitted
 rem builds of one commit read apart in the log; it recompiles main.cpp alone.
 if not "%THEFT4_BUILD_LABEL%"=="" set "COMMIT=%COMMIT%+%THEFT4_BUILD_LABEL%"
+rem U22: the label is the NRO's NACP version too (hbmenu shows it next to the title: which NRO starts).
+set "NRO_VERSION=0.7.0"
+if not "%THEFT4_BUILD_LABEL%"=="" set "NRO_VERSION=0.7.0-%THEFT4_BUILD_LABEL%"
 rem The SDK's version.h holds the configure's time (sdk/CMakeLists.txt, string(TIMESTAMP)), and this script configures
 rem at every build: with SOURCE_DATE_EPOCH, which CMake's TIMESTAMP honours, that time is the commit's, so two builds of
 rem one commit give the same NRO byte for byte (U7: the minute changed it before).
@@ -89,7 +92,7 @@ cmake -S "%ULT%\app" -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   "-DCMAKE_TOOLCHAIN_FILE=%ULT%\tools\switch\cmake\switch-devkitA64.cmake" "-DDEVKITPRO=%DEVKITPRO%" ^
   "-DREXSDK_DIR=%ULT%\sdk" -DREXGLUE_SWITCH_NVK=OFF "-DREXGLUE_SWITCH_NVK_SDK=%THEFT4_NVK_SDK%" ^
   "-DPYTHON_EXECUTABLE=%THEFT4_PYTHON_FWD%" "-DPython3_EXECUTABLE=%THEFT4_PYTHON_FWD%" ^
-  %FLAVOUR_ARGS% "-DTHEFT4_BUILD_COMMIT=%COMMIT%" "-DTHEFT4_BUILD_NAME=%FLAVOUR%" || exit /b 1
+  %FLAVOUR_ARGS% "-DTHEFT4_BUILD_COMMIT=%COMMIT%" "-DTHEFT4_BUILD_NAME=%FLAVOUR%" "-DTHEFT4_NRO_VERSION=%NRO_VERSION%" || exit /b 1
 cmake --build "%BUILD_DIR%" -j %THEFT4_SWITCH_JOBS% %1 %2 %3 %4 %5 %6 %7 %8 %9 || exit /b 1
 if not exist "%BUILD_DIR%\renut.nro" (
   echo build_switch.bat: no renut.nro in %BUILD_DIR%

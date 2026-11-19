@@ -15,8 +15,9 @@ inline int PresetIndex(std::string_view name) {
   std::string k;
   for (char c : name)
     if (std::isalnum(static_cast<unsigned char>(c))) k += char(std::tolower(static_cast<unsigned char>(c)));
-  static const char* const kKeys[] = {"baseline", "cpu", "cpuaudio", "gpu", "full"};
-  for (int i = 0; i < 5; ++i)
+  // U22: AudioNX 5, CPUaudio+NX 6.
+  static const char* const kKeys[] = {"baseline", "cpu", "cpuaudio", "gpu", "full", "audionx", "cpuaudionx"};
+  for (int i = 0; i < 7; ++i)
     if (k == kKeys[i]) return i;
   return -1;
 }

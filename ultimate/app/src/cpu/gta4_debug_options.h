@@ -9,7 +9,9 @@
 
 namespace theft4::debug {
 
-enum Preset { kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kPresetCount };
+// U22: AudioNX = the inexact audio natives on (gta4_audio_nx.h), every other key at its default; CPUaudio+NX = the
+// CPU+audio layout and the AudioNX keys together (made from those two in Make()).
+enum Preset { kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kPresetCount };
 const char* PresetName(int preset);
 
 struct Choice {

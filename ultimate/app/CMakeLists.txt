@@ -234,6 +234,8 @@ set(RENUT_SOURCES
     src/cpu/gta4_threads.cpp
     src/cpu/gta4_debug_options.cpp
     src/cpu/t4_bench.cpp
+    # Theft4-NX (U22): the inexact audio natives' keys and census (src/cpu/hot/gta4_audio_nx.h).
+    src/cpu/gta4_audio_nx.cpp
     src/cpu/banjo_hot_shard_0.cpp
     src/cpu/banjo_hot_shard_1.cpp
     src/cpu/banjo_hot_shard_2.cpp
@@ -924,10 +926,13 @@ if(REXGLUE_PLATFORM_SWITCH)
     endif()
     # theft4-nx (2026-11-13, U7): GTA IV's NRO, in sdmc:/switch/theft4-ultimate/ (the older tree's stays in
     # sdmc:/switch/theft4/, with its own cache and logs).
+    # theft4-nx (U22): the NACP version carries the build's label (tools/ultimate/build_switch.bat: THEFT4_BUILD_LABEL),
+    # so hbmenu shows which NRO it starts: U21's console session ran U20's NRO (its renamed copy) in all five runs.
+    set(THEFT4_NRO_VERSION "0.7.0" CACHE STRING "The NRO's NACP version (hbmenu shows it)")
     rexglue_switch_add_nro(renut
         NAME "Theft4 Ultimate"
         AUTHOR "Theft4-NX"
-        VERSION "0.7.0"
+        VERSION "${THEFT4_NRO_VERSION}"
         ${RENUT_ICON_ARG})
 endif()
 

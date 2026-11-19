@@ -1,0 +1,102 @@
+// Theft4-NX (U22, 2026-11-19): the keys of GTA IV's inexact audio natives (cpu/hot/gta4_audio_nx.h) and their census.
+// Every key is live: its change callback refreshes theft4::anx::g_tune, which the natives read at each call (the
+// menu's Options tab, the benchmark plan's AudioNX preset). Off by default: the code before (the exact natives).
+#include <chrono>
+#include <cmath>
+#include <mutex>
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include "cpu/hot/gta4_audio_nx_tune.h"
+
+REXCVAR_DEFINE_DOUBLE(gta4_anx_mix_floor, 0.0, "Theft4/Audio",
+                      "Inexact audio: a mixer route (XAudio's channel mix sub_8216DBB0) whose gain stays under this over "
+                      "its 256 samples is not mixed (0: off; 0.0001 = -80 dB, the AudioNX preset's; at most 0.001)");
+REXCVAR_DEFINE_BOOL(gta4_anx_mix_silent, false, "Theft4/Audio",
+                    "Inexact audio: a mixer route whose source row is all zero is not mixed (it would add +-0)");
+REXCVAR_DEFINE_BOOL(gta4_anx_filter_silent, false, "Theft4/Audio",
+                    "Inexact audio: the filters (828C2D28, 828C7848) and the waveshaper (828C3AA0) skip a silent row whose "
+                    "states are under gta4_anx_state_floor (the states become 0)");
+REXCVAR_DEFINE_DOUBLE(gta4_anx_state_floor, 1e-6, "Theft4/Audio",
+                      "Inexact audio: the level under which a filter state or a reverb output sample counts as silence "
+                      "(1e-6 = -120 dB; a 16-bit output's last bit is 3e-5; at most 1e-4)");
+REXCVAR_DEFINE_BOOL(gta4_anx_mc_filter, false, "Theft4/Audio",
+                    "Inexact audio: the multichannel biquad 828C7848 natively, four channels a NEON vector (the same "
+                    "fused operations per channel)");
+REXCVAR_DEFINE_BOOL(gta4_anx_shaper, false, "Theft4/Audio",
+                    "Inexact audio: the waveshaper 828C3AA0's table form natively (its curve form stays the game's)");
+REXCVAR_DEFINE_BOOL(gta4_anx_resampler, false, "Theft4/Audio",
+                    "Inexact audio: XAudio's 16-bit mono resampler 82188C28 natively, four lanes a vector (the gain ramp "
+                    "computed per sample instead of summed per block)");
+REXCVAR_DEFINE_INT32(gta4_anx_reverb_idle, 0, "Theft4/Audio",
+                     "Inexact audio: the reverb 828C6740 is not computed for a silent input once its output has stayed "
+                     "under the floor this many frames in a row (0: off; 16 = 85 ms, the AudioNX preset's; at least 8: "
+                     "the longest comb's ring)");
+REXCVAR_DEFINE_BOOL(gta4_anx_census, false, "Theft4/Audio",
+                    "Diagnostic: every 10 s, the inexact audio natives' calls and skips (the log's [audio-nx] line)");
+
+namespace theft4::anx {
+
+Tunables g_tune;
+bool g_ready = false;
+std::atomic<uint64_t> g_count[kCounters];
+
+namespace {
+
+std::mutex g_ready_lock;
+
+void Refresh() {
+  Tunables t;
+  t.mix_floor = float(std::fmin(std::fmax(REXCVAR_GET(gta4_anx_mix_floor), 0.0), 0.001));
+  t.mix_silent = REXCVAR_GET(gta4_anx_mix_silent);
+  t.filter_silent = REXCVAR_GET(gta4_anx_filter_silent);
+  t.state_floor = float(std::fmin(std::fmax(REXCVAR_GET(gta4_anx_state_floor), 0.0), 1e-4));
+  t.mc = REXCVAR_GET(gta4_anx_mc_filter);
+  t.shaper = REXCVAR_GET(gta4_anx_shaper);
+  t.resampler = REXCVAR_GET(gta4_anx_resampler);
+  const int32_t idle = REXCVAR_GET(gta4_anx_reverb_idle);
+  t.reverb_idle = idle <= 0 ? 0 : (idle < 8 ? 8 : idle);
+  g_tune = t;  // a few words: a native reading them while they change sees an old or a new value of each
+  REXLOG_INFO("[audio-nx] mix floor {:g}, silent routes {}, silent filters {} (state floor {:g}), multichannel filter "
+              "{}, waveshaper {}, resampler {}, reverb idle {}",
+              t.mix_floor, t.mix_silent, t.filter_silent, t.state_floor, t.mc, t.shaper, t.resampler, t.reverb_idle);
+}
+
+}  // namespace
+
+void Ready() {
+  std::lock_guard<std::mutex> lock(g_ready_lock);
+  if (g_ready) return;
+  Refresh();
+  for (const char* key : {"gta4_anx_mix_floor", "gta4_anx_mix_silent", "gta4_anx_filter_silent", "gta4_anx_state_floor",
+                          "gta4_anx_mc_filter", "gta4_anx_shaper", "gta4_anx_resampler", "gta4_anx_reverb_idle"})
+    rex::cvar::RegisterChangeCallback(key, [](std::string_view, std::string_view) { Refresh(); });
+  g_ready = true;
+}
+
+void Tick() {
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point last = Clock::now();
+  static uint64_t before[kCounters] = {};
+  const Clock::time_point now = Clock::now();
+  const double s = std::chrono::duration<double>(now - last).count();
+  if (s < 10.0) return;
+  last = now;
+  uint64_t d[kCounters];
+  for (uint32_t i = 0; i < kCounters; ++i) {
+    const uint64_t v = g_count[i].load(std::memory_order_relaxed);
+    d[i] = v - before[i];
+    before[i] = v;
+  }
+  if (!REXCVAR_GET(gta4_anx_census)) return;
+  auto pct = [](uint64_t part, uint64_t whole) { return whole ? 100.0 * double(part) / double(whole) : 0.0; };
+  REXLOG_INFO("[audio-nx] {:.1f} s: mix {} routes ({:.1f} % under the floor, {:.1f} % silent source); filter {} calls "
+              "({:.1f} % skipped); multichannel filter {} calls, {} channels run, {} silent; waveshaper {} calls, {} rows "
+              "run, {} silent; reverb {} calls ({:.1f} % skipped); resampler {} calls, {} samples",
+              s, d[kMixCalls], pct(d[kMixFloor], d[kMixCalls]), pct(d[kMixSilent], d[kMixCalls]), d[kBqCalls],
+              pct(d[kBqSkip], d[kBqCalls]), d[kMcCalls], d[kMcChannels], d[kMcSilent], d[kShCalls], d[kShRows],
+              d[kShSilent], d[kRvCalls], pct(d[kRvSkip], d[kRvCalls]), d[kRsCalls], d[kRsSamples]);
+}
+
+}  // namespace theft4::anx

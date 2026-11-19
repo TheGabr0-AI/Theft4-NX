@@ -19,7 +19,7 @@
 namespace theft4::debug {
 
 const char* PresetName(int preset) {
-  static const char* const kNames[] = {"Baseline", "CPU", "CPU+audio", "GPU", "Full"};
+  static const char* const kNames[] = {"Baseline", "CPU", "CPU+audio", "GPU", "Full", "AudioNX", "CPUaudio+NX"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -116,12 +116,39 @@ std::vector<Option> Make() {
                "The mixer's reverb 828C6740 as an exact native (MAX-A: 15.7 -> 12.7 % of a core).", {}});
   o.push_back({"gta4_hand_limiter", "Audio", "Native limiter", OnOff(), 0, true,
                "The mixer's limiter 828C5A58 as an exact native (MAX-A: 12.5 -> 2.5 % of a core).", {}});
+  // U22 (Chansey's go-ahead for audio that is not bit-exact): live keys, all on in the AudioNX preset (index 5).
+  o.push_back(Header("Audio, inexact (U22)"));
+  o.push_back({"gta4_anx_mix_floor", "Audio, inexact (U22)", "Mixer: inaudible routes",
+               {{"Off", "0"}, {"-80 dB", "0.0001"}, {"-60 dB", "0.001"}}, 0, false,
+               "A mixer route whose gain stays under the level over its 256 samples is not mixed.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "0.0001"}});
+  o.push_back({"gta4_anx_mix_silent", "Audio, inexact (U22)", "Mixer: silent sources", OffOn(), 0, false,
+               "A mixer route whose source row is all zero is not mixed.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
+  o.push_back({"gta4_anx_filter_silent", "Audio, inexact (U22)", "Filters: silent rows", OffOn(), 0, false,
+               "The filters and the waveshaper skip a silent row whose states are under -120 dB.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
+  o.push_back({"gta4_anx_mc_filter", "Audio, inexact (U22)", "Multichannel filter, NEON", OffOn(), 0, false,
+               "The filter 828C7848 natively, four channels a vector (U20 street: 5.9 % of the mixer).",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
+  o.push_back({"gta4_anx_shaper", "Audio, inexact (U22)", "Waveshaper, native", OffOn(), 0, false,
+               "The waveshaper 828C3AA0's table form natively (2.2 % of the mixer).",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
+  o.push_back({"gta4_anx_resampler", "Audio, inexact (U22)", "Resampler, NEON", OffOn(), 0, false,
+               "XAudio's 16-bit resampler 82188C28 natively, four lanes a vector (8.9 % of the mixer with its caller).",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
+  o.push_back({"gta4_anx_reverb_idle", "Audio, inexact (U22)", "Reverb: idle when silent",
+               {{"Off", "0"}, {"16 frames", "16"}, {"64 frames", "64"}}, 0, false,
+               "The reverb is not computed on silence once its tail has stayed under -100 dB for the frames given.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, "16"}});
   o.push_back(Header("Diagnostics and profiling"));
   o.push_back({"t4_bench_sampler", "Diagnostics and profiling", "Benchmark sampler", OnOff(), 0, false,
                "Per-core and per-thread CPU once a second (~0.3 ms a second). Off: frame, GPU, render times only.", {}});
   o.push_back({"sasrt_deko3d_diag_barriers", "Diagnostics and profiling", "Barrier census", OffOn(), 0, true,
                "Counts why each deko3d barrier is made (street: ~1,800 fragment barriers a frame), in the 10 s report.",
                {nullptr, nullptr, nullptr, "true", "true"}});
+  // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
+  for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
   return o;
 }
 

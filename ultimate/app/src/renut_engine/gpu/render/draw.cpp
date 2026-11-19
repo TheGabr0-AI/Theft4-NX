@@ -95,6 +95,11 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_stream_dump_vs, "", "Banjo/Renut",
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
                      "Diagnostic: this many seconds after the first draw, log every draw of the next two frames "
                      "([drawlog]: shaders, counts, target, state; 0 = off)");
+// Theft4-NX (U22): the draw log again every N seconds (two frames each time), for flickers: see DrawLog.
+REXCVAR_DEFINE_INT32(gta4_drawlog_every_s, 0, "Theft4/Diagnostics",
+                     "With banjo_renut_diag_draw_log_s: log two frames again every this many seconds (0: once)");
+REXCVAR_DEFINE_INT32(gta4_drawlog_max, 12, "Theft4/Diagnostics",
+                     "With gta4_drawlog_every_s: at most this many two-frame draw logs in a run");
 // Theft4-NX (2026-11-15, U12): see LogPsConstants.
 REXCVAR_DEFINE_STRING(gta4_diag_ps_constants, "", "Theft4/Diagnostics",
                       "Diagnostic: \"HASH:FIRST-LAST\" logs every 5 s the float constants FIRST..LAST that the draws of "
@@ -9948,11 +9953,26 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   static uint64_t first_frame = 0;
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
+  // Theft4-NX (U22, the glitch hunt): gta4_drawlog_every_s > 0 logs two frames again every that many seconds after
+  // the first (at most gta4_drawlog_max times): a flicker seen standing still shows up as two frames whose draws
+  // differ (a pass, a pipeline variant, a target), compared with tools/ultimate/run_analysis/drawlog_diff.py.
+  static const int32_t every = REXCVAR_GET(gta4_drawlog_every_s);
+  static const int32_t most = REXCVAR_GET(gta4_drawlog_max);
+  static int32_t taken = 0;
+  static auto last = start;
   const uint64_t frame = TextureFrameLocked();
+  const auto now = std::chrono::steady_clock::now();
   if (!first_frame) {
-    if (std::chrono::steady_clock::now() - start < std::chrono::seconds(at))
+    if (now - start < std::chrono::seconds(at))
       return;
     first_frame = frame + 1;  // from the next whole frame
+    last = now;
+    taken = 1;
+  } else if (every > 0 && taken < most && frame > first_frame + 1 && now - last >= std::chrono::seconds(every)) {
+    first_frame = frame + 1;
+    last = now;
+    ++taken;
+    RGPU_INFO("[drawlog] capture {} of at most {}", taken, most);
   }
   if (frame < first_frame || frame > first_frame + 1)
     return;
@@ -9962,14 +9982,15 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   }
   const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
-            "x{} depth {}{}{:08X} dc {:08X} sref {:06X}/{:06X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}",
+            "x{} depth {}{}{:08X} dc {:08X} sref {:06X}/{:06X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {} "
+            "pk {:016X}",  // Theft4-NX (U22): the pipeline key's hash (variants such as the 7e3 clamp's)
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
             c0 ? int(c0->format) : -1, targets.color_count, targets.depth ? int(targets.depth->format) : -1,
             targets.depth ? " at " : " ", targets.depth ? targets.depth->guest_va : 0u, key.depth_control,
             key.stencil_ref_mask, key.stencil_ref_mask_bf, key.blend_control[0], key.color_mask, key.alpha_to_coverage,
-            sc.vertex_fetch_bytes, export_count);
+            sc.vertex_fetch_bytes, export_count, XXH3_64bits(&key, sizeof(key)));
 }
 
 #if defined(PLUME_DEKO3D)

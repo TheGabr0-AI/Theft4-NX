@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 #include <rex/ppc/context.h>
 
@@ -53,6 +54,8 @@
 #define REX_FMADDS(a, b, c) rex::ppc::FmaddsSingle((a), (b), (c))
 #endif
 #include <rex/ppc/diet_ops.h>  // katamari-nx: rex::ppc::SingleToDoublePure
+#include "cpu/hot/gta4_audio_nx_kernels.h"  // Theft4-NX (U22): the inexact audio natives (gta4_audio_nx.h)
+#include "cpu/hot/gta4_audio_nx_tune.h"
 
 // katamari-nx: the in-run A/B's target in its off half (renut_engine/gpu/banjo_renut_tuning.cpp).
 #include <atomic>
@@ -738,6 +741,28 @@ template <class S>
     std::memset(::banjo::hot::Raw(base, slot), 0, 8);
   }
 #endif
+  // Theft4-NX (U22, inexact audio, gta4_audio_nx.h natives 1 and 2): a route whose gain ramp stays under
+  // gta4_anx_mix_floor, or whose source row is silent, adds nothing audible: the destination is left as it is. The
+  // running form only (the guard's logged forms compare the copy).
+  if constexpr (std::is_same_v<S, ::banjo::hot::Fast>) {
+    const ::theft4::anx::Tunables& t = ::theft4::anx::Tune();
+    ::theft4::anx::Count(::theft4::anx::kMixCalls);
+    if (t.mix_floor > 0.0f) {
+      float g0[4], sv[4];
+      for (uint32_t k = 0; k < 4; ++k) {
+        g0[k] = ::theft4::anx::LoadBE(::banjo::hot::Raw(base, gain) + 4 * k);
+        sv[k] = ::theft4::anx::LoadBE(::banjo::hot::Raw(base, step) + 4 * k);
+      }
+      if (::theft4::anx::RampPeak(g0, sv) < t.mix_floor) {
+        ::theft4::anx::Count(::theft4::anx::kMixFloor);
+        return true;
+      }
+    }
+    if (t.mix_silent && ::theft4::anx::RowSilent(::banjo::hot::Raw(base, src), 1024)) {
+      ::theft4::anx::Count(::theft4::anx::kMixSilent);
+      return true;
+    }
+  }
   ctx.fpscr.enableFlushMode();
   if (!s.Note(dst, 1024)) [[unlikely]] return true;
   ::banjo::hot::Card(base, dst, 1024);
@@ -2856,12 +2881,21 @@ template <class S>
 // Theft4-NX (U18 MAX, 2026-11-17): GTA IV's reverb sub_828C6740 (the audio mixer thread's 15.5 %, console run U18-1
 // B0), written by tools/ultimate/gen_reverb_native.py from its processed copy: the copy's statements with the comb and
 // allpass loops in registers. Key gta4_hand_reverb.
+// Theft4-NX (U22): the reverb's and the filter's exact natives are renamed n_rage_reverb_exact / n_rage_biquad_exact
+// here (their generated files name the rest of the header fully qualified); gta4_audio_nx.h's n_rage_reverb and
+// n_rage_biquad (the names the hot copies call) take the inexact shortcut or hand the call to them.
+#define n_rage_reverb n_rage_reverb_exact
 #include "cpu/hot/gta4_reverb_native.inc"
+#undef n_rage_reverb
 // Theft4-NX (U18 MAX): GTA IV's look-ahead limiter sub_828C5A58 (12.1 % of the same thread), by
 // tools/ultimate/gen_limiter_native.py. Keys gta4_hand_limiter, gta4_hand_limiter_verify.
 #include "cpu/hot/gta4_limiter_native.inc"
 // Theft4-NX (U18 MAX-B, 2026-11-18): GTA IV's filter sub_828C2D28 (16.3 % of a core in the street, console run U18 MAX-A),
 // by tools/ultimate/gen_biquad_native.py: the copy's loop with its stack slots in locals. Key gta4_hand_biquad.
+#define n_rage_biquad n_rage_biquad_exact
 #include "cpu/hot/gta4_biquad_native.inc"
+#undef n_rage_biquad
+// Theft4-NX (U22, 2026-11-19): the inexact audio natives (Chansey's go-ahead), each off unless its gta4_anx_* key is on.
+#include "cpu/hot/gta4_audio_nx.h"
 
 }  // namespace banjo::hand
