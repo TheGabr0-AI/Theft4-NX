@@ -34,4 +34,9 @@ const std::vector<Option>& Options();
 // start), for the benchmark's segments.
 std::string DescribeOptions();
 
+// theft4-nx (U21): a preset's LIVE keys (-1: their defaults) set in the running game and the thread layout applied,
+// without the menu (t4_preset, t4_bench_plan). Restart (*) keys are left alone: they are the toml's. Returns the keys
+// set.
+int ApplyPresetLive(int preset);
+
 }  // namespace theft4::debug

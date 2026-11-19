@@ -8,9 +8,13 @@
 // gta4_switch_defaults.toml's where it sets the key.
 #include "gta4_debug_options.h"
 
+#include <string_view>
+
 #include <fmt/format.h>
 
 #include <rex/cvar.h>
+
+#include "gta4_threads.h"
 
 namespace theft4::debug {
 
@@ -126,6 +130,19 @@ std::vector<Option> Make() {
 const std::vector<Option>& Options() {
   static const std::vector<Option> kOptions = Make();
   return kOptions;
+}
+
+int ApplyPresetLive(int preset) {
+  int set = 0;
+  for (const Option& o : Options()) {
+    if (!*o.key || o.restart || o.choices.empty()) continue;
+    if (std::string_view(o.key) == "t4_bench_sampler") continue;  // the measurement's own switch: the toml's
+    const char* raw = preset >= 0 && preset < kPresetCount ? o.preset[preset] : nullptr;
+    if (!raw) raw = o.choices[size_t(o.default_choice)].raw;
+    set += rex::cvar::SetFlagByName(o.key, raw) ? 1 : 0;
+  }
+  theft4::threads::ApplyLayout();
+  return set;
 }
 
 std::string DescribeOptions() {

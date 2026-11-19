@@ -31,6 +31,12 @@
 #include "cpu/gta4_debug_options.h"  // theft4-nx (2026-11-19, U20): the Debug, Bench and Threads tabs
 #include "cpu/gta4_threads.h"
 #include "cpu/t4_bench.h"
+#if BANJO_RENUT_RENDERER
+namespace renut::gpu {
+uint64_t OverlayFramesPresented();  // theft4-nx (U21): overlay_drawer.cpp, the frames Present drew the SDK's menus in
+std::string OverlayDiag();          // ... and why the others had none
+}  // namespace renut::gpu
+#endif
 
 #include <rex/system/flags.h>              // rex::system::EffectiveLanguage
 #include <rex/system/util/xdbf_utils.h>    // the game's own languages (its XDBF)  // blur-nx (2026-11-18): Dear ImGui's misc/fonts, embedded by CMake (app/CMakeLists.txt)
@@ -407,7 +413,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   // blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
   // combo to open the menu"): input_menu_combo; any other set in the file shows as it is written.
   add(T_MENUBUTTONS, "input_menu_combo", false,
-      {Q("A+B+X+Y+L+R", "A+B+X+Y+L+R"), Q("L+R+(-)", "L+R+MINUS"), Q("L+R+(+)", "L+R+PLUS"),
+      {Q("L+R+Up", "L+R+UP"), Q("A+B+X+Y+L+R", "A+B+X+Y+L+R"), Q("L+R+(-)", "L+R+MINUS"), Q("L+R+(+)", "L+R+PLUS"),
        Q("ZL+ZR+(-)", "ZL+ZR+MINUS"), Q(Tr(C_STICKS), "LSTICK+RSTICK")},
       0, TrS(H_MENUBUTTONS, file.c_str()));
   // blur-nx (2026-11-18, the user's requests): the menu's colour and font, both at once.
@@ -539,9 +545,9 @@ std::vector<Setting> MakeBench() {
     presets.push_back(C(theft4::debug::PresetName(p), std::to_string(p), ""));
   row(kBenchPreset, "Preset", std::move(presets),
       "Baseline: every default. CPU: light threads to core 3, main/RenderThread first. CPU+audio: and the RAGE audio "
-      "engine. GPU: the barrier census (*). Full: all. Press Apply preset; Debug shows each key.");
+      "engine. GPU: the barrier census (*). Full: all. Press Apply preset; Options shows each key.");
   row(kBenchApply, "Apply preset", {C("Press", "", "")},
-      "Sets every Debug key to the preset's value: the live ones at once, the * ones for the next start.");
+      "Sets every Options key to the preset's value: the live ones at once, the * ones for the next start.");
   row(kBenchScene, "Scene",
       {C("Kitchen", "kitchen", ""), C("Street on foot", "street_foot", ""), C("Street by car", "street_car", ""),
        C("Cutscene", "cutscene", ""), C("Garage", "garage", ""), C("Other", "other", "")},
@@ -552,8 +558,8 @@ std::vector<Setting> MakeBench() {
   row(kBenchRun, "Benchmark", {C("Start", "", "")},
       "Starts (or stops) a segment: frame times and percentiles, GPU, render thread, cores, threads, audio, the "
       "options as applied. Written to logs/bench/ (t4_bench.csv and seg_NNN.txt).");
-  row(kBenchReset, "Reset Debug keys", {C("Press", "", "")},
-      "Every Debug key back to the NRO's default (removed from gta4.toml when the menu closes).");
+  row(kBenchReset, "Reset Options keys", {C("Press", "", "")},
+      "Every Options key back to the NRO's default (removed from gta4.toml when the menu closes).");
   return s;
 }
 
@@ -589,7 +595,7 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
 std::string TabName(int i) {
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
-  if (i == 6) return "Debug";  // theft4-nx (U20): a test tool's tabs, in English
+  if (i == 6) return "Options";  // theft4-nx (U20): a test tool's tabs, in English (U21: "Options", the user's name)
   if (i == 7) return "Bench";
   if (i == 8) return "Threads";
   return TrD(T_TAB_CONTROLS, i - 1);
@@ -704,7 +710,7 @@ GameMenuDialog::GameMenuDialog(rex::ui::ImGuiDrawer* drawer, std::filesystem::pa
       config_path_(std::move(config_path)),
       runtime_(std::move(runtime)),
       immediate_drawer_(std::move(immediate_drawer)) {
-  rex::ui::RegisterBind("bind_game_menu", "F8", "Open or close the game menu (A+B+X+Y+L+R on the Switch)",
+  rex::ui::RegisterBind("bind_game_menu", "F8", "Open or close the game menu (L+R+Up on the Switch)",
                         [this] { Toggle(); });
 }
 
@@ -722,6 +728,9 @@ void GameMenuDialog::Toggle() {
 }
 
 void GameMenuDialog::Open() {
+  // theft4-nx (U21): U20's console run logged the shortcut and never "game menu: open" (the sampler's start threw on
+  // the Switch, t4_bench.cpp): each step of the opening is in the log from now on.
+  REXLOG_INFO("game menu: opening");
   // The menu's language: the game's (the language key's choice, "System" the console's), as the game shows it: its own
   // data's language for that one (English when the game lacks it). The rows take it at their first open, and again
   // when it differs (the game's data may load after a first open).
@@ -736,6 +745,7 @@ void GameMenuDialog::Open() {
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
   scroll_to_row_ = true;
+  draws_since_open_ = 0;
   REXLOG_INFO("game menu: open");
 }
 
@@ -997,9 +1007,29 @@ int GameMenuDialog::RowCount() const {
   return int(controls_[tab_ - kP1].size());
 }
 
+bool GameMenuDialog::WantsFrame() const {
+  // theft4-nx (U21): t4_menu_open_after_s opens the menu by itself, on this (the UI) thread, as the buttons' F8 does.
+  if (state_ == State::kClosed && theft4::bench::TakeMenuOpenRequest())
+    const_cast<GameMenuDialog*>(this)->Open();
+  return state_ != State::kClosed;
+}
+
 void GameMenuDialog::OnDraw(ImGuiIO& io) {
+  if (state_ == State::kClosed && theft4::bench::TakeMenuOpenRequest())  // (when every dialog is drawn: no WantsFrame)
+    Open();
   if (state_ == State::kClosed)
     return;
+  // theft4-nx (U21): proof in the log that the menu is drawn and presented (the console's deko3d path), not only open.
+  ++draws_since_open_;
+  if (draws_since_open_ == 1 || draws_since_open_ == 120) {
+#if BANJO_RENUT_RENDERER
+    const std::string overlay = renut::gpu::OverlayDiag();
+#else
+    const std::string overlay = "not Renut's renderer";
+#endif
+    REXLOG_INFO("game menu: ImGui frame {} drawn ({:.0f}x{:.0f}); overlay so far: {}", draws_since_open_,
+                io.DisplaySize.x, io.DisplaySize.y, overlay);
+  }
   if (state_ == State::kClosing) {
     // Nothing drawn; the game gets its controllers back once every button is up (the + that closed the menu too).
     if (!AnyButtonDown()) {

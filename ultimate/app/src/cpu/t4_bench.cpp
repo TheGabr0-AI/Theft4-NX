@@ -26,6 +26,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 
+#include "bench_plan.h"
 #include "gta4_debug_options.h"
 #include "gta4_threads.h"
 
@@ -44,10 +45,30 @@ REXCVAR_DEFINE_BOOL(t4_bench_sampler, true, "Theft4/Bench",
                     "render-thread times only (the measurement without the sampler's own cost, ~0.3 ms a second)");
 REXCVAR_DEFINE_INT32(t4_bench_auto_after_s, 0, "Theft4/Bench",
                      "A segment starts by itself this many seconds after the game's first frame (scene \"auto\"), for "
-                     "t4_bench_auto_seconds; 0: off (segments from the debug menu only)")
+                     "t4_bench_auto_seconds; 0: off (segments from the debug menu only). With t4_bench_plan: when the "
+                     "plan starts (60 s when 0)")
     .range(0, 3600);
-REXCVAR_DEFINE_INT32(t4_bench_auto_seconds, 60, "Theft4/Bench", "The automatic segment's length (t4_bench_auto_after_s)")
+REXCVAR_DEFINE_INT32(t4_bench_auto_seconds, 60, "Theft4/Bench",
+                     "The automatic segment's length (t4_bench_auto_after_s), and each segment's of t4_bench_plan")
     .range(5, 3600);
+// theft4-nx (2026-11-19, U21, the user: "prepara anche un sistema alternativo affidabile per selezionare i preset tramite
+// configurazioni TOML, senza dipendere dal menu").
+REXCVAR_DEFINE_STRING(t4_preset, "", "Theft4/Bench",
+                      "A debug preset's live keys set at the game's first frame, without the menu: Baseline, CPU, "
+                      "CPUaudio, GPU or Full (empty: none; the toml's own t4_core_* / t4_prio_* keys stay). The * keys "
+                      "(read at start) are not a preset's business here: write them in the toml");
+REXCVAR_DEFINE_STRING(t4_bench_plan, "", "Theft4/Bench",
+                      "Presets measured one after the other without the menu, e.g. \"Baseline,CPU,CPUaudio,Baseline,CPU,"
+                      "CPUaudio\": from t4_bench_auto_after_s, each one's live keys set, t4_bench_warmup_s of warm-up, "
+                      "then a segment of t4_bench_auto_seconds (scene \"plan\"); at the end t4_preset's keys again. A "
+                      "name not known: no plan (a warning in the log)");
+REXCVAR_DEFINE_INT32(t4_bench_warmup_s, 5, "Theft4/Bench",
+                     "t4_bench_plan: the seconds between a preset's keys and its segment (the threads settle)")
+    .range(0, 120);
+REXCVAR_DEFINE_INT32(t4_menu_open_after_s, 0, "Theft4/Bench",
+                     "The game menu opens by itself this many seconds after the first frame (once; + closes it): a check "
+                     "of the menu's drawing without the buttons. 0: off")
+    .range(0, 3600);
 
 namespace theft4::bench {
 namespace {
@@ -139,6 +160,7 @@ std::vector<Totals> g_history;
 std::atomic<bool> g_sampler_started{false};
 std::atomic<uint64_t> g_first_frame_ns{0};  // t4_bench_auto_after_s's origin
 std::atomic<uint64_t> g_stop_at_ns{0};      // a timed segment without the sampler (the PC): stopped from OnGameFrame
+std::atomic<bool> g_menu_open_request{false};  // U21: t4_menu_open_after_s
 
 std::vector<double> FrameMsBetween(uint64_t from_frame, uint64_t to_frame, uint64_t from_ns) {
   std::vector<double> ms;
@@ -262,12 +284,82 @@ void EndLocked(bool with_sampler_parts) {
   WriteSegment(g_segment, end);
 }
 
+// ---- t4_bench_plan (U21): one thread drives it (the sampler on the Switch, the game thread on the PC) ----
+struct Plan {
+  enum Phase { kUnparsed, kWaitStart, kWarm, kRun, kDone };
+  Phase phase = kUnparsed;
+  std::vector<int> steps;
+  size_t step = 0;
+  uint64_t at_ns = 0;
+};
+Plan g_plan;
+
+int StartupPreset() { return PresetIndex(REXCVAR_GET(t4_preset)); }  // -1: none (the defaults)
+
+void PlanApply(size_t i) {
+  const int preset = g_plan.steps[i];
+  const int keys = theft4::debug::ApplyPresetLive(preset);
+  REXLOG_INFO("[bench] plan step {} of {}: {} ({} live keys; {} s of warm-up, then {} s)", i + 1, g_plan.steps.size(),
+              theft4::debug::PresetName(preset), keys, REXCVAR_GET(t4_bench_warmup_s), REXCVAR_GET(t4_bench_auto_seconds));
+}
+
+// Called about once a second (the PC: every frame), without g_mutex.
+void PlanTick(uint64_t now) {
+  Plan& p = g_plan;
+  switch (p.phase) {
+    case Plan::kUnparsed: {
+      std::string bad;
+      p.steps = ParsePlan(REXCVAR_GET(t4_bench_plan), &bad);
+      if (!bad.empty())
+        REXLOG_WARN("[bench] t4_bench_plan: \"{}\" is not a preset (Baseline, CPU, CPUaudio, GPU, Full): no plan", bad);
+      p.phase = p.steps.empty() ? Plan::kDone : Plan::kWaitStart;
+      if (!p.steps.empty())
+        REXLOG_INFO("[bench] plan: {} segments of {} s from {} s after the first frame", p.steps.size(),
+                    REXCVAR_GET(t4_bench_auto_seconds), REXCVAR_GET(t4_bench_auto_after_s) > 0 ? REXCVAR_GET(t4_bench_auto_after_s) : 60);
+      return;
+    }
+    case Plan::kWaitStart: {
+      const uint64_t first = g_first_frame_ns.load(std::memory_order_relaxed);
+      const int after = REXCVAR_GET(t4_bench_auto_after_s) > 0 ? REXCVAR_GET(t4_bench_auto_after_s) : 60;
+      if (!first || now - first < uint64_t(after) * 1000000000ull) return;
+      p.step = 0;
+      PlanApply(0);
+      p.at_ns = now + uint64_t(REXCVAR_GET(t4_bench_warmup_s)) * 1000000000ull;
+      p.phase = Plan::kWarm;
+      return;
+    }
+    case Plan::kWarm:
+      if (now < p.at_ns) return;
+      Start("plan", theft4::debug::PresetName(p.steps[p.step]), REXCVAR_GET(t4_bench_auto_seconds));
+      p.phase = Plan::kRun;
+      return;
+    case Plan::kRun:
+      if (Running()) return;
+      if (++p.step < p.steps.size()) {
+        PlanApply(p.step);
+        p.at_ns = now + uint64_t(REXCVAR_GET(t4_bench_warmup_s)) * 1000000000ull;
+        p.phase = Plan::kWarm;
+        return;
+      }
+      theft4::debug::ApplyPresetLive(StartupPreset());
+      REXLOG_INFO("[bench] plan done: {} segments in logs/bench/t4_bench.csv; the keys back to t4_preset's ({})",
+                  p.steps.size(), StartupPreset() >= 0 ? theft4::debug::PresetName(StartupPreset()) : "defaults");
+      p.phase = Plan::kDone;
+      return;
+    case Plan::kDone:
+      return;
+  }
+}
+
 #if REX_PLATFORM_SWITCH
-void SamplerMain() {
+// U21: a libnx thread, not a std::thread: std::thread::detach throws on the Switch (libnx has no pthread_detach: it
+// returns ENOSYS), and U20's console run lost the game menu to it (the menu's opening started the sampler; the UI
+// thread then spun at ~110 % of a core above the game threads until the end). sasrt-nx port 72 met the same throw.
+void SamplerMain(void*) {
   RexSwitchPerfSetThreadName(threadGetCurHandle(), "T4 bench");  // not a layout role (Gta4ThreadNamed: other)
-  svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2C);
   for (;;) {
     svcSleepThread(1000000000ll);
+    PlanTick(NowNs());
     if (!REXCVAR_GET(t4_bench_sampler)) {
       std::lock_guard<std::mutex> lock(g_mutex);
       g_history.clear();
@@ -309,18 +401,48 @@ void OnGameFrame() {
   const uint64_t now = NowNs();
   g_frame_ns[n % kRing].store(now, std::memory_order_relaxed);
   g_frames.store(n + 1, std::memory_order_release);
-  if (n == 0) g_first_frame_ns.store(now, std::memory_order_relaxed);
-  // t4_bench_auto_after_s: once, from the game thread (its first frame's time as the origin).
+  if (n == 0) {
+    g_first_frame_ns.store(now, std::memory_order_relaxed);
+    // U21: t4_preset's live keys, once (the threads made before this frame are moved by the layout).
+    if (const int preset = StartupPreset(); preset >= 0) {
+      const int keys = theft4::debug::ApplyPresetLive(preset);
+      REXLOG_INFO("[bench] t4_preset = {}: {} live keys set ({})", theft4::debug::PresetName(preset), keys,
+                  theft4::debug::DescribeOptions());
+    } else if (!REXCVAR_GET(t4_preset).empty()) {
+      REXLOG_WARN("[bench] t4_preset = \"{}\": not a preset (Baseline, CPU, CPUaudio, GPU, Full): nothing set",
+                  REXCVAR_GET(t4_preset));
+    }
+#if REX_PLATFORM_SWITCH
+    if (!REXCVAR_GET(t4_bench_plan).empty()) EnsureSampler();  // the plan's clock (PlanTick)
+#endif
+  }
+  // U21: t4_menu_open_after_s, once.
+  static bool menu_done = false;
+  if (!menu_done) {
+    const int after = REXCVAR_GET(t4_menu_open_after_s);
+    if (after <= 0) {
+      menu_done = true;
+    } else if (now - g_first_frame_ns.load(std::memory_order_relaxed) >= uint64_t(after) * 1000000000ull) {
+      menu_done = true;
+      g_menu_open_request.store(true, std::memory_order_release);
+      REXLOG_INFO("[bench] t4_menu_open_after_s = {}: the game menu asked to open", after);
+    }
+  }
+  // t4_bench_auto_after_s: once, from the game thread (its first frame's time as the origin); not with a plan (the plan
+  // starts there instead).
   static bool auto_done = false;
   if (!auto_done) {
     const int after = REXCVAR_GET(t4_bench_auto_after_s);
-    if (after <= 0) {
+    if (after <= 0 || !REXCVAR_GET(t4_bench_plan).empty()) {
       auto_done = true;
     } else if (now - g_first_frame_ns.load(std::memory_order_relaxed) >= uint64_t(after) * 1000000000ull) {
       auto_done = true;
       Start("auto", "custom", REXCVAR_GET(t4_bench_auto_seconds));
     }
   }
+#if !REX_PLATFORM_SWITCH
+  PlanTick(now);  // the PC has no sampler thread: the game thread drives the plan
+#endif
   if (const uint64_t stop = g_stop_at_ns.load(std::memory_order_relaxed); stop && now >= stop) {
     g_stop_at_ns.store(0, std::memory_order_relaxed);
     Stop();
@@ -341,9 +463,19 @@ void OnGpuFrame(double ms) {
 void EnsureSampler() {
 #if REX_PLATFORM_SWITCH
   if (g_sampler_started.exchange(true)) return;
-  std::thread(SamplerMain).detach();
+  // Priority 0x2C (above the game threads: a tick is short and must come on time), any core of the process; 256 KB of
+  // stack (fmt, the files of a segment).
+  static ::Thread thread;
+  const Result rc = ::threadCreate(&thread, SamplerMain, nullptr, nullptr, 256 * 1024, 0x2C, -2);
+  if (R_FAILED(rc) || R_FAILED(::threadStart(&thread))) {
+    REXLOG_WARN("[bench] the sampler thread did not start (0x{:X}): no per-core / per-thread CPU, no plan", rc);
+    return;
+  }
+  REXLOG_INFO("[bench] sampler thread started");
 #endif
 }
+
+bool TakeMenuOpenRequest() { return g_menu_open_request.exchange(false, std::memory_order_acq_rel); }
 
 void Start(const std::string& scene, const std::string& preset, int seconds) {
   EnsureSampler();

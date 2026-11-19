@@ -7,7 +7,8 @@
 // buttons that press each Xbox 360 button, input_p1_* ... input_p4_*).
 //
 // - Opened by A+B+X+Y+L+R held together (switch_input_driver.cpp sends F8, this dialog's bind; F8 on the PC too).
-//   The six buttons still held are ignored until they are released.
+//   The six buttons still held are ignored until they are released. theft4-nx (U21): L+R+Up by default
+//   (input_menu_combo); t4_menu_open_after_s opens it without buttons (a check of the drawing alone).
 // - Closed by + (Start; Escape or F8 on the PC). The game sees untouched controllers from the opening until every
 //   button is released after the close (rex::ui::GameInputBlocked), so the + that closes it does not pause the game.
 // - Up / Down choose, Left / Right (or the confirm button) change, L / R change tabs; the touch screen works too.
@@ -55,7 +56,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 
   // The F8 bind (the UI thread): opens the menu, or closes it when open.
   void Toggle();
-  bool WantsFrame() const override { return state_ != State::kClosed; }
+  bool WantsFrame() const override;  // theft4-nx (U21): also opens the menu on t4_menu_open_after_s's request
 
   // One choice of a setting: its text, its value as the key takes it (SetFlagByName) and as the file writes it.
   struct Choice {
@@ -121,6 +122,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting> debug_, bench_;  // theft4-nx (U20)
   bool loaded_ = false;
   float row_height_ = 0.0f;
+  int draws_since_open_ = 0;  // theft4-nx (U21): the log's proof that the menu is drawn
 };
 
 }  // namespace blur

@@ -4,7 +4,9 @@
 #include "renut_engine/gpu/overlay/overlay_drawer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
+#include <string>
 #include <utility>
 
 #include <plume_render_interface.h>
@@ -64,6 +66,10 @@ const plume::RenderInputSlot kVertexSlot(0, sizeof(rex::ui::ImmediateVertex),
 std::mutex g_frame_mutex;
 std::shared_ptr<const OverlayDrawer::Frame> g_latest;
 uint64_t g_frames_recorded = 0;  // UI thread
+std::atomic<uint64_t> g_frames_presented{0};  // theft4-nx (U21): presents that drew a recorded frame (any thread)
+// theft4-nx (U21): why a present drew no overlay (the game menu's log line): no recorded frame, a frame without draws,
+// no size, the resources (pipelines, sets) not made; and the recorded frames with draws.
+std::atomic<uint64_t> g_skip_none{0}, g_skip_empty{0}, g_skip_size{0}, g_skip_resources{0}, g_recorded_with_draws{0};
 
 // Host textures of textures gone, for the presenting thread to release.
 struct Released {
@@ -297,6 +303,8 @@ void OverlayDrawer::EndDrawBatch() {}
 
 void OverlayDrawer::End() {
   std::shared_ptr<const Frame> frame(std::move(recording_));
+  if (frame && !frame->draws.empty())
+    g_recorded_with_draws.fetch_add(1, std::memory_order_relaxed);  // theft4-nx (U21)
   {
     std::lock_guard lock(g_frame_mutex);
     g_latest.swap(frame);
@@ -309,6 +317,19 @@ void OverlayDrawer::End() {
 
 uint64_t OverlayDrawer::FramesRecorded() {
   return g_frames_recorded;
+}
+
+// theft4-nx (U21): for the game menu's log (game_menu.cpp declares it: no plume headers there).
+uint64_t OverlayFramesPresented() {
+  return g_frames_presented.load(std::memory_order_relaxed);
+}
+
+std::string OverlayDiag() {
+  const auto n = [](const std::atomic<uint64_t>& a) { return (unsigned long long)a.load(std::memory_order_relaxed); };
+  return "recorded " + std::to_string(g_frames_recorded) + " (with draws " + std::to_string(n(g_recorded_with_draws)) +
+         "), presented " + std::to_string(n(g_frames_presented)) + "; presents without it: no frame " +
+         std::to_string(n(g_skip_none)) + ", no draws " + std::to_string(n(g_skip_empty)) + ", no size " +
+         std::to_string(n(g_skip_size)) + ", resources not made " + std::to_string(n(g_skip_resources));
 }
 
 bool OverlayDrawer::HasLatest() {
@@ -333,9 +354,23 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
     std::lock_guard lock(g_frame_mutex);
     frame = g_latest;
   }
-  if (!cmd || !frame || frame->draws.empty() || !frame->width || !frame->height || !width ||
-      !height || !EnsureResourcesLocked())
+  if (!cmd || !frame) {
+    g_skip_none.fetch_add(1, std::memory_order_relaxed);
     return;
+  }
+  if (frame->draws.empty()) {
+    g_skip_empty.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (!frame->width || !frame->height || !width || !height) {
+    g_skip_size.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (!EnsureResourcesLocked()) {
+    g_skip_resources.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  g_frames_presented.fetch_add(1, std::memory_order_relaxed);  // theft4-nx (U21): OverlayFramesPresented
   Resources &r = GetResources();
 
   cmd->setFramebuffer(framebuffer);

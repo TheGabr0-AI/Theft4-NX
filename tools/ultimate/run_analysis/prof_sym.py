@@ -1,4 +1,4 @@
-"""Symbolised CPU profile per thread over the intervals whose game fps is in [lo, hi) (street: 0-12).
+"""Symbolised CPU profile (U21: and each function's estimated ms a frame) per thread over the intervals whose game fps is in [lo, hi) (street: 0-12).
 python prof_sym.py <rex_profile.log> <elf> [lo] [hi] [threads=6] [funcs=12]"""
 import bisect, re, subprocess, sys
 from collections import Counter, defaultdict
@@ -31,11 +31,14 @@ thr = None
 cpu = defaultdict(list)
 funcs = defaultdict(Counter)
 intervals = 0
+fps = []
 for line in open(prof, encoding='utf-8', errors='replace'):
     m = HEAD.match(line)
     if m:
         use = m[2] != 'startup' and lo <= float(m[3]) < hi
         intervals += use
+        if use:
+            fps.append(float(m[3]))
         thr = None
         continue
     if not use:
@@ -48,9 +51,14 @@ for line in open(prof, encoding='utf-8', errors='replace'):
     m = PC.match(line)
     if m and thr:
         funcs[thr][name(int(m[2], 16))] += int(m[3])
-print(f'{intervals} intervals with game fps in [{lo}, {hi})')
+mean_fps = sum(fps) / len(fps) if fps else 0
+frame_ms = 1000.0 / mean_fps if mean_fps else 0
+print(f'{intervals} intervals with game fps in [{lo}, {hi}); mean {mean_fps:.2f} fps ({frame_ms:.1f} ms a frame)')
+print('per function: % of the thread samples, then ms a frame = thread CPU x share x frame time (an estimate)')
 for t in sorted(cpu, key=lambda t: -sum(cpu[t]) / intervals)[:NT]:
     tot = sum(funcs[t].values())
     print(f'\n== {t}: CPU {sum(cpu[t]) / intervals:.1f}% of a core (mean over the intervals), {tot} samples')
+    core = sum(cpu[t]) / intervals / 100.0
     for f, n in funcs[t].most_common(NF):
-        print(f'  {100 * n / max(1, tot):5.1f}%  {f}')
+        share = n / max(1, tot)
+        print(f'  {100 * share:5.1f}%  {core * share * frame_ms:6.2f} ms  {f}')

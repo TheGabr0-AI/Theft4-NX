@@ -76,10 +76,12 @@ REX_INPUT_MAP_CVARS(p4, "Player 4");
 
 // blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
 // combo to open the menu"): the game menu's buttons (DispatchMenuShortcuts), and the gate in Poll follows them.
-REXCVAR_DEFINE_STRING(input_menu_combo, "A+B+X+Y+L+R", "Input",
+// theft4-nx (2026-11-19, U21, the user: "L + R + FRECCIA SU"): L+R+UP by default (A+B+X+Y+L+R before). It takes the
+// place of the SDK's debug-overlay shortcut on the same buttons (DispatchMenuShortcuts).
+REXCVAR_DEFINE_STRING(input_menu_combo, "L+R+UP", "Input",
                       "The Switch buttons that open the game menu, held together: two or more of A B X Y L R ZL ZR PLUS "
                       "MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR, joined by + (for example \"L+R+MINUS\"). A name "
-                      "not known, or a single button, keeps A+B+X+Y+L+R. While two or more of its L, R, ZL and ZR are "
+                      "not known, or a single button, keeps L+R+UP. While two or more of its L, R, ZL and ZR are "
                       "held, its other buttons do not reach the game");
 
 // Single Joy-Cons (one per player, for multiplayer) are held sideways: the system is told so (it then turns the
@@ -660,9 +662,8 @@ X_STATUS SwitchInputDriver::Setup() {
   BuildButtonTables();
   // blur-nx (2026-11-18): the game menu's buttons.
   if (!SetGameMenuCombo(REXCVAR_GET(input_menu_combo))) {
-    REXLOG_WARN("input_menu_combo = \"{}\": not two or more known buttons; A+B+X+Y+L+R",
-                REXCVAR_GET(input_menu_combo));
-    SetGameMenuCombo("A+B+X+Y+L+R");
+    REXLOG_WARN("input_menu_combo = \"{}\": not two or more known buttons; L+R+UP", REXCVAR_GET(input_menu_combo));
+    SetGameMenuCombo("L+R+UP");
   }
   hidPermitVibration(true);
   initialized_ = true;
@@ -920,7 +921,8 @@ extern "C" void RexSwitchPerfToggleAb(void);
  * has no keyboard, so they go to combinations with L+R, which no game uses
  * together with the D-pad:
  *
- *   L + R + Up    -> debug overlay (counters, statistics)
+ *   L + R + Up    -> debug overlay (counters, statistics); theft4-nx (U21): the game menu instead while
+ *                    input_menu_combo is L+R+UP (its default)
  *   L + R + Right -> settings
  *   L + R + Down  -> log console
  *   L + R + Left  -> achievements
@@ -945,9 +947,12 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   };
 
   const bool modifier = (held & kModifier) == kModifier;
+  // theft4-nx (U21): a shortcut on the game menu's own buttons (L+R+UP by default) is the game menu's alone.
+  const uint64_t game_menu_combo = g_game_menu_combo.load(std::memory_order_relaxed);
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
-    const bool now = modifier && (held & kShortcuts[i].button) != 0;
+    const bool now = modifier && (held & kShortcuts[i].button) != 0 &&
+                     (kModifier | kShortcuts[i].button) != game_menu_combo;
     const bool before = (slot.menu_shortcuts & bit) != 0;
     if (now && !before) {
       /*
@@ -1005,8 +1010,9 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
 
   /*
    * blur-nx (2026-11-18, the user: "an imgui overlay opened up with the button combination of A+B+X+Y+L+R and closed
-   * with the start button"): the six held together open the game menu, the application's F8 bind (on the UI thread,
+   * with the start button"): the buttons held together open the game menu, the application's F8 bind (on the UI thread,
    * as the menus above). The menu closes itself on + and owns every button meanwhile (rex::ui::GameInputBlocked).
+   * theft4-nx (U21): L+R+UP by default (input_menu_combo).
    */
   const uint64_t kBitGameMenu = uint64_t(1) << 10;
   const uint64_t kGameMenu = g_game_menu_combo.load(std::memory_order_relaxed);  // input_menu_combo

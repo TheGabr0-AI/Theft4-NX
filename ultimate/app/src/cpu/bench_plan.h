@@ -1,0 +1,48 @@
+// Theft4-NX (2026-11-19, U21): the benchmark plan's names (t4_bench_plan, t4_preset), pure: tools/ultimate's
+// test_bench_plan.cpp tests it on the host.
+#pragma once
+
+#include <cctype>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace theft4::bench {
+
+// A preset's index (gta4_debug_options.h's order: Baseline 0, CPU 1, CPU+audio 2, GPU 3, Full 4) by name; case,
+// spaces and signs are ignored ("CPUaudio", "cpu+audio", "CPU_AUDIO" are the same). -1: not a preset.
+inline int PresetIndex(std::string_view name) {
+  std::string k;
+  for (char c : name)
+    if (std::isalnum(static_cast<unsigned char>(c))) k += char(std::tolower(static_cast<unsigned char>(c)));
+  static const char* const kKeys[] = {"baseline", "cpu", "cpuaudio", "gpu", "full"};
+  for (int i = 0; i < 5; ++i)
+    if (k == kKeys[i]) return i;
+  return -1;
+}
+
+// "Baseline,CPU,CPUaudio" -> {0, 1, 2}. Empty items are skipped; one unknown name makes the whole plan empty (no
+// half plan runs) and is given back in *bad.
+inline std::vector<int> ParsePlan(std::string_view text, std::string* bad = nullptr) {
+  std::vector<int> steps;
+  size_t start = 0;
+  while (start <= text.size()) {
+    size_t end = text.find(',', start);
+    if (end == std::string_view::npos) end = text.size();
+    const std::string_view item = text.substr(start, end - start);
+    bool blank = true;
+    for (char c : item) blank = blank && std::isspace(static_cast<unsigned char>(c));
+    if (!blank) {
+      const int p = PresetIndex(item);
+      if (p < 0) {
+        if (bad) *bad = std::string(item);
+        return {};
+      }
+      steps.push_back(p);
+    }
+    start = end + 1;
+  }
+  return steps;
+}
+
+}  // namespace theft4::bench

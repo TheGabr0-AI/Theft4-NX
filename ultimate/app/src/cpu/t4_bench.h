@@ -1,6 +1,8 @@
 // Theft4-NX (2026-11-19, U20, docs/switch-port/21-u20-cpu-layout.md): the in-game benchmark. Segments started and
 // stopped from the debug menu (game_menu.cpp, the Bench tab), each written to logs/bench/ with frame-time percentiles,
 // GPU and render-thread time, per-core and per-thread CPU, audio delivery, and the options as the threads hold them.
+// U21: also without the menu: t4_preset (a preset's live keys at the first frame) and t4_bench_plan (presets one after
+// the other, each a warm-up then a segment, from gta4.toml alone).
 #pragma once
 
 #include <cstdint>
@@ -44,5 +46,8 @@ Live LiveStats();
 // The sampler thread (per-core and per-thread CPU once a second, the auto stop): t4_bench_sampler. Off: no thread, no
 // cost; the segments then carry frame, GPU and render-thread times only.
 void EnsureSampler();
+
+// theft4-nx (U21): t4_menu_open_after_s's request, taken once (the game menu asks on the UI thread and opens itself).
+bool TakeMenuOpenRequest();
 
 }  // namespace theft4::bench

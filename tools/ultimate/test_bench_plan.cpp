@@ -1,0 +1,46 @@
+// Theft4-NX (U21): host test of ultimate/app/src/cpu/bench_plan.h (t4_bench_plan, t4_preset).
+// clang++ -O2 -std=c++20 -Wall -I ultimate/app/src tools/ultimate/test_bench_plan.cpp -o out/u21/host-tests/test_bench_plan
+#include "cpu/bench_plan.h"
+
+#include <cstdio>
+#include <vector>
+
+static int g_failed = 0;
+#define CHECK(x)                                                   \
+  do {                                                             \
+    if (!(x)) {                                                    \
+      std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x);   \
+      ++g_failed;                                                  \
+    }                                                              \
+  } while (0)
+
+int main() {
+  using namespace theft4::bench;
+  CHECK(PresetIndex("Baseline") == 0);
+  CHECK(PresetIndex("cpu") == 1);
+  CHECK(PresetIndex("CPU+audio") == 2);
+  CHECK(PresetIndex("CPUaudio") == 2);
+  CHECK(PresetIndex(" cpu_AUDIO ") == 2);
+  CHECK(PresetIndex("GPU") == 3);
+  CHECK(PresetIndex("Full") == 4);
+  CHECK(PresetIndex("") == -1);
+  CHECK(PresetIndex("CPU2") == -1);
+
+  CHECK((ParsePlan("Baseline,CPU,CPUaudio,Baseline,CPU,CPUaudio") == std::vector<int>{0, 1, 2, 0, 1, 2}));
+  CHECK((ParsePlan(" Full , gpu ") == std::vector<int>{4, 3}));
+  CHECK((ParsePlan("CPU,,Baseline,") == std::vector<int>{1, 0}));  // empty items skipped
+  CHECK(ParsePlan("").empty());
+  CHECK(ParsePlan(" , ").empty());
+  std::string bad;
+  CHECK(ParsePlan("Baseline,Fast,CPU", &bad).empty());  // one unknown name: no plan at all
+  CHECK(bad == "Fast");
+  bad.clear();
+  CHECK(ParsePlan("CPU", &bad).size() == 1 && bad.empty());
+
+  if (g_failed) {
+    std::printf("%d check(s) failed\n", g_failed);
+    return 1;
+  }
+  std::printf("test_bench_plan: all checks passed\n");
+  return 0;
+}
