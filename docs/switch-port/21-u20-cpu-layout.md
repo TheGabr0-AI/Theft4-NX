@@ -186,3 +186,9 @@ censimento delle barriere (Full applicato, riavvio, 60 s di strada); infine Rese
   CPU+audio, il disegno e la navigazione del menu.
 - **Push:** `git@github.com: Permission denied (publickey)`; commit locali su `sync-clean` (nessuna chiave o credenziale
   toccata).
+
+## 9. Dopo la console (U21, 2026-11-19)
+
+Letto in `22-u21-report.md`: il Debug Menu non si apriva (`std::thread::detach` lancia su Switch, §1.1 del doc 22), le run
+con i preset da toml danno strada 11,0-12,1 fps contro 9,8 di U19-A (scene libere). Lo studio Deadpool-NX (§3 qui sopra)
+resta valido: la testa remota è ancora `bbccab91` (`git fetch` del 2026-11-19), nessun commit nuovo.

@@ -232,3 +232,20 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Il PC non mostra gli overlay ImGui** nel percorso D3D12 di GTA IV (né il menu né l'FPS della base): il menu si prova
   sulla console. Sul PC il benchmark si prova con `--t4_bench_auto_after_s=N` (un segmento automatico) e
   `--game_data_root=<cartella del gioco>` (senza, il PC aspetta il dialogo della cartella dopo "Vsync off").
+
+**Dalla U21 (2026-11-19; `22-u21-report.md`).**
+- **Il menu si apre con L+R+Su** (`input_menu_combo`, default `L+R+UP`; la scorciatoia overlay F3 sugli stessi tasti cede
+  il posto). Schede Options (ex Debug), Bench, Threads. Il log scrive ogni passo: `game menu: opening`, `game menu: open`,
+  `ImGui frame 1/120 drawn (WxH); overlay so far: recorded N (with draws D), presented P; presents without it: ...`. Sulla
+  console D e P > 0 = il menu è disegnato e presentato. Sul PC D resta 0 (i dialoghi dell'app usano un'altra copia di
+  Dear ImGui): il PC non prova il menu.
+- **Prima la prova del menu, breve.** Se L+R+Su non apre il menu, `t4_menu_open_after_s = 60` (`gta4-U21-menucheck.toml`)
+  lo apre da solo: distingue l'input dal disegno. Non si chiede una sessione lunga se questa tappa fallisce.
+- **Il benchmark senza menu:** `t4_bench_plan = "Baseline,CPU,CPUaudio,Baseline,CPU,CPUaudio"`, `t4_bench_auto_after_s`
+  (inizio, 120 s nel toml della run), `t4_bench_auto_seconds = 30`, `t4_bench_warmup_s = 5`. Ogni passo imposta le
+  chiavi live del preset (le stesse del menu), aspetta, misura, scrive una riga in `logs/bench/t4_bench.csv`; alla fine
+  torna a `t4_preset`. Ordine ABCABC: la deriva della scena si vede (stesso preset, due valori). `t4_preset = "CPU"`
+  sceglie un preset per nome senza menu (chiavi live al primo frame).
+- **Confronti:** solo fra segmenti della stessa sessione, stessa scena, da fermi; le run libere (U20) sono indicative.
+- **Un thread a priorità alta che consuma un core** (U20: `main (UI)`) si vede nel profilo a 10 s: controllare
+  `main (UI)` < 2 % prima di leggere gli fps.

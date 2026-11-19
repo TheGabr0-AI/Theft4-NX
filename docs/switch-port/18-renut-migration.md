@@ -735,6 +735,14 @@ intro panel not seen (the man whipping the woman).
 From here the work and its numbers are in `19-optimization-matrix.md`. Run 71 is the baseline: same NRO, trace off,
 CPU sampler and GPU breakdown on.
 
+## 6j. U21 (2026-11-19): gli overlay ImGui di ReNut sul PC e sulla Switch
+
+Il drawer dell'SDK registra i menu (`RecordSdkMenus`) e Present li disegna (`OverlayDrawer::DrawLatestLocked`). Sul PC i
+dialoghi dell'app (FPS, menu di gioco, profiler) chiamano la copia di Dear ImGui compilata nell'eseguibile (gpu.cmake),
+non quella che il drawer dell'SDK rende: i frame registrati non hanno draw (log U21: `recorded 1078 (with draws 0)`).
+Sulla Switch c'è una sola copia (quella dell'SDK): lì il menu entra nelle draw list. Il log del menu (U21) riporta per
+ogni apertura i frame registrati con draw e quelli presentati, e perché gli altri non lo sono.
+
 ## 7. Licences
 
 - reNut (masterspike52) has no licence file. **Settled on 2026-11-10:** this project's owner confirms

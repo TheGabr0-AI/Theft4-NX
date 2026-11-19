@@ -411,3 +411,18 @@ mostrato +53 % in strada liberando un core; U20 sposta i thread che non fanno l'
 | Censimento delle barriere | ~1.800 barriere Fragments a frame in strada | `sasrt_deko3d_diag_barriers` nel preset GPU/Full (*) | il motivo di ogni barriera per il lavoro GPU | contatori | riga del report deko3d | **pronto** (prossimo avvio) |
 | Port 144-151 spenti da Deadpool-NX | (Deadpool: pacing, texture nere) | `banjo_async_present`, `blur_small_alloc_mb` nel menu (*) | A/B di pacing | - | p99 | disponibile, non nei preset |
 | LTO / PGO | +9,2 % fps su SASRT (guida della base) | `BANJO_SWITCH_LTO`, `BANJO_PGO` | da misurare | memoria del link | build separata | escluso da U20 (vincolo) |
+
+## 12. U21 (2026-11-19): le run U20 lette, il menu corretto, il benchmark senza menu
+
+Dati e catena in `22-u21-report.md`. Le run U20 (scene libere) indicano il layout CPU sopra U19 in strada (12,1 contro
+9,8 fps, p99 104 contro 157 ms) e negli interni (26,6 contro 24,2): non è ancora una misura controllata.
+
+| Voce | Problema misurato | Codice | Effetto atteso | Rischio | Verifica | Stato |
+|---|---|---|---|---|---|---|
+| Menu: niente `std::thread::detach` | U20: `detach()` lancia (libnx: ENOSYS), menu mai aperto, thread UI a ~110 % a 0x2C | `t4_bench.cpp` `EnsureSampler` (thread libnx) | menu aperto; la prima run U20 a 5,4 fps spiegata | nessuno | console: `game menu: open` | **fatto**, da provare |
+| Combo L+R+Su | richiesta dell'utente | `input_menu_combo` = `L+R+UP`; F3 cede | — | Su non arriva al gioco con L+R premuti | console | **fatto** |
+| Prova del disegno | il PC non può provare l'overlay | log `recorded/with draws/presented` + `t4_menu_open_after_s` | la console dice se il menu è presentato | nessuno | console | **fatto** |
+| Preset e piano da toml | U20: senza menu nessun benchmark | `t4_preset`, `t4_bench_plan`, `t4_bench_warmup_s` | segmenti confrontabili senza UI | nessuno | PC: piano Baseline→CPU scritto | **fatto** |
+| Mixer `sub_8216D7E0` nativo esatto | 36,5 % del mixer (~31 % di un core, MAX-A) | — | la riduzione di lavoro più grande disponibile | audio, se non esatto | A/B bit per bit | proposta (doc 22 §3.3) |
+| Render thread ReNut per draw | 60 % di un core, ~5.000 draw/frame | — | meno lavoro per draw | immagine | catture | proposta |
+| LZX `sub_829B2600` nativo | 80 % del pgStreamer | — | streaming più leggero | dati | confronto byte per byte | proposta |
