@@ -466,3 +466,35 @@ Stato delle ipotesi (prove: MAX-A L/L2/L3, MAX-B A/L/V0, U19, U22):
 U22 non ha prodotto draw log (tappa non eseguita): la tappa 2 di U23 è la stessa prova, con il draw log che dalla porta 222
 registra anche i clear. Senza due frame della console a confronto (prima passata diversa, `drawlog_diff.py`) nessuna
 correzione grafica: regola del progetto.
+
+### 8.6 Test sul PC [testato su PC; nessuna misura di tempo valida per la console]
+
+| prova | condizioni | risultato |
+|---|---|---|
+| host `test_audio_nx` (MinGW g++ -mfma) | filtro voce: 3 modi (LPF, HPF, entrambi) × 20 righe, con silenzio, -0, denormali | pipeline **identica bit per bit** al riferimento scritto dal listato (segno degli zeri compreso); gli altri kernel invariati (multicanale e waveshaper 0, ricampionatore ≤ 4,2e-7) |
+| host `test_fpcr_one_mode` | `context.h` su x86 (MXCSR), 8 combinazioni classe/livello, un thread ciascuna | salti solo nei thread del livello, parola in cache uguale al registro, `restoreGuestBits` forzato, livello abbassato a caldo: tutti superati |
+| host `test_bench_plan` | nomi FPCRaudio, FPCRall, U22audio | superato |
+| build PC | porte 182-235 + U23, ricompilato tutto il codice generato (`context.h`) | 0 errori (il primo tentativo: simboli TLS non esportabili dalla DLL dell'SDK sul PC, risolto con una funzione esportata; la Switch legge la TLS in linea) |
+| A: filtro voce, verifica in gioco | `gta4_anx_voice_verify`: ogni chiamata eseguita dalla pipeline e dal nativo esatto sullo stesso stato, byte confrontati | ~380.000 chiamate in 150 s: **nessuna differenza pari a un passo a 16 bit** (3,05e-5); ~90 % sotto 1e-7, massimo 1,08e-5 (-99 dB). Le differenze sono negli ultimi bit: il nativo esatto usa `fmaf`, che sul PC (clang-cl senza istruzione FMA) passa per la libreria; sull'A57 entrambi sono l'istruzione `fmadd s` [ipotesi: confermata solo dall'identità nel test host con FMA hardware] |
+| B: FPCR livello 3 | tutti i thread in un modo, filtro voce, 150 s | nessun crash; autoverifiche del codice generato 0 differenze; audio come C: RMS -44,2 dBFS, picco 0,066, 0 NaN, 0 campioni a fondo scala |
+| C: riferimento | FPCR 0, filtro voce spento | come sopra |
+
+Il primo giro di A dava differenze su quasi tutte le chiamate: era il banco di prova (la pipeline restituisce `r3 = 0`
+e il nativo esatto veniva poi chiamato con `r3 = 0`), corretto prima delle misure riportate.
+
+### 8.7 Pacchetto U23
+
+`out/console-runs/u23` (generatori `tools/ultimate/run_packages/u23/`): `COPY_TO_SD/switch/theft4-ultimate/` con la NRO
+e `gta4.toml` (per giocare: layout CPU+audio, tutti i nativi audio), tre cartelle `TAPPA-1-strada`, `TAPPA-2-glitch`,
+`TAPPA-3-profilo` con un solo `gta4.toml` ciascuna (si copia sopra quello della SD: nessun file da rinominare sulla
+console), `LEGGIMI-U23.txt` (istruzioni passo per passo), ELF e mappa per i simboli. NRO `7208d940f76a+u23`, 69.941.445
+byte, SHA-256 `b23b7d68ae3859e14f8487d699ba8fff64b8ed0d71d1343e073572959085ee61`, NACP `0.7.0-u23`; cache DKSH di
+riferimento `438346a3…` (non copiata: resta quella della SD). Controlli di `package_switch.py` superati (`--allow-dirty`
+per l'etichetta `+u23` dello stamp). Build Switch: 3 job, picco del compilatore 4,9 GB, minimo di memoria impegnabile 4,3 GB.
+
+Cosa decide la prova (tappa 1, stesso punto, stessa sessione, 2 × 30 s per preset):
+- **CPUaudio contro U22audio**: il guadagno reale del filtro voce (mixer ms/blocco, CPU del mixer, fps);
+- **FPCRaudio contro CPUaudio**: il modo FPCR sui thread audio;
+- **FPCRall contro CPUaudio**: il modo FPCR su tutto il gioco (fps; e se qualcosa nel gioco cambia, lo si vede qui).
+La tappa 3 dà il profilo per funzione della build U23 (il primo dopo MAX-A): da lì la prossima riscrittura (router
+`8216D7E0`, RAGE audio, Renut, LZX) con i suoi numeri.
