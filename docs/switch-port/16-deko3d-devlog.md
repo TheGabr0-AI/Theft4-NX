@@ -4697,3 +4697,13 @@ line will. No GPU change: the glitches are not explained by U20's data (doc 22 �
 - `gta4_fpcr_one_mode` (0-3, a caldo): il modo flush resta acceso nei thread della classe scelta (mixer / audio / tutti),
   nessun `msr fpcr` a ogni passaggio VMX/FPU. Preset `FPCRaudio`, `FPCRall`, `U22audio` per il piano.
 - Porte 182-235 della base, `banjo_renut_stream_redeem` spento per GTA IV, `t4_bench_scene`. Prova in tre tappe senza menu.
+
+### U24 (2026-11-20)
+
+- U23 sulla console: renderer rotto in tutte e tre le tappe. Causa nei log: la porta 202 della base aveva spento
+  `sasrt_renut_depth_restore`; GTA IV ridisegna la profondità come colore e ne ha bisogno (U22: riga "EDRAM depth restore"
+  presente; U23: assente, e un depth hand-over a ogni frame). Riacceso nel toml di GTA IV. Da confermare sulla console.
+- Il primo profilo per funzione della console (tappa 3 U23, `tools/ultimate/rex_profile_rank.py`): mixer (router 33,6 %,
+  resampler 12,4 %, reverb 11,9 %, filtro voce 11,7 %), RAGE Audio al 48 % di un core in 4 funzioni (doc 22 §9.3-9.4).
+- `gta4_anx_voice_fast` (non bit-esatto, spento, preset `VoiceFast`), campionatore di stack a caldo (preset `Profile`).
+- C: da 2,6 a 39,2 GB liberi: 96 cartelle di run vecchie spostate su D: con verifica SHA-256.

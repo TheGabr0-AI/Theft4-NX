@@ -268,3 +268,10 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
   (`seg_U23-street_001.txt`), così la tappa dopo non li sovrascrive. La tappa del profilo (stack sampling) è l'ultima:
   `rex_profile.log` tiene solo l'ultimo avvio e il precedente (`.prev.log`, porta 193). I tempi delle istruzioni sono "dal
   tasto A in hbmenu", con un margine di 30 s sul primo segmento.
+- **Dalla U24: il campionatore di stack non parte dall'avvio.** `switch_profile_stacks` è riletto una volta al secondo:
+  il toml lo tiene spento e il piano lo accende solo nei segmenti `Profile`, alternati a `CPUaudio` nello stesso punto (il
+  suo costo è la differenza). In U23, acceso dall'avvio a 1 ms, il caricamento è durato 2:29 invece di ~47 s. Ogni tappa
+  ha la sua cartella di ritorno (`TAPPA-N/logs`): copiare i log dopo **ogni** tappa, rinominando `logs` sulla SD.
+- **Prima di consegnare una NRO dopo un merge della base**: confrontare con la build precedente le righe del renderer che
+  dicono quali percorsi lavorano (`EDRAM depth restore`, `depth hand-over`, `colour hand-over`) anche sul log PC. In U23
+  il PC mostrava già 0 ripristini contro 12 di U22.

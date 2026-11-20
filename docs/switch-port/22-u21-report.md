@@ -498,3 +498,132 @@ Cosa decide la prova (tappa 1, stesso punto, stessa sessione, 2 × 30 s per pres
 - **FPCRall contro CPUaudio**: il modo FPCR su tutto il gioco (fps; e se qualcosa nel gioco cambia, lo si vede qui).
 La tappa 3 dà il profilo per funzione della build U23 (il primo dopo MAX-A): da lì la prossima riscrittura (router
 `8216D7E0`, RAGE audio, Renut, LZX) con i suoi numeri.
+
+## 9. U24 (2026-11-20): il renderer di U23, il primo profilo per funzione, la pulizia del disco
+
+### 9.1 La prova U23 sulla console [SW: letta per intero]
+
+I log sono nelle cartelle delle tappe (`out/console-runs/u23/TAPPA-1-strada`, `TAPPA-2-glitch`, `TAPPA-3-profilo`; nessuna
+cartella `RITORNO`). Build provata: `7208d940f7+changes` nello stamp di `rex_stderr.log` (lo stamp `+u23` della NRO,
+NACP 0.7.0-u23 come riferito; lo SHA-256 riferito è troncato, il pacchetto lo dà per intero).
+
+| tappa | log | cosa dice |
+|---|---|---|
+| 1 strada | `renut_001.log` 22:11:53–22:13:49 (116 s), nessun `logs/bench` | il log finisce prima del piano (che partiva a 180 s): né segmenti né CSV. In gioco da ~22:12:40: 18–20 fps, render thread 27–32 ms, GPU 35–38 ms |
+| 2 glitch | `renut_001.1.log` + `renut_001.log`, 22:16–22:21 | in casa 28–30 fps; draw log non letto (scena rotta) |
+| 3 profilo | `renut_001.log` 22:23:41–22:28:48, `seg_U23-profile_001.txt` | caricamento 2:29 (tappa 1: ~47 s) con il campionatore a 1 ms acceso dall'avvio; in strada 12,99 fps (con il campionatore) |
+
+Il "caricamento infinito" della tappa 3 viene dal campionatore di stack acceso fin dall'avvio (ogni ms ferma un thread
+del gioco), non dal renderer. In U24 il campionatore parte solo nei segmenti del piano che lo chiedono (§9.6).
+
+### 9.2 La causa del renderer rotto [SW: dai log; PC: riprodotta nei log; correzione NON ancora vista sulla console]
+
+**Porta 202 della base (U23)**: `sasrt_renut_depth_restore` spento di default (in Sonic 4 disegnava bianco il cielo). GTA IV
+ridisegna come colore il resolve della profondità (la "copia delle parole di profondità", la chiave nostra
+`gta4_renut_depth_restore_stencil_fast`) e ha bisogno del ripristino.
+
+| prova | U22 (console) | U23 (console, 3 tappe) |
+|---|---|---|
+| riga `EDRAM depth restore (sasrt_renut_depth_restore) ... (drawn)` | presente | assente |
+| `depth hand-over`: resolve non disegnati / immagini prese a un clear intero | 0 per tutta la sessione | 0 fino al primo fotogramma di gioco, poi ~1 a fotogramma (128–206 ogni 10 s) |
+| PC, run da 150 s (D3D12) | U22: 12 ripristini | U23: 0; U24 A/B stessa build: off 0, on 12 |
+
+Le altre differenze U22→U23 controllate: è l'unico default invertito tra tutte le cvar (`git diff` di tutte le
+definizioni); il codegen cambia solo di namespace (porta 187); `FieldOfOffset` (Culdcept) classifica 0x2F98–0x3080 come
+dichiarazione **oltre** che coda: per GTA IV (layout XDK 2.0.5632) è un sovrainsieme del campo di prima, quindi solo più
+prudente; `gta4_fpcr_one_mode` era 0 in tutte e tre le tappe (riga `[fpcr]`), il filtro voce tocca solo righe audio.
+Errore mio in U23: il dato era già nei log PC U23 (0 ripristini) e non l'ho confrontato con U22.
+
+Correzione: `sasrt_renut_depth_restore = true` in `gta4_switch_defaults.toml`. Rollback: `false` in `gta4.toml`. Le catture
+PC A/B (`out/u24/pc-restore-off`, `pc-restore-on`) non sono allo stesso fotogramma e non mostrano la trasparenza della
+console: la prova sul PC è nei log, non nelle immagini. **La conferma è la tappa 1 di U24.**
+
+### 9.3 Il primo profilo per funzione della console [SW: misurato, tappa 3 U23]
+
+`tools/ultimate/rex_profile_rank.py` (nuovo) dà un nome ai campioni di `rex_profile.log` con l'ELF della stessa build. 13
+report in strada (12–16 fps), campionatore 1 ms, 11.591 campioni in esecuzione. Le quote sono dei campioni del thread
+(misura), non tempi assoluti; il render thread è falsato dal renderer rotto.
+
+| thread (CPU % di un core) | funzioni (quota dei campioni del thread) |
+|---|---|
+| Mixer XAudio (68 %) | router `8216D7E0` 33,6 % (con il mix dei canali inlinato; ~16 % dei suoi campioni su `msr fpcr`), `82185E38` 12,4 % (smista al resampler `82188C28`, inlinato), reverb nativo `828C6740` 11,9 %, filtro voce `VoiceFilterRow<2>` 10,4 % e `<4>` 1,3 %, `82178398` 5,5 %, limiter 3,3 %, filtro multicanale 2,0 %, `821743C0` 1,9 %, waveshaper 1,5 % |
+| RAGE Audio (48 %) | `828A0A38` 25,6 %, `8289F7A8` 15,1 %, `82896E28` 13,6 % (ciclo di 5 canali: `memcpy` di 224 byte + `828A0A38`), `828AA448` 10,0 %, `8289C980` 4,3 %, `828BFE48` 2,7 %, `828A69C0` 2,5 %, `828AB1B8` 2,3 % |
+| Main (53 %) | sparso: `82430508` 3,3 %, `828D9E50` 2,5 % |
+| T4 Render (48 %) | `CaptureDelta` (host) 13,8 %, `Push` 4,4 % |
+| renut render (62 %) | `FastDrawLocked` 18,7 %, `WholeGeometryTry` 7,8 %, `PushFloatConstants` 6,3 % |
+| TaskWkr (3 × ~15 %) | `8294E390` 27 %, `82954120` 6,5 %, `82221530` 6,3 % |
+| XMA decoder (11 %) | `memmove` 14,7 %, `malloc`/`free` 13 %, `memset` 7,4 %, decodifica vera ~25 % |
+| AnimWkr / Streamer | `827A52D8` 22 % / `829B2600` 85 % (2,8 % di un core) |
+
+### 9.4 Opportunità audio (24 candidate) [analizzato; 2 implementate o in A/B]
+
+| # | funzione | quota misurata | proposta | accuratezza / rischio | stato |
+|---|---|---|---|---|---|
+| 1 | `8216D7E0` router: `msr fpcr` | ~16 % del router (~5 % del mixer) | flush mode fisso nel mixer (`gta4_fpcr_one_mode` 1–2) | denormali scalari a zero; PC: 0 differenze (U23) | implementato U23, **A/B tappa 1 (FPCRaudio)** |
+| 2 | router: mix dei canali | ciclo NEON più caldo del router | accumulare in un buffer nativo (little-endian) per destinazione, un solo byte-swap alla fine | esatto se l'ordine delle somme resta | proposta (serve possedere il router intero) |
+| 3 | router: spinlock/IRQL | 4 chiamate kernel reali a chiamata | lock nativo leggero | esatto | da misurare (numero di chiamate) |
+| 4 | router: rotte sotto la soglia | 94,2 % delle rotte saltate | uscita anticipata prima di caricare la rampa | esatto rispetto a U22 | proposta |
+| 5 | `82185E38`→`82188C28` resampler | 12,4 % | rapporto 1,0: copia con guadagno senza interpolare | ≤1 ulp | proposta (contare i rapporti) |
+| 6 | reverb `828C6740` | 11,9 % | comb a 4 corsie NEON | inesatto, piccolo | proposta |
+| 7 | reverb | idem | metà frequenza sulle code | udibile? | scartata per ora |
+| 8 | filtro voce, 2 stadi | 10,4 % | catena critica 2 fma invece di 4 operazioni | campione ≤9,45e-6 (0,31 passo a 16 bit) | **implementato U24, A/B tappa 1 (VoiceFast)** |
+| 9 | filtro voce, 4 stadi | 1,3 % | idem | idem | implementato U24 |
+| 10 | `82178398` | 5,5 % | da studiare (752 istruzioni, 13 chiamate) | – | da analizzare |
+| 11 | limiter `828C5A58` | 3,3 % | picco sotto soglia: guadagno 1 senza calcolo | inesatto trascurabile | proposta |
+| 12 | filtro multicanale `828C7848` | 2,0 % | già NEON (U22) | – | fatto |
+| 13 | `821743C0` | 1,9 % | da studiare | – | da analizzare |
+| 14 | waveshaper `828C3AA0` | 1,5 % | già nativo (U22) | – | fatto |
+| 15 | `821686F8`, `8216A288` | 1,25 % ciascuna | da studiare | – | da analizzare |
+| 16 | RAGE `828A0A38` (×5 canali) | 25,6 % di RAGE (~12 % di un core) | con `audio_speaker_config = 1` calcolare solo i canali usati | da verificare cosa sono i 5 canali | analisi |
+| 17 | RAGE `82896E28` | 13,6 % di RAGE | evitare la `memcpy` di 224 byte a canale | esatto | proposta |
+| 18 | RAGE `8289F7A8` | 15,1 % | nativo (1002 istruzioni) | da definire | analisi |
+| 19 | RAGE `828AA448` | 10,0 % | nativo (830 istruzioni) | da definire | analisi |
+| 20 | RAGE `8289C980`, `828BFE48`, `828A69C0`, `828AB1B8` | 2,3–4,3 % ciascuna | da studiare | – | analisi |
+| 21 | XMA: `malloc`/`free` per frame | 13 % del decoder | buffer in pool | esatto | proposta (codice host, sicura) |
+| 22 | XMA: `memmove` | 14,7 % del decoder | decodifica direttamente nel buffer finale | esatto | proposta |
+| 23 | XMA: `memset` | 7,4 % | azzerare solo la parte non scritta | esatto | proposta |
+| 24 | GTA Audio Update (`825E1AB8`, `82607AF8`) | 4 % di un core in tutto | basso | – | non prioritaria |
+
+### 9.5 Ultimate Base e altri progetti [verificato il 2026-11-20 sera]
+
+- Base: un commit nuovo, `bb677227`, porte 236–241 (giro sul render thread di banjo-nx: censimenti tolti dalla build Switch,
+  un byte letto per draw, `noclone`, la chiave NaN letta fuori dai cicli, compilazione urgente senza pausa). Categoria 2
+  (trasferibili), **non integrate in U24**: toccano il renderer, e la build che deve confermare la correzione del renderer
+  non deve contenere altre modifiche al renderer. Prima cosa di U25.
+- blur-nx, Liberty, LibertyFlux: nessun commit nuovo. LibertyRecompAndroid: 12 commit (0.5.8–0.5.9.3, poi "hiatus"); idee per
+  il codegen (registri vettoriali volatili come locali, `vmaddfp` fuso, ordine delle funzioni dal PGO); LSE/ARMv8.2 non
+  vale per l'A57; nessun file di licenza nel repository: nessun codice copiato.
+
+### 9.6 Implementato in U24 [testato su host; Switch: da misurare]
+
+- `sasrt_renut_depth_restore = true` (§9.2).
+- `gta4_anx_voice_fast` (spento di default; preset 10 `VoiceFast`): test host 3 modi × 200 righe di rumore a fondo scala,
+  campione ≤9,45e-6, stato ≤9,0e-6 (limite: mezzo passo a 16 bit; il primo limite, un quarto di passo, non era rispettato).
+  Stima, non misura: catena da ~28 a ~18 cicli a campione sull'A57.
+- `switch_profile_stacks` riletto una volta al secondo (sdk `switch_perf.cpp`) e preset 11 `Profile`: il costo del
+  campionatore si misura nella stessa sessione (tappa 2: CPUaudio contro Profile, 2 ms).
+- `tools/ultimate/rex_profile_rank.py`; test `test_bench_plan` aggiornato.
+
+### 9.7 Pulizia del disco C: [eseguita]
+
+C: era a 2,6 GB liberi. Le cartelle di `out/console-runs` più vecchie di U20 (U7–U19, run38–run72, 18MAX-*, u18max-b-*,
+baseline-ingame: 96 cartelle, 37.766 MB) **spostate** su `D:\Theft4-NX-archive\console-runs`, ognuna copiata, confrontata file per file con SHA-256
+e rimossa da C: solo dopo il confronto (manifesti `<cartella>.sha256` accanto; indice
+`out/console-runs/ARCHIVED-ON-D.txt`). Restano su C: u20–u23 e le loro basi. C: da 2,6 a 39,2 GB liberi. Nient'altro cancellato (non toccati:
+sorgenti, `.git`, build incrementali in `ultimate/app/out`, SDK e toolchain, `C:\Backup Switch`, WSL, i 4,8 GB dell'installer
+di Visual Studio in `%TEMP%`: non è certo che l'installer non li usi più). Script `out/u24/archive_console_runs.ps1`; il
+suo codice d'uscita 1 è l'ultimo di robocopy ("file copiati"), non un errore: 96 cartelle su 96 confrontate.
+
+### 9.8 Pacchetto U24
+
+`out/console-runs/u24` (`tools/ultimate/run_packages/u24/`): `COPY_TO_SD`, `TAPPA-1-strada`, `TAPPA-2-profilo`,
+`TAPPA-3-glitch` (un `gta4.toml` ciascuna), `LEGGIMI-U24.txt`, ELF e mappa. NRO `bfe12e814d16+u24`, 69.949.637 byte,
+SHA-256 `4150a109637e85038943b71b969442a4ef9ea77d93ad41695648076a762e3bc5`, NACP `0.7.0-u24`; manifesto
+`ultimate-manifests/switch-u24.json`. Build incrementale (25 passi), picco del compilatore 3,4 GB. Controllato nell'ELF:
+`sasrt_renut_depth_restore = true` nei default incorporati, la chiave `gta4_anx_voice_fast`, lo stamp.
+
+Cosa decide la prova: tappa 1, la scena visibile (la correzione) e, nello stesso punto, CPUaudio contro VoiceFast (il
+filtro voce veloce), FPCRaudio (il modo FPCR, mai misurato perché U23 non ha eseguito il piano) e U22audio (il filtro voce
+esatto spento); tappa 2, il profilo per funzione con il renderer giusto e il costo del campionatore a 2 ms; tappa 3, il
+draw log dei difetti che lampeggiano. Non testato: la catena veloce nel gioco sul PC (solo test host), le NRO non girano
+sul PC.

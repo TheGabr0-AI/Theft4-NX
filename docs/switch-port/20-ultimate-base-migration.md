@@ -2303,3 +2303,7 @@ Verifica: build PC e Switch, avvio PC e gioco con le prove di doc 22 §8.6.
   in `localized.txt`; (3) un nativo senza `calls=` viene chiamato come `Native(ctx, base, s)`: va dichiarato
   `template <class S>`, non `<class C, class S>`. Nuovo: i nativi audio non esatti di GTA IV (`gta4_audio_nx*.h`) come
   modello per un nativo che rinuncia nelle forme della guardia e ha una chiave a caldo per l'A/B nella stessa sessione.
+- **U24 (2026-11-20, doc 22 §9.2, §9.5).** La porta 202 (`sasrt_renut_depth_restore` spento di default) ha rotto il
+  renderer di GTA IV sulla console: le chiavi che la base spegne "per regola" vanno riaccese nel toml del gioco se il gioco
+  le usa. Il controllo: le righe dei percorsi del renderer nel log PC prima e dopo il merge. Porte 236-241 (`bb677227`,
+  render thread): categoria 2, rimandate a U25 per non mescolarle alla correzione del renderer.

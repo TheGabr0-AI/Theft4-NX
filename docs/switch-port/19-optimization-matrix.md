@@ -459,3 +459,7 @@ parte stimata in §8.3); (2) render thread di Renut (40-47 ms a frame, ~12 µs a
 main e RenderThread (34-41 + 30-33 ms: funzioni dalla tappa 3); (4) GPU 42-48 ms a piedi: dopo la CPU, la risoluzione
 dinamica e FSR diventano utili solo quando la GPU è il limite (filmato e interni: 37 ms = frame). Nessuna promessa di 30
 fps: in auto (13,5) e in filmato (26) la distanza è minore.
+
+U24 (doc 22 §9.3, misurato sulla console, U23 tappa 3): il mixer resta il primo thread (68 % di un core), poi RAGE Audio
+(48 %, quattro funzioni da 600-1000 istruzioni), main (53 %, sparso), RenderThread (48 %, `CaptureDelta` 14 %) e render
+thread di Renut (62 %, falsato dal renderer rotto). Candidate audio con la quota misurata: doc 22 §9.4 (24 voci).
