@@ -204,6 +204,64 @@ inline void Resample(const uint8_t* src, uint64_t pos0, uint64_t step, float g0,
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// U23: sub_828C2D28, GTA IV's voice filter: one 256-sample row in place through up to four transposed direct form II
+// biquads in series, the low-pass pair (stages A, B: one set of coefficients) then the high-pass pair (C, D: another).
+// Each stage as sub_828C7848's (and as the original orders it, read from its listing):
+//   y = x*b0 + s1 (fmadds);  s1 = (x*b1 - round(y*a1)) + s2 (fmuls, fmsubs, fadds);  s2 = x*b2 - round(y*a2)
+// The original runs the stages one after another for each sample: one long serial chain (~128 cycles a sample on the
+// A57, U18's samples: 16 % of the mixer). Here the stages are a pipeline, one a NEON lane: at step t lane k runs its
+// stage on sample t - k, whose input is lane k-1's output of step t-1 (lane 0 takes the row). Every lane does its own
+// stage's operations in the original's order with the same single roundings (fused where the original fuses), so the
+// result is the original's bit for bit: x*b1 - round(y*a1) is computed as x*b1 + round(y*(-a1)), one fused rounding as
+// fmsubs's (simde's x86 vfmsq is not fused; vfmaq is, on both). Depth: 2 (one pair) or 4.
+struct VfStage {
+  float b0, b1, b2, a1, a2;
+};
+// st[k]: lane k's s1, s2 (in and out). Lanes at or past Depth are not used.
+template <int Depth>
+inline void VoiceFilterRow(uint8_t* row, const VfStage stage[4], float st[4][2]) {
+  static_assert(Depth == 2 || Depth == 4, "one pair or two");
+  constexpr uint32_t depth = Depth;
+  float lane_b0[4], lane_b1[4], lane_b2[4], lane_a1[4], lane_a2[4], l1[4], l2[4];
+  for (int k = 0; k < 4; ++k) {
+    const VfStage& c = stage[uint32_t(k) < depth ? k : 0];
+    lane_b0[k] = c.b0, lane_b1[k] = c.b1, lane_b2[k] = c.b2, lane_a1[k] = -c.a1, lane_a2[k] = -c.a2;
+    l1[k] = uint32_t(k) < depth ? st[k][0] : 0.0f;
+    l2[k] = uint32_t(k) < depth ? st[k][1] : 0.0f;
+  }
+  const simde_float32x4_t b0 = simde_vld1q_f32(lane_b0), b1 = simde_vld1q_f32(lane_b1), b2 = simde_vld1q_f32(lane_b2);
+  const simde_float32x4_t na1 = simde_vld1q_f32(lane_a1), na2 = simde_vld1q_f32(lane_a2);  // -a1, -a2
+  simde_float32x4_t s1 = simde_vld1q_f32(l1), s2 = simde_vld1q_f32(l2), y = simde_vdupq_n_f32(0.0f);
+  float x[256 + 4], out[256 + 4];
+  for (uint32_t n = 0; n < 256; ++n) x[n] = LoadBE(row + 4 * n);
+  for (uint32_t n = 256; n < 260; ++n) x[n] = 0.0f;
+  constexpr uint32_t last = 256 + depth - 1;  // steps 0 .. last-1
+  for (uint32_t t = 0; t < last; ++t) {
+    // lane 0 <- x[t], lane k <- lane k-1's y of the step before
+    const simde_float32x4_t in = simde_vextq_f32(simde_vdupq_n_f32(x[t]), y, 3);
+    const simde_float32x4_t yn = simde_vfmaq_f32(s1, in, b0);                                         // fmadds
+    const simde_float32x4_t s1n = simde_vaddq_f32(simde_vfmaq_f32(simde_vmulq_f32(yn, na1), in, b1), s2);  // fmuls fmsubs fadds
+    const simde_float32x4_t s2n = simde_vfmaq_f32(simde_vmulq_f32(yn, na2), in, b2);                      // fmuls fmsubs
+    if (t + 1 >= depth && t < 256) [[likely]] {
+      y = yn, s1 = s1n, s2 = s2n;  // every lane on a real sample
+    } else {
+      // the pipeline filling (lanes past t) or emptying (lanes whose sample is past 255): those keep their states
+      uint32_t m[4];
+      for (uint32_t k = 0; k < 4; ++k) m[k] = (k <= t && t - k < 256) ? 0xFFFFFFFFu : 0u;
+      const simde_uint32x4_t live = simde_vld1q_u32(m);
+      y = simde_vbslq_f32(live, yn, y);
+      s1 = simde_vbslq_f32(live, s1n, s1);
+      s2 = simde_vbslq_f32(live, s2n, s2);
+    }
+    if (t + 1 >= depth) out[t + 1 - depth] = simde_vgetq_lane_f32(y, Depth - 1);
+  }
+  for (uint32_t n = 0; n < 256; ++n) StoreBE(row + 4 * n, out[n]);
+  simde_vst1q_f32(l1, s1);
+  simde_vst1q_f32(l2, s2);
+  for (uint32_t k = 0; k < depth; ++k) st[k][0] = l1[k], st[k][1] = l2[k];
+}
+
 // XAudio's helper sub_829939A0 (u64 -> double by its bits, truncating): the bits it leaves in r3 and the value in f1.
 inline uint64_t U64ToDoubleBits(uint64_t v) {
   if (v == 0) return 0;

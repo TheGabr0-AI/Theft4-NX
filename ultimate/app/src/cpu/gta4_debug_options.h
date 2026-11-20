@@ -11,7 +11,12 @@ namespace theft4::debug {
 
 // U22: AudioNX = the inexact audio natives on (gta4_audio_nx.h), every other key at its default; CPUaudio+NX = the
 // CPU+audio layout and the AudioNX keys together (made from those two in Make()).
-enum Preset { kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kPresetCount };
+// U23: the natives are the NRO's default (AudioNX = Baseline now); FPCRaudio / FPCRall = CPU+audio with
+// gta4_fpcr_one_mode 2 / 3 (cpu/gta4_fpcr.cpp).
+// U22audio = CPU+audio with the voice filter native off (U22's natives only).
+enum Preset {
+  kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kPresetCount
+};
 const char* PresetName(int preset);
 
 struct Choice {

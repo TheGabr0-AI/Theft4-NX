@@ -82,6 +82,66 @@ static void TestMc(std::mt19937& rng) {
   }
 }
 
+// ---- U23: sub_828C2D28 (the listing's loop at loc_828C2EF0: per sample the low-pass pair's stages A, B (states
+// 164/168, 172/176 of its stack copy), then the high-pass pair's (116/120, 124/128); each stage
+//   y = fmadds(x, b0, s1); u = fmuls(y, a1); s1 = fadds(fmsubs(x, b1, u), s2); s2 = fmsubs(x, b2, fmuls(y, a2))
+static float RefStage(float x, const VfStage& c, float& s1, float& s2) {
+  const float y = std::fma(x, c.b0, s1);
+  const float u = y * c.a1, v = y * c.a2;
+  s1 = std::fma(x, c.b1, -u) + s2;
+  s2 = std::fma(x, c.b2, -v);
+  return y;
+}
+static bool SameBits(float a, float b) {  // bit for bit, the sign of a zero too
+  uint32_t x, y;
+  std::memcpy(&x, &a, 4);
+  std::memcpy(&y, &b, 4);
+  return x == y;
+}
+static VfStage Rbj(double fc, bool high) {
+  const double w = 2 * 3.141592653589793 * fc, al = std::sin(w) / (2 * 0.707), a0 = 1 + al, c = std::cos(w);
+  const double b0 = high ? (1 + c) / 2 : (1 - c) / 2, b1 = high ? -(1 + c) : 1 - c;
+  return VfStage{float(b0 / a0), float(b1 / a0), float(b0 / a0), float(-2 * c / a0), float((1 - al) / a0)};
+}
+static void TestVoice(std::mt19937& rng) {
+  std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+  const VfStage lp = Rbj(0.08, false), hp = Rbj(0.01, true);
+  for (int mode = 0; mode < 3; ++mode) {  // 0 low-pass only, 1 high-pass only, 2 both
+    for (int run = 0; run < 20; ++run) {
+      std::vector<uint8_t> row(1024), ref;
+      for (int n = 0; n < 256; ++n) {
+        float v = u(rng);
+        if (run % 4 == 1 && n > 64) v = 0.0f;                // silence: the states decay (denormals on the way)
+        if (run % 4 == 2 && n % 7 == 0) v = -0.0f;
+        if (run % 4 == 3) v *= 1e-36f;                       // tiny input: denormal products
+        StoreBE(row.data() + 4 * n, v);
+      }
+      ref = row;
+      VfStage stage[4];
+      float st[4][2], rst[4][2];
+      int depth = 0;
+      if (mode != 1) stage[depth++] = lp, stage[depth++] = lp;
+      if (mode != 0) stage[depth++] = hp, stage[depth++] = hp;
+      for (int k = 0; k < 4; ++k)
+        for (int j = 0; j < 2; ++j) st[k][j] = rst[k][j] = 0.01f * u(rng);
+      if (depth == 4)
+        VoiceFilterRow<4>(row.data(), stage, st);
+      else
+        VoiceFilterRow<2>(row.data(), stage, st);
+      for (int n = 0; n < 256; ++n) {
+        float x = LoadBE(ref.data() + 4 * n);
+        for (int k = 0; k < depth; ++k) x = RefStage(x, stage[k], rst[k][0], rst[k][1]);
+        StoreBE(ref.data() + 4 * n, x);
+      }
+      int bad = 0;
+      for (int n = 0; n < 256; ++n) bad += !SameBits(LoadBE(row.data() + 4 * n), LoadBE(ref.data() + 4 * n));
+      for (int k = 0; k < depth; ++k) bad += !SameBits(st[k][0], rst[k][0]) + !SameBits(st[k][1], rst[k][1]);
+      CHECK(bad == 0, "voice filter mode %d run %d: %d values differ", mode, run, bad);
+    }
+  }
+  std::printf("voice filter pipeline: 3 modes x 20 rows compared bit for bit\n");
+}
+
 // ---- sub_828C3AA0's table form (the listing's loc_828C3B68 .. loc_828C3BD0)
 static float RefShape(const Shaper& p, float in) {
   const float f31 = p.gain * in;
@@ -212,6 +272,7 @@ int main() {
   std::mt19937 rng(22);
   TestSmall();
   TestMc(rng);
+  TestVoice(rng);
   TestShaper(rng);
   TestResample(rng);
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);

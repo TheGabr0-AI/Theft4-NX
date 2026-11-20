@@ -86,11 +86,69 @@ using ::theft4::anx::Tune;
 // row stays as it is (zeros), the active pairs' states become 0, the inactive pair's are written back flushed (as the
 // original writes all eight), +100 / +101 = the pairs' "off" flags, r3 = 0.
 namespace n_rage_biquad {
+// U23 (gta4_anx_voice_filter): the same preconditions (coefficients up to date), the row neither overlapping the filter
+// nor silent-skipped: the active stages through theft4::anx::VoiceFilterRow (a NEON pipeline, one lane a stage), then
+// what the original's epilogue writes: the eight states flushed (+24..+36, +60..+72; an inactive pair's as they were),
+// +100 / +101 the pairs' "off" flags, r3 = 0. A pair whose flag (+100 / +101) is set starts from f31's 0 (0x82000BFC).
+template <class S>
+inline bool VoicePipeline(PPCContext& __restrict ctx, uint8_t* base, uint32_t self, uint32_t rows, bool lpf, bool hpf) {
+  using namespace anx_detail;
+  if (uint64_t(rows) < uint64_t(self) + 104u && uint64_t(self) < uint64_t(rows) + 1024u) return false;
+  const float zero = LF(base, 0x82000BFCu);
+  float lp[4], hp[4];
+  for (uint32_t k = 0; k < 4; ++k) {
+    lp[k] = LF(base, self + 24 + 4 * k);
+    hp[k] = LF(base, self + 60 + 4 * k);
+  }
+  if (lpf && L8(base, self + 100)) lp[0] = lp[1] = lp[2] = lp[3] = zero;
+  if (hpf && L8(base, self + 101)) hp[0] = hp[1] = hp[2] = hp[3] = zero;
+  const ::theft4::anx::VfStage cl{LF(base, self + 4), LF(base, self + 8), LF(base, self + 12), LF(base, self + 16),
+                                  LF(base, self + 20)};
+  const ::theft4::anx::VfStage ch{LF(base, self + 40), LF(base, self + 44), LF(base, self + 48), LF(base, self + 52),
+                                  LF(base, self + 56)};
+  // the lanes in the original's order: the low-pass pair's two stages (states 24/28 then 32/36), then the high-pass's
+  ::theft4::anx::VfStage stage[4];
+  float st[4][2];
+  int n = 0;
+  if (lpf) {
+    stage[n] = cl, st[n][0] = lp[0], st[n][1] = lp[1], ++n;
+    stage[n] = cl, st[n][0] = lp[2], st[n][1] = lp[3], ++n;
+  }
+  if (hpf) {
+    stage[n] = ch, st[n][0] = hp[0], st[n][1] = hp[1], ++n;
+    stage[n] = ch, st[n][0] = hp[2], st[n][1] = hp[3], ++n;
+  }
+  if (n == 4)
+    ::theft4::anx::VoiceFilterRow<4>(::banjo::hot::Raw(base, rows), stage, st);
+  else
+    ::theft4::anx::VoiceFilterRow<2>(::banjo::hot::Raw(base, rows), stage, st);
+  n = 0;
+  if (lpf) {
+    lp[0] = st[n][0], lp[1] = st[n][1], ++n;
+    lp[2] = st[n][0], lp[3] = st[n][1], ++n;
+  }
+  if (hpf) {
+    hp[0] = st[n][0], hp[1] = st[n][1], ++n;
+    hp[2] = st[n][0], hp[3] = st[n][1], ++n;
+  }
+  for (uint32_t k = 0; k < 4; ++k) {
+    SF(base, self + 24 + 4 * k, ::theft4::anx::Flush(lp[k]));
+    SF(base, self + 60 + 4 * k, ::theft4::anx::Flush(hp[k]));
+  }
+  *::banjo::hot::Raw(base, self + 100) = lpf ? 0 : 1;
+  *::banjo::hot::Raw(base, self + 101) = hpf ? 0 : 1;
+  ::banjo::hot::Card(base, self + 24, 80);
+  ::banjo::hot::Card(base, rows, 1024);
+  ::theft4::anx::Count(::theft4::anx::kBqVoice);
+  ctx.r3.u64 = 0;
+  return true;
+}
+
 template <class C, class S>
 inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
   using namespace anx_detail;
   const auto& t = Tune();
-  if (kRunning<S> && t.filter_silent && On(kRageBiquad)) {
+  if (kRunning<S> && (t.filter_silent || t.voice) && On(kRageBiquad)) {
     const uint32_t self = ctx.r3.u32;
     uint32_t channels = 0, rows = 0;
     if (self > 0x1000u && self < 0xFFFFF000u && Buffer(base, ctx.r4.u32, channels, rows) && channels != 0) {
@@ -103,7 +161,8 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
             if (!Under(LF(base, self + states + 4 * k), t.state_floor)) return false;
           return true;
         };
-        if (quiet(lpf, 24, 100) && quiet(hpf, 60, 101) && ::theft4::anx::RowSilent(::banjo::hot::Raw(base, rows), 1024)) {
+        if (t.filter_silent && quiet(lpf, 24, 100) && quiet(hpf, 60, 101) &&
+            ::theft4::anx::RowSilent(::banjo::hot::Raw(base, rows), 1024)) {
           for (uint32_t k = 0; k < 4; ++k) {
             SF(base, self + 24 + 4 * k, lpf ? 0.0f : ::theft4::anx::Flush(LF(base, self + 24 + 4 * k)));
             SF(base, self + 60 + 4 * k, hpf ? 0.0f : ::theft4::anx::Flush(LF(base, self + 60 + 4 * k)));
@@ -113,6 +172,57 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
           ::banjo::hot::Card(base, self + 24, 80);
           ::theft4::anx::Count(::theft4::anx::kBqSkip);
           ctx.r3.u64 = 0;
+          return true;
+        }
+        if (t.voice && t.voice_verify) {
+          // the PC's in-game proof: the pipeline's bytes against the exact native's, from the same start
+          uint8_t row0[1024], obj0[104], row1[1024], obj1[104];
+          std::memcpy(row0, ::banjo::hot::Raw(base, rows), 1024);
+          std::memcpy(obj0, ::banjo::hot::Raw(base, self), 104);
+          const auto r3 = ctx.r3, r4 = ctx.r4;  // the pipeline returns r3 = 0: the exact native needs the arguments
+          if (VoicePipeline<S>(ctx, base, self, rows, lpf, hpf)) {
+            ctx.r3 = r3, ctx.r4 = r4;
+            std::memcpy(row1, ::banjo::hot::Raw(base, rows), 1024);
+            std::memcpy(obj1, ::banjo::hot::Raw(base, self), 104);
+            std::memcpy(::banjo::hot::Raw(base, rows), row0, 1024);
+            std::memcpy(::banjo::hot::Raw(base, self), obj0, 104);
+            if (!n_rage_biquad_exact::Native<C, S>(ctx, base, s)) return false;  // the original runs from the start
+            const bool same = std::memcmp(row1, ::banjo::hot::Raw(base, rows), 1024) == 0 &&
+                              std::memcmp(obj1 + 24, ::banjo::hot::Raw(base, self + 24), 80) == 0;
+            ::theft4::anx::Count(same ? ::theft4::anx::kBqVerified : ::theft4::anx::kBqMismatch);
+            if (!same) {
+              // the largest absolute difference over the row and the eight states (a 16-bit step is 3.05e-5)
+              auto ulp = [](const uint8_t* a, const uint8_t* b) {
+                return double(std::fabs(::theft4::anx::LoadBE(a) - ::theft4::anx::LoadBE(b)));
+              };
+              double worst = 0;
+              for (int i = 0; i < 1024; i += 4) worst = std::max(worst, ulp(row1 + i, ::banjo::hot::Raw(base, rows) + i));
+              for (int i = 24; i < 76; i += 4)
+                if (i < 40 || i >= 60) worst = std::max(worst, ulp(obj1 + i, ::banjo::hot::Raw(base, self) + i));
+              ::theft4::anx::Count(worst < 1e-7 ? ::theft4::anx::kBqUlp1 : worst < 3.05e-5 ? ::theft4::anx::kBqUlp4
+                                                                                           : ::theft4::anx::kBqUlpMore);
+              static std::atomic<double> g_worst{0};
+              if (worst > g_worst.load(std::memory_order_relaxed)) {
+                g_worst.store(worst, std::memory_order_relaxed);
+                REXLOG_WARN("[audio-nx] voice filter: a new largest difference from the exact native, {:.3g}", worst);
+              }
+              static std::atomic<int> logged{0};
+              if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                int rb = -1, ob = -1;
+                for (int i = 0; i < 1024 && rb < 0; ++i) rb = row1[i] != ::banjo::hot::Raw(base, rows)[i] ? i : -1;
+                for (int i = 24; i < 104 && ob < 0; ++i) ob = obj1[i] != ::banjo::hot::Raw(base, self)[i] ? i : -1;
+                const int rw = rb < 0 ? 0 : rb & ~3, ow = ob < 0 ? 24 : ob & ~3;
+                REXLOG_WARN("[audio-nx] voice filter mismatch: lpf {} hpf {} flags {} {}; row byte {} (pipeline {:g} exact "
+                            "{:g}, in {:g}); filter byte {} (pipeline {:g} exact {:g}, before {:g})",
+                            lpf, hpf, obj0[100], obj0[101], rb, ::theft4::anx::LoadBE(row1 + rw),
+                            ::theft4::anx::LoadBE(::banjo::hot::Raw(base, rows) + rw), ::theft4::anx::LoadBE(row0 + rw),
+                            ob, ::theft4::anx::LoadBE(obj1 + ow), ::theft4::anx::LoadBE(::banjo::hot::Raw(base, self) + ow),
+                            ::theft4::anx::LoadBE(obj0 + ow));
+              }
+            }
+            return true;
+          }
+        } else if (t.voice && VoicePipeline<S>(ctx, base, self, rows, lpf, hpf)) {
           return true;
         }
       }

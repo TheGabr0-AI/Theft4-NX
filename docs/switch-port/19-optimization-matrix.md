@@ -441,3 +441,21 @@ Dati e catena in `22-u21-report.md`. Le run U20 (scene libere) indicano il layou
 | stereo dal gioco | `audio_speaker_config = 1` | variante toml | da ascoltare | ignoto |
 | layout CPU+audio come default | `t4_preset` | default U22 | U20 contro sessione U21 [SW, indicativo]: 11,0-12,1 contro 9,2-10,2 fps in strada | da confermare nel piano |
 | FPCR in una sola modalità | tutto il codice di gioco | proposto (variante NRO) | blur-nx +4,6 % fps | non in U22 |
+
+## 14. U23 (2026-11-20): U22 misurata, il mixer ancora primo, il modo FPCR a caldo
+
+| intervento | dove | stato | prova | atteso / misurato |
+|---|---|---|---|---|
+| nativi U22 di default | `gta4_switch_defaults.toml` | **misurato su Switch** | U22 seg 5 contro 7: mixer 4,43 → 3,38 ms/blocco, 83 → 63 % di un core, consegna 99,4 → 100 % | -20 punti di un core sul mixer; fps a piedi invariati (core 0-2 saturi) |
+| filtro voce a pipeline NEON | `828C2D28` (16 % del mixer in U18; 4.400-11.000 chiamate/s su Switch) | implementato, **bit-esatto** (test host; verifica in gioco sul PC: §8.6) | `test_audio_nx`: 3 modi × 20 righe identiche bit per bit | [S] 11-27 % di un core in meno sul mixer; piano: CPUaudio contro U22audio |
+| modo FPCR per classe di thread | `context.h` (tutto il codice generato), `gta4_fpcr.cpp` | implementato, test host; PC livello 3 | `test_fpcr_one_mode` | [S] audio: una parte del 29 % del router (U8); tutto il gioco: blur-nx +4,6 % fps; piano: FPCRaudio, FPCRall |
+| `banjo_renut_stream_redeem = false` | render thread di Renut | implementato (regola della base) | 0 righe in 17 min (U22) | [S] ~0,24 µs a draw (banjo-nx) × ~3.500 = ~0,8 ms a frame di render thread |
+| porte 182-235 | base `7c24c4b5` | integrate, compilate | build PC e Switch, avvio PC | 192 meno risvegli inutili sui semafori; 228/229/234 meno attese del compilatore |
+| profilo per funzione di U23 | `switch_profile_stacks` nella tappa 3 | da misurare | - | la lista calda per la prossima riscrittura (router, RAGE audio, Renut, LZX) |
+
+Verso i 30 fps (33,3 ms) da ~90 ms a piedi: la somma della CPU sui core 0-2 è il limite (§8.1). Ordine dei prossimi
+interventi, con il numero che li giustifica: (1) mixer (60 % di un core con i nativi U22, il filtro voce ne toglie una
+parte stimata in §8.3); (2) render thread di Renut (40-47 ms a frame, ~12 µs a draw: meno draw o meno lavoro a draw); (3)
+main e RenderThread (34-41 + 30-33 ms: funzioni dalla tappa 3); (4) GPU 42-48 ms a piedi: dopo la CPU, la risoluzione
+dinamica e FSR diventano utili solo quando la GPU è il limite (filmato e interni: 37 ms = frame). Nessuna promessa di 30
+fps: in auto (13,5) e in filmato (26) la distanza è minore.

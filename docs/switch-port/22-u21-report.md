@@ -331,3 +331,138 @@ SHA-256 `b9651afb46c61fa7cd34e97e3b72a54b51bc1db55602e1f193953e11cef14aaf`, NACP
 U10 (`438346a3…`, non copiata: resta quella della SD). `package_switch.py` con `--allow-dirty`: l'etichetta `+u22` dello
 stamp non coincide alla lettera con HEAD e il percorso di uscita di `make_tomls.py` era stato corretto dopo il commit
 (nessun file che entri nella NRO).
+
+## 8. U23 (2026-11-20): la sessione U22 letta, verso i 30 fps
+
+Livelli: **analizzato** · **implementato** · **testato su PC** · **verificato su Switch** · **misurato su Switch**.
+
+### 8.1 La sessione U22 [SW: un solo log, letto per intero]
+
+`out/console-runs/u22/COPY_TO_SD/switch/theft4-ultimate/Logs/` contiene **una sola sessione** (08:57-09:15, 17 min):
+`logs/renut_001.log` riga 62 `build d7adb6c291bc+u22 (everyday)` (la NRO giusta), `logs/bench/seg_001..009.txt` e
+`t4_bench.csv`, `rex_profile.log` (103 finestre di 10 s, **stack sampling spento**: nessun dato per funzione),
+`banjo_profiler.log` (solo hitch), nessun `rex_crash.log`, **nessuna riga `[drawlog]`** (la tappa 4 non è stata fatta), il
+piano automatico non è stato usato (nessun `t4_bench_plan` nel log): i segmenti sono stati avviati dal menu (che **si apre e
+disegna**: `game menu: ImGui frame 1 drawn (1280x720) ... recorded 4075 (with draws 4074)`). La configurazione di ogni
+segmento è letta dalla riga `options at the start` del suo file (non dai nomi dei preset: "custom" vuol dire chiavi
+toccate dal menu).
+
+| seg | scena | durata | configurazione reale (dalle opzioni) | fps | p95 / p99 ms | GPU ms | mixer ms/blocco (% core) | usabile |
+|---|---|---:|---|---:|---|---:|---|---|
+| 1 | cucina | 1,0 s | CPU+audio, nativi spenti | 27,5 | 37,7 / 38,0 | 36,0 | 4,47 (82) | no (1 s) |
+| 2 | strada a piedi | 39,3 s | CPU+audio, nativi spenti | **11,44** | 106,7 / 117,6 | 47,9 | 4,62 (85) | sì |
+| 3, 4 | strada a piedi | 1,0 s | idem | 11,7 / 11,6 | - | 50 | - | no |
+| 5 | strada a piedi | 62,3 s | CPU+audio, nativi spenti | **10,46** | 122,2 / 138,4 | 44,2 | 4,43 (83); 67 richieste senza dati | sì |
+| 6 | strada a piedi | 1,0 s | layout base, nativi spenti | 9,2 | - | 40 | - | no |
+| 7 | strada a piedi | 60,3 s | **layout base + nativi** (AudioNX) | **10,17** | 131,9 / 148,8 | 41,9 | **3,38 (63)**; 0 senza dati | sì |
+| 8 | strada in auto | 53,2 s | layout base + nativi (non CPU+NX) | **13,52** | 114,1 / 128,4 | 36,8 | 3,30 (62) | sì |
+| 9 | filmato | 60,2 s | layout base + nativi | 26,32 | 42,9 / 45,3 | 37,3 | 3,0 (60) | sì |
+
+Correzioni a quanto riferito:
+- **I 13,5 fps sono il segmento 8, in macchina**, con il layout base e i nativi audio (le chiavi del layout erano state
+  rimesse a 0 dal menu prima del segmento 6). A piedi i valori validi sono 10,2-11,4 fps.
+- "Macchina e filmato con CPU+NX": in realtà **AudioNX** (layout base). Il confronto CPU+NX in strada non esiste.
+- Il segmento 6 (layout base senza nativi) dura 1 s: non c'è un "base senza nativi" di U22 da confrontare con il 7.
+
+Cosa dicono i dati [SW]:
+1. **Nativi audio**: mixer da 4,43-4,62 a 3,30-3,38 ms per blocco (**-24 %**, da 83-85 % a 62-63 % di un core), consegna
+   da 98,6-99,4 % a 100 %. È il risparmio reale sulla console. Il censimento della console (righe `[audio-nx]`, strada):
+   route sotto -80 dB **69-74 %** (sul PC 97 %: la strada della console è più rumorosa), riverbero fermo 33 %, filtro voce
+   **4.400-11.000 chiamate al secondo** (0,6-0,8 % saltate), multicanale 30.000 canali eseguiti su 54.000 in 10 s.
+2. **FPS invariati dai nativi**: seg 7 (base + nativi) 10,17 contro seg 5 (CPU+audio senza) 10,46: due variabili insieme,
+   ma nessuno dei due mostra un salto. I core 0-2 restano saturi (96-98 %) in tutti i segmenti in strada, il core 3 al
+   31-74 %. Il CPU liberato dal mixer (~20 % di un core) se lo prende in parte il thread RAGE audio (21 → 38 %, 975 yield
+   al secondo: attende il mixer cedendo il core) e il resto si distribuisce: il frame non accelera perché nessun singolo
+   thread della catena del frame era limitato da quel 20 %.
+3. **Il collo di bottiglia in strada**: frame ~90 ms con main 37-46 % (34-41 ms a frame), RenderThread 33-36 %, render
+   thread di Renut 44-52 % (40-47 ms), GPU 42-48 ms. Nessuno arriva a 90 ms da solo: la somma della domanda sui core 0-2
+   (~290-300 % su 300 %) è il limite (thread pronti che aspettano un core), più le attese reciproche main → render → GPU.
+   **Ogni ms di CPU tolto sui core 0-2 conta, ma il frame scende solo quando cala la somma**: per questo U23 punta a
+   togliere lavoro al mixer (il consumatore più grande: 60 % di un core anche con i nativi) e ai thread di gioco.
+4. In macchina (seg 8) 2.385 draw/frame contro 3.500-4.000 a piedi: meno draw, frame più corto. In filmato (912 draw)
+   26 fps limitati dalla GPU (37 ms = frame).
+
+### 8.2 Cronologia delle prestazioni in strada (solo run valide) [SW]
+
+| run | NRO / layout | strada fps | nota |
+|---|---|---:|---|
+| U17-A | U17, base | 9,4 | percorso dell'utente |
+| U18-B0 | U18-1, base | 9,7 | |
+| U18 MAX-A | + nativi esatti riverbero/limiter | 9,3 | mixer 5,12 → 4,37 ms/blocco, fps uguali |
+| U18 MAX-B A | + porte 157-181 | 6,3-10,9 | finestre nere (clamp) |
+| U20 `CPU` / `CPUaudio` / `Full` | U20, layout CPU | 12,1 / 11,0 / 11,6 (mediane di finestre) | scene libere |
+| U21 (= NRO U20) | U20, layout base | 9,2-10,2 | `t4_preset` ignorato |
+| U22 seg 2 / 5 | U22, CPU+audio, nativi spenti | 11,4 / 10,5 | menu |
+| U22 seg 7 | U22, base, nativi accesi | 10,2 | |
+| U22 seg 8 (auto) | U22, base, nativi accesi | 13,5 (in auto) | non confrontabile con "a piedi" |
+
+Esclusi: la prima run U20 (5,4 fps, thread UI al 104-128 %), le cinque run U21 (NRO U20, preset non applicati), i
+segmenti di 1 s di U22. Lettura: il **layout CPU** è l'unico intervento con un effetto visibile sugli fps (+10-20 %,
+U20/U22, scene non identiche); i nativi esatti (U18) e non esatti (U22) hanno ridotto il mixer del 15 % e del 24 % senza
+un effetto misurabile sugli fps a piedi. Nessuna run ha ancora confrontato due configurazioni nello stesso punto con il
+piano automatico: è la tappa 1 di U23.
+
+### 8.3 Interventi U23 [implementato; testato su PC: §8.6; Switch: da misurare]
+
+| # | cosa | dove | stato | default | chiave / preset |
+|---|---|---|---|---|---|
+| 1 | **Filtro voce `828C2D28` nativo NEON a pipeline**: i quattro biquad in serie (LPF×2, HPF×2) come quattro corsie, ogni corsia uno stadio sfasato di un campione; stesse operazioni fuse dell'originale | `hot/gta4_audio_nx_kernels.h` `VoiceFilterRow`, `hot/gta4_audio_nx.h` `VoicePipeline` | **bit-esatto** nel test host (60 righe, silenzio, denormali, -0) e chiamata per chiamata nel gioco sul PC (`gta4_anx_voice_verify`) | **on** | `gta4_anx_voice_filter`; preset `U22audio` lo spegne |
+| 2 | **Modo FPCR unico per classe di thread** (CG-13 a run time): niente `msr fpcr` (~40 ns) a ogni passaggio scalare/VMX nei thread del livello | `sdk/include/rex/ppc/context.h`, `sdk/src/system/xthread.cpp`, `app/src/cpu/gta4_fpcr.cpp`, `gta4_threads.cpp` | test host (`test_fpcr_one_mode`), PC: livello 3 su tutti i thread | off | `gta4_fpcr_one_mode` 0-3 a caldo; preset `FPCRaudio` (2), `FPCRall` (3) |
+| 3 | Nativi audio U22 **accesi di default** | `gta4_switch_defaults.toml` | misurato su Switch (§8.1) | **on** | `gta4_anx_*` |
+| 4 | `banjo_renut_stream_redeem = false` (regola della base, doc `render-thread-turn-offs.md`: 0 righe "made cacheable again" in 17 min di gioco) | `gta4_switch_defaults.toml` | esatto in entrambi i sensi | off | `banjo_renut_stream_redeem` |
+| 5 | **Porte 182-235 della base** (`7c24c4b5`): semaforo che sveglia un thread per unità (192), stampo della build in ogni log (193), correzioni XMA (198), spinlock IRQL (201), GLSL scompattato a richiesta (228, memoria), pipeline del draw prima della lista (229), compilazione mai dietro al resto (234), strumenti | `ultimate/` (`ult_port_sync.py`, 10 conflitti risolti a mano) | compilato su PC e Switch; PC: avvio e gioco | quelle della base | `thread_semaphore_wake_one` ecc. |
+| 6 | `t4_bench_scene`: le tappe di una sessione non si sovrascrivono i file dei segmenti | `t4_bench.cpp` | test host del piano | - | - |
+
+Perché questi, in quest'ordine [S, dai dati di §8.1 e di MAX-A]: il mixer resta il primo consumatore (60 % di un core) e
+il filtro voce ne era la funzione più cara dopo il mix (16 % di un core in U18, 4.400-11.000 chiamate/s su Switch): il suo
+costo era la catena seriale (~128 cicli a campione, 32 µs a chiamata [S: 16 % / 5.000 chiamate]), che la pipeline porta a
+~20 cicli (la ricorrenza di uno stadio: fmul 5 + fma 4 + fadd 5 + fma 4 sull'A57). **Stima [S]**: 25 µs × 4.400-11.000
+chiamate/s = **11-27 % di un core** in meno sul mixer. Il modo FPCR: in U8 il 29 % dei campioni del router cadeva sulle
+`msr fpcr`; blur-nx ha misurato +4,6 % fps con la forma di compilazione; qui è una chiave a caldo, quindi il piano lo
+misura nella stessa sessione per l'audio (livello 2) e per tutto il gioco (livello 3).
+
+Non fatto in U23, con il perché:
+- **Router `8216D7E0` intero**: dopo il filtro voce è il prossimo candidato, ma il profilo per funzione con i nativi U22
+  non esiste (stack sampling spento nella sessione U22): la tappa 3 lo produce.
+- **RAGE audio** (`sub_828932B8`: ciclo con timer e `Sleep`; 975 yield/s): il suo CPU cresce quando il mixer ne lascia;
+  sostituire le attese senza il profilo per funzione sarebbe un'ipotesi.
+- **LZX `829B2600`, task worker, RenderThread `CaptureDelta`, render thread di Renut**: nessun dato per funzione aggiornato
+  (ultimo: MAX-A, U18). La tappa 3 dà la lista calda di U23 per scegliere la prossima riscrittura con i numeri.
+- **LTO / PGO**: nessun profilo rappresentativo della build attuale; la build quotidiana resta senza.
+
+### 8.4 Base, blur-nx, progetti Liberty [analizzato il 2026-11-20]
+
+- **Ultimate Base**: da `66bb4eb6` (U18) a `7c24c4b5`: porte 182-235 (sei commit) e `docs/render-thread-turn-offs.md`.
+  Classificazione: *integrate* tutte le porte di codice (87 file puliti, 20 nuovi, 10 conflitti risolti: CMake, stampo,
+  censimento degli stadi (la nostra forma, equivalente), semaforo (porta 192 nella nostra forma), draw log (la finestra
+  di culdcept-nx con la nostra ripetizione `gta4_drawlog_every_s` e l'hash della pipeline), FFmpeg `config.h` (la nostra),
+  tre strumenti); *non pertinente*: `d3d/hooks/shader.cpp` della porta 196 (GetFunction per XDK 6534/11626, contenitori
+  0x10: GTA IV è 2.0.6274 con contenitori 0x11); *spente di default anche nella base*: 195 (deadzone), 202, 214, 221, 231
+  (richiede `BLUR_FPCR_ONE_MODE`). Dal documento delle chiavi del render thread: `sasrt_gpu_skip_inert_draws` resta acceso
+  (il log U22 ne conta 222 in una finestra), `banjo_renut_stream_redeem` spento (§8.3), `switch_perf_count_calls` lasciato
+  acceso (~2.500 chiamate/s a ~0,1 µs: 0,025 % di un core, ma alimenta la riga libnx del report), `banjo_renut_tags_check`
+  invariato (la sua riga non compare nel log di GTA IV: nulla da decidere).
+- **blur-nx** (`03c0c0a1`) e **Liberty** (`4a9d7ac`): nessun commit nuovo dal 19/11.
+- **LibertyFlux** (`2850fc19`, 12/10, fermo da 5 settimane): riscrive l'eseguibile **PC x86** (`fn_00509ff0` ...), 37.413
+  funzioni, 20.424 "verificate" una per una contro l'originale e **nessuna eseguita nel gioco** (README). Indirizzi e ABI
+  non sono quelli della build Xbox 360: 0 occorrenze dei nostri indirizzi caldi. L'audio PC è DirectSound
+  (`audVoiceDSound`), non il mixer XAudio con i DSP che costano a noi: nessun algoritmo da trasferire per il mixer. Utile
+  come mappa dei nomi RAGE (strutture, 340 documentate) quando si riscrive logica di gioco.
+- **LibertyRecomp** (OZORDI, `1922957`, 23/09): "native temporal rendering" e impostazioni grafiche; il nostro renderer è
+  Renut sulla base, quindi niente da prendere ora; da rivedere se si valuta un TAA/upscaler.
+
+### 8.5 Glitch [analizzato; nessuna correzione in U23]
+
+Stato delle ipotesi (prove: MAX-A L/L2/L3, MAX-B A/L/V0, U19, U22):
+| difetto | ipotesi | stato |
+|---|---|---|
+| disco della lampada | il clamp 7e3 sulle luci additive ONE/ONE | **confermata** (L3: senza clamp nessun disco); corretta in U19 con `gta4_renut_clamp_7e3_skip_additive` |
+| disco | regola alfa di halo3 | **smentita** (L2) |
+| finestre nere (garage, ufficio) | NaN del vetro in SRC_ALPHA senza il clamp | **confermata** (MAX-B senza clamp: nere; U17/MAX-A con clamp: mai) |
+| vetri che lampeggiano | barriera dei vertex shader | **smentita** (V0 contro L: uguali) |
+| luci esterne / ombre che lampeggiano | barriera Fragments che non trattiene i vertici (porta 161) | **ancora possibile** (mai inquadrate in V0) |
+| bicchieri sul tavolo | ordine/composizione dei trasparenti, riflesso | **non verificabile** con i dati: nessun draw log di console |
+
+U22 non ha prodotto draw log (tappa non eseguita): la tappa 2 di U23 è la stessa prova, con il draw log che dalla porta 222
+registra anche i clear. Senza due frame della console a confronto (prima passata diversa, `drawlog_diff.py`) nessuna
+correzione grafica: regola del progetto.

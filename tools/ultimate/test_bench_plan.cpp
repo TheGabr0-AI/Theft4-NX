@@ -26,6 +26,10 @@ int main() {
   CHECK(PresetIndex("AudioNX") == 5);  // U22
   CHECK(PresetIndex("audio-nx") == 5);
   CHECK(PresetIndex("CPUaudio+NX") == 6);
+  CHECK(PresetIndex("FPCRaudio") == 7);  // U23
+  CHECK(PresetIndex("fpcr-all") == 8);
+  CHECK((ParsePlan("CPUaudio,FPCRaudio,FPCRall") == std::vector<int>{2, 7, 8}));
+  CHECK(PresetIndex("U22audio") == 9);
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

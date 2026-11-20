@@ -63,6 +63,28 @@ gta4_renut_clamp_7e3_skip_additive = true
 # still a hypothesis, kept on (no measured cost).
 banjo_deko3d_vertex_texture_barrier = true
 
+# U23 (2026-11-20, docs/switch-port/22 section 8): U22's inexact audio natives on by default. Console, U22, the street
+# on foot, one session: the mixer 4.43 ms a block and 82.6 % of a core with them off (segment 5, 62 s, 67 requests
+# without data) against 3.38 ms and 63.4 % with them on (segment 7, 60 s, 0 without data; car and cutscene 3.30 / 3.0
+# ms); the player heard no difference (voices, sirens, engines, radio). Rollback: each key false / 0 in gta4.toml, or
+# the menu's "Audio, inexact (U22)" group.
+gta4_anx_mix_floor = 0.0001
+gta4_anx_mix_silent = true
+gta4_anx_filter_silent = true
+gta4_anx_mc_filter = true
+gta4_anx_shaper = true
+gta4_anx_resampler = true
+gta4_anx_reverb_idle = 16
+# U23: the voice filter 828C2D28 (16 % of the mixer's core in U18) as a NEON pipeline, one lane a biquad stage. Exact: the
+# host test (tools/ultimate/test_audio_nx.cpp) gives the listing's order bit for bit, and the PC's in-game check
+# (gta4_anx_voice_verify) compares it with the exact native call by call. Rollback: gta4_anx_voice_filter = false.
+gta4_anx_voice_filter = true
+# U23: the base's docs/render-thread-turn-offs.md (blur-nx's, 2026-11-20): a key that checks every draw for a case the
+# game never has. banjo_renut_stream_redeem: no "made cacheable again" line in the whole U22 session (17 minutes:
+# kitchen, street on foot and by car, a cutscene), so off (exact both ways; ~0.24 us of render thread a draw in
+# banjo-nx, ~0.8 ms a frame at GTA IV's ~3,500 draws). Rollback: banjo_renut_stream_redeem = true in gta4.toml.
+banjo_renut_stream_redeem = false
+
 # The base's Switch choices for its renderer (katamari_switch_defaults.toml), game-agnostic: the display-synchronised
 # frame limiter. The frame rate cap itself (frame_cap) is the player's option, gta4.toml.
 banjo_display_sync = true

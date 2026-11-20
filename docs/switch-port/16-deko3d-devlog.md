@@ -4686,3 +4686,14 @@ line will. No GPU change: the glitches are not explained by U20's data (doc 22 �
   route/s saltate, livello d'uscita invariato (-32,3 contro -32,4 dBFS).
 - Overlay F3 con le statistiche di Renut; versione NACP con l'etichetta della build; draw log ogni N secondi con l'hash
   della chiave di pipeline e `drawlog_diff.py`. Nessuna correzione grafica (nessuna passata divergente ancora isolata).
+
+## U23 (2026-11-20): U22 letta; filtro voce a pipeline NEON; modo FPCR per thread; porte 182-235
+
+- La sessione U22 (una sola, dal menu): i 13,5 fps sono **in auto** con il layout base e i nativi; a piedi 10,2-11,4. I
+  nativi audio riducono il mixer del 24 % (4,43-4,62 → 3,30-3,38 ms per blocco) senza cambiare gli fps: i core 0-2 restano
+  saturi e il frame scende solo quando cala la somma (doc 22 §8.1-8.2).
+- Filtro voce `828C2D28` come pipeline NEON (uno stadio biquad per corsia), bit-esatto nel test host e confrontato
+  chiamata per chiamata con il nativo esatto nel gioco sul PC; acceso di default. Nativi U22 accesi di default.
+- `gta4_fpcr_one_mode` (0-3, a caldo): il modo flush resta acceso nei thread della classe scelta (mixer / audio / tutti),
+  nessun `msr fpcr` a ogni passaggio VMX/FPU. Preset `FPCRaudio`, `FPCRall`, `U22audio` per il piano.
+- Porte 182-235 della base, `banjo_renut_stream_redeem` spento per GTA IV, `t4_bench_scene`. Prova in tre tappe senza menu.

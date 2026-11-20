@@ -19,7 +19,8 @@
 namespace theft4::debug {
 
 const char* PresetName(int preset) {
-  static const char* const kNames[] = {"Baseline", "CPU", "CPU+audio", "GPU", "Full", "AudioNX", "CPUaudio+NX"};
+  static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
+                                       "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -86,6 +87,12 @@ std::vector<Option> Make() {
                {nullptr, "4", "4", nullptr, "4"}});
   o.push_back({"t4_core_anim_workers", "Job system", "Animation workers", CoreChoices(), 0, false,
                "[RAGE] crmtScheduler: the animation jobs.", {nullptr, "4", "4", nullptr, "4"}});
+  // U23: live, by thread class (cpu/gta4_fpcr.cpp); FPCRaudio (7) and FPCRall (8) set it.
+  o.push_back({"gta4_fpcr_one_mode", "CPU and scheduling", "FPCR one mode (no flush switches)",
+               {{"Off", "0"}, {"Mixer", "1"}, {"Audio threads", "2"}, {"Every game thread", "3"}}, 0, false,
+               "The flush-to-zero mode kept on in these threads: no msr fpcr at each VMX/FPU switch (~40 ns each). "
+               "Scalar denormals become zero.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "2", "3"}});
   o.push_back({"gta4_job_poll_yield", "Job system", "Idle workers yield", OnOff(), 0, true,
                "GTA IV's job workers give up the core when they find no job (U8: ~1.1 core freed).", {}});
   o.push_back(Header("Rendering and deko3d"));
@@ -117,30 +124,36 @@ std::vector<Option> Make() {
   o.push_back({"gta4_hand_limiter", "Audio", "Native limiter", OnOff(), 0, true,
                "The mixer's limiter 828C5A58 as an exact native (MAX-A: 12.5 -> 2.5 % of a core).", {}});
   // U22 (Chansey's go-ahead for audio that is not bit-exact): live keys, all on in the AudioNX preset (index 5).
+  // U23: on by default (gta4_switch_defaults.toml; U22 console: mixer 4.43 -> 3.38 ms a block, 100 % delivered, no
+  // difference heard): the default choice is the on value, so every preset has them unless it says Off.
   o.push_back(Header("Audio, inexact (U22)"));
   o.push_back({"gta4_anx_mix_floor", "Audio, inexact (U22)", "Mixer: inaudible routes",
-               {{"Off", "0"}, {"-80 dB", "0.0001"}, {"-60 dB", "0.001"}}, 0, false,
+               {{"Off", "0"}, {"-80 dB", "0.0001"}, {"-60 dB", "0.001"}}, 1, false,
                "A mixer route whose gain stays under the level over its 256 samples is not mixed.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "0.0001"}});
-  o.push_back({"gta4_anx_mix_silent", "Audio, inexact (U22)", "Mixer: silent sources", OffOn(), 0, false,
+  o.push_back({"gta4_anx_mix_silent", "Audio, inexact (U22)", "Mixer: silent sources", OffOn(), 1, false,
                "A mixer route whose source row is all zero is not mixed.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
-  o.push_back({"gta4_anx_filter_silent", "Audio, inexact (U22)", "Filters: silent rows", OffOn(), 0, false,
+  o.push_back({"gta4_anx_filter_silent", "Audio, inexact (U22)", "Filters: silent rows", OffOn(), 1, false,
                "The filters and the waveshaper skip a silent row whose states are under -120 dB.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
-  o.push_back({"gta4_anx_mc_filter", "Audio, inexact (U22)", "Multichannel filter, NEON", OffOn(), 0, false,
+  o.push_back({"gta4_anx_mc_filter", "Audio, inexact (U22)", "Multichannel filter, NEON", OffOn(), 1, false,
                "The filter 828C7848 natively, four channels a vector (U20 street: 5.9 % of the mixer).",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
-  o.push_back({"gta4_anx_shaper", "Audio, inexact (U22)", "Waveshaper, native", OffOn(), 0, false,
+  o.push_back({"gta4_anx_shaper", "Audio, inexact (U22)", "Waveshaper, native", OffOn(), 1, false,
                "The waveshaper 828C3AA0's table form natively (2.2 % of the mixer).",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
-  o.push_back({"gta4_anx_resampler", "Audio, inexact (U22)", "Resampler, NEON", OffOn(), 0, false,
+  o.push_back({"gta4_anx_resampler", "Audio, inexact (U22)", "Resampler, NEON", OffOn(), 1, false,
                "XAudio's 16-bit resampler 82188C28 natively, four lanes a vector (8.9 % of the mixer with its caller).",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
   o.push_back({"gta4_anx_reverb_idle", "Audio, inexact (U22)", "Reverb: idle when silent",
-               {{"Off", "0"}, {"16 frames", "16"}, {"64 frames", "64"}}, 0, false,
+               {{"Off", "0"}, {"16 frames", "16"}, {"64 frames", "64"}}, 1, false,
                "The reverb is not computed on silence once its tail has stayed under -100 dB for the frames given.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, "16"}});
+  // U23: exact (host test: bit for bit with the listing's order), on by default; U22audio (9) turns it off.
+  o.push_back({"gta4_anx_voice_filter", "Audio, inexact (U22)", "Voice filter, NEON pipeline (U23)", OffOn(), 1, false,
+               "The voice filter 828C2D28 (16 % of the mixer in U18): its four biquad stages as a NEON pipeline.",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "false"}});
   o.push_back(Header("Diagnostics and profiling"));
   o.push_back({"t4_bench_sampler", "Diagnostics and profiling", "Benchmark sampler", OnOff(), 0, false,
                "Per-core and per-thread CPU once a second (~0.3 ms a second). Off: frame, GPU, render times only.", {}});
@@ -149,6 +162,12 @@ std::vector<Option> Make() {
                {nullptr, nullptr, nullptr, "true", "true"}});
   // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
   for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
+  // U23: FPCRaudio / FPCRall = CPU+audio's layout with their own gta4_fpcr_one_mode.
+  for (Option& x : o) {
+    if (!x.preset[kFpcrAudio]) x.preset[kFpcrAudio] = x.preset[kCpuAudio];
+    if (!x.preset[kFpcrAll]) x.preset[kFpcrAll] = x.preset[kCpuAudio];
+    if (!x.preset[kU22Audio]) x.preset[kU22Audio] = x.preset[kCpuAudio];
+  }
   return o;
 }
 

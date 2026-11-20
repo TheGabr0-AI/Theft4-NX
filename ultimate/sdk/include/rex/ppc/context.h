@@ -231,8 +231,35 @@ constexpr uint32_t kRoundMask = 0x03;
 #endif
 #endif
 
+}  // namespace rex::ppc
+
+// Theft4-NX (U23, 2026-11-20): CG-13's one mode at run time, per thread (gta4_fpcr_one_mode, app/src/cpu/gta4_fpcr.cpp).
+// A guest thread sets its class at start (1 the XAudio mixer, 2 the other audio threads, 3 the rest); classes 1..level
+// keep the flush mode on: every switch off is skipped, so no `msr fpcr` (~40 ns on the A57) after the first. Read only
+// on the rare path, where a switch would be written. Not exact for scalar values below FLT_MIN / DBL_MIN (flushed).
+// Defined in sdk/src/system/xthread.cpp. The PC's SDK is a DLL (no thread-local data across it): a call there.
+extern "C" void rex_fpcr_set_thread_class(unsigned char c) noexcept;  // on the thread itself
+extern "C" void rex_fpcr_set_level(unsigned char level) noexcept;
+#if defined(_WIN32)
+extern "C" bool rex_fpcr_one_mode_thread(void) noexcept;
+#else
+extern "C" thread_local unsigned char rex_fpcr_one_class;
+extern "C" volatile unsigned char g_rex_fpcr_one_level;
+#endif
+
+namespace rex::ppc {
+
 struct FPSCRRegister {
   uint32_t csr;
+
+  static bool OneModeThread() noexcept {
+#if defined(_WIN32)
+    return rex_fpcr_one_mode_thread();
+#else
+    const unsigned c = rex_fpcr_one_class;
+    return c != 0 && c <= g_rex_fpcr_one_level;
+#endif
+  }
 
   static constexpr size_t HostToGuest[] = {kRoundNearest, kRoundDown, kRoundUp, kRoundTowardZero};
 
@@ -253,6 +280,8 @@ struct FPSCRRegister {
 #if defined(REX_FPCR_ONE_MODE)
     csr |= FlushMask;  // CG-13
 #endif
+    if ((csr & FlushMask) == 0 && OneModeThread()) [[unlikely]]
+      csr |= FlushMask;  // U23: the thread's one mode
     setcsr(csr);
   }
 
@@ -305,6 +334,8 @@ struct FPSCRRegister {
 #if defined(REX_FPCR_ONE_MODE)
     return;
 #endif
+    if (OneModeThread()) [[unlikely]]
+      return;  // U23: the thread's one mode
     REX_SYS_CENSUS_SITE(rex::syscount::kCensusFlushWrite);
     if ((csr & FlushMask) == 0) REX_SYS_CENSUS(rex::syscount::kCensusFlushSame, 1);
     csr &= ~FlushMask;
@@ -325,6 +356,8 @@ struct FPSCRRegister {
     return;
 #endif
     if ((csr & FlushMask) != 0) [[unlikely]] {
+      if (OneModeThread())
+        return;  // U23: the thread's one mode keeps it on
       REX_SYS_CENSUS_SITE(rex::syscount::kCensusFlushWrite);
       csr &= ~FlushMask;
       setcsr(csr);
@@ -336,7 +369,8 @@ struct FPSCRRegister {
 #if defined(REX_FPCR_ONE_MODE)
   REX_SMALL_HELPER bool flushModeIsOff() const noexcept { return true; }  // CG-13: no mode to check
 #else
-  REX_SMALL_HELPER bool flushModeIsOff() const noexcept { return (csr & FlushMask) == 0; }
+  // U23: in a thread's one mode, as CG-13: no mode to check (the PC's flow checks would report every proven-off site).
+  REX_SMALL_HELPER bool flushModeIsOff() const noexcept { return (csr & FlushMask) == 0 || OneModeThread(); }
 #endif
 
   inline void InitHost() noexcept {

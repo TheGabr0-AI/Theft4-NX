@@ -2222,6 +2222,29 @@ nelle impostazioni incorporate; contro l'ELF di MAX-B cambiano solo i simboli de
 inquadrate di notte); la strada resta limitata dai core 0-2 (mixer ~1 core; il nativo del filtro non aiuta); nessun
 guadagno GPU per cucina e filmato in questo ciclo; i thread leggeri sul core 3 (serve l'indirizzo d'ingresso dei thread).
 
+### 2.30 U23: porte 182-235 della base (`7c24c4b5`, 2026-11-20)
+
+`ultimate/tools/ult_port_sync.py` con un elenco (i commit "Ports A-B" non hanno la forma "Port N" che `--range` cerca):
+`69873d14` (182), `1a5764f1` (183-185), `5622bd24` (186-188), `332e77ec` (189), `48d0ba6b` (190-235); `7c24c4b5` e
+`efe4cfb9` sono solo documenti. Esito: 87 file puliti, 20 nuovi, 2 già uguali, 21 saltati (docs, Katamari, dist), 10 con
+conflitti, 1 a mano. Risolti:
+- `app/CMakeLists.txt`: il NACP resta "Theft4 Ultimate" con `THEFT4_NRO_VERSION`; `RENUT_GAME_NAME` (porta 193) = "Theft4-NX
+  GTA IV" per lo stampo; lo stampo della nostra build (`THEFT4_BUILD_COMMIT`) resta l'identità delle run.
+- `renut_app.h`: le due righe (la nostra `theft4-nx: ... build` e `[build]` della porta 193).
+- `banjo_renut_tuning.cpp`, `stage_census.h`: la nostra forma (U19, `int8_t g_on_state`), equivalente alla porta 233.
+- `sdk/src/core/threading_posix.cpp`: la porta 192 (`thread_semaphore_wake_one`, acceso) nella nostra forma del semaforo.
+- `draw.cpp` (6 blocchi): la finestra del draw log di culdcept-nx (porta 222, `DrawLogFrameLocked`, i clear registrati)
+  con la nostra ripetizione `gta4_drawlog_every_s` / `gta4_drawlog_max` e la riga con `sref`, `depth at` e l'hash della
+  chiave di pipeline, più il `colour at` della base.
+- `sdk/thirdparty/FFmpeg/config.h`: il nostro (con `config_masseffect_wmv3.h`).
+- `tools/deko3d_variant_cache.py` (le varianti generiche U8 dentro `round_vs_specs`), `tools/indirect_calls.py` (il
+  suffisso `REX_R1_ASSUMED` di GTA IV e la tabella delle funzioni della base), `tools/stack_forward.py` (la regola della
+  porta 199, ogni ramo, con i nostri marcatori di chiamata): agiscono solo alla prossima rigenerazione.
+- A mano, non portato: `d3d/hooks/shader.cpp` (porta 196: GetFunction per gli XDK 6534/11626 e contenitori 0x10; GTA IV è
+  2.0.6274 con contenitori 0x11).
+Chiavi della base spente di default e lasciate spente: 195, 202, 214, 221, 231 (quest'ultima richiede `BLUR_FPCR_ONE_MODE`).
+Verifica: build PC e Switch, avvio PC e gioco con le prove di doc 22 §8.6.
+
 ## 5. Rischi noti
 
 - **Layout e XDK:** la base è a 2.0.5632 (Katamari), GTA IV a 2.0.6274: ogni offset si riprende da `gta4_d3d.h`, non si

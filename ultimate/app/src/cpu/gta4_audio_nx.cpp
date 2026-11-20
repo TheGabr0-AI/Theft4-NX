@@ -33,6 +33,12 @@ REXCVAR_DEFINE_INT32(gta4_anx_reverb_idle, 0, "Theft4/Audio",
                      "Inexact audio: the reverb 828C6740 is not computed for a silent input once its output has stayed "
                      "under the floor this many frames in a row (0: off; 16 = 85 ms, the AudioNX preset's; at least 8: "
                      "the longest comb's ring)");
+REXCVAR_DEFINE_BOOL(gta4_anx_voice_filter, false, "Theft4/Audio",
+                    "U23: the voice filter 828C2D28 natively, its up to four biquad stages as a NEON pipeline (one lane a "
+                    "stage; the original's operations, exact but for the sign of a zero)");
+REXCVAR_DEFINE_BOOL(gta4_anx_voice_verify, false, "Theft4/Audio",
+                    "Test: with gta4_anx_voice_filter, each call runs the pipeline and the exact native on the same "
+                    "row and filter and compares their bytes (the census counts mismatches; the exact result is kept)");
 REXCVAR_DEFINE_BOOL(gta4_anx_census, false, "Theft4/Audio",
                     "Diagnostic: every 10 s, the inexact audio natives' calls and skips (the log's [audio-nx] line)");
 
@@ -57,10 +63,13 @@ void Refresh() {
   t.resampler = REXCVAR_GET(gta4_anx_resampler);
   const int32_t idle = REXCVAR_GET(gta4_anx_reverb_idle);
   t.reverb_idle = idle <= 0 ? 0 : (idle < 8 ? 8 : idle);
+  t.voice = REXCVAR_GET(gta4_anx_voice_filter);
+  t.voice_verify = REXCVAR_GET(gta4_anx_voice_verify);
   g_tune = t;  // a few words: a native reading them while they change sees an old or a new value of each
   REXLOG_INFO("[audio-nx] mix floor {:g}, silent routes {}, silent filters {} (state floor {:g}), multichannel filter "
-              "{}, waveshaper {}, resampler {}, reverb idle {}",
-              t.mix_floor, t.mix_silent, t.filter_silent, t.state_floor, t.mc, t.shaper, t.resampler, t.reverb_idle);
+              "{}, waveshaper {}, resampler {}, reverb idle {}, voice filter {}",
+              t.mix_floor, t.mix_silent, t.filter_silent, t.state_floor, t.mc, t.shaper, t.resampler, t.reverb_idle,
+              t.voice);
 }
 
 }  // namespace
@@ -70,7 +79,8 @@ void Ready() {
   if (g_ready) return;
   Refresh();
   for (const char* key : {"gta4_anx_mix_floor", "gta4_anx_mix_silent", "gta4_anx_filter_silent", "gta4_anx_state_floor",
-                          "gta4_anx_mc_filter", "gta4_anx_shaper", "gta4_anx_resampler", "gta4_anx_reverb_idle"})
+                          "gta4_anx_mc_filter", "gta4_anx_shaper", "gta4_anx_resampler", "gta4_anx_reverb_idle",
+                          "gta4_anx_voice_filter", "gta4_anx_voice_verify"})
     rex::cvar::RegisterChangeCallback(key, [](std::string_view, std::string_view) { Refresh(); });
   g_ready = true;
 }
@@ -92,10 +102,10 @@ void Tick() {
   if (!REXCVAR_GET(gta4_anx_census)) return;
   auto pct = [](uint64_t part, uint64_t whole) { return whole ? 100.0 * double(part) / double(whole) : 0.0; };
   REXLOG_INFO("[audio-nx] {:.1f} s: mix {} routes ({:.1f} % under the floor, {:.1f} % silent source); filter {} calls "
-              "({:.1f} % skipped); multichannel filter {} calls, {} channels run, {} silent; waveshaper {} calls, {} rows "
+              "({:.1f} % skipped, {} native, {} verified, {} mismatched: {} under 1e-7, {} under a 16-bit step, {} more); multichannel filter {} calls, {} channels run, {} silent; waveshaper {} calls, {} rows "
               "run, {} silent; reverb {} calls ({:.1f} % skipped); resampler {} calls, {} samples",
               s, d[kMixCalls], pct(d[kMixFloor], d[kMixCalls]), pct(d[kMixSilent], d[kMixCalls]), d[kBqCalls],
-              pct(d[kBqSkip], d[kBqCalls]), d[kMcCalls], d[kMcChannels], d[kMcSilent], d[kShCalls], d[kShRows],
+              pct(d[kBqSkip], d[kBqCalls]), d[kBqVoice], d[kBqVerified], d[kBqMismatch], d[kBqUlp1], d[kBqUlp4], d[kBqUlpMore], d[kMcCalls], d[kMcChannels], d[kMcSilent], d[kShCalls], d[kShRows],
               d[kShSilent], d[kRvCalls], pct(d[kRvSkip], d[kRvCalls]), d[kRsCalls], d[kRsSamples]);
 }
 

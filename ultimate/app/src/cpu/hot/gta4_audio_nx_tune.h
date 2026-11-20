@@ -17,6 +17,8 @@ struct Tunables {
   bool shaper = false;         // gta4_anx_shaper
   bool resampler = false;      // gta4_anx_resampler
   int reverb_idle = 0;         // gta4_anx_reverb_idle (frames; 0: off)
+  bool voice = false;          // gta4_anx_voice_filter (U23)
+  bool voice_verify = false;   // gta4_anx_voice_verify (U23, PC tests)
 };
 extern Tunables g_tune;
 extern bool g_ready;
@@ -30,7 +32,7 @@ void Ready();  // the keys read and their change callbacks registered (once)
 // The census (the 10 s "[audio-nx]" line with gta4_anx_census): calls and skips per native.
 enum Counter : uint32_t {
   kMixCalls, kMixFloor, kMixSilent,
-  kBqCalls, kBqSkip,
+  kBqCalls, kBqSkip, kBqVoice, kBqVerified, kBqMismatch, kBqUlp1, kBqUlp4, kBqUlpMore,
   kMcCalls, kMcChannels, kMcSilent,
   kShCalls, kShRows, kShSilent,
   kRvCalls, kRvSkip,

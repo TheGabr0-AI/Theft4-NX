@@ -743,6 +743,15 @@ non quella che il drawer dell'SDK rende: i frame registrati non hanno draw (log 
 Sulla Switch c'è una sola copia (quella dell'SDK): lì il menu entra nelle draw list. Il log del menu (U21) riporta per
 ogni apertura i frame registrati con draw e quelli presentati, e perché gli altri non lo sono.
 
+## 6k. U23 (2026-11-20): Renut dalle porte 182-235 della base
+
+Nel renderer entrano dalla base: il draw log con la finestra di culdcept-nx (porta 222: un frame ogni N fino a un secondo
+dato, i clear registrati) unito alla nostra ripetizione periodica (U22); la costruzione prima delle pipeline chieste da un
+draw (229) e la compilazione di un draw mai dietro al resto (234); il GLSL di deko3d scompattato solo quando serve (228,
+memoria dopo i caricamenti); il controllo spento del censimento degli stadi come carico (233, già nostro dalla U19). Per
+GTA IV `banjo_renut_stream_redeem` è spento (`docs/render-thread-turn-offs.md` della base: nessuna riga "made cacheable
+again" in 17 minuti di gioco U22). Dettagli: doc 20 §2.30, doc 22 §8.
+
 ## 7. Licences
 
 - reNut (masterspike52) has no licence file. **Settled on 2026-11-10:** this project's owner confirms

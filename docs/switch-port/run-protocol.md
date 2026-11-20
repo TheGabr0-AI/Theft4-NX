@@ -263,3 +263,8 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
   dai bulk). Controllo: build PC con la guardia, 0 differenze.
 - **Glitch:** `banjo_renut_diag_draw_log_s` + `gta4_drawlog_every_s` da fermi davanti al difetto; `drawlog_diff.py LOG A B`
   dà la prima passata diversa tra due frame (o tra il log PC e quello Switch con `--other`).
+- **Dalla U23: una sessione in tappe, senza menu e senza rinominare file sulla console.** Ogni tappa ha la sua cartella
+  `TAPPA-N-.../gta4.toml` da copiare sopra quello della SD; `t4_bench_scene` dà ai file dei segmenti il nome della tappa
+  (`seg_U23-street_001.txt`), così la tappa dopo non li sovrascrive. La tappa del profilo (stack sampling) è l'ultima:
+  `rex_profile.log` tiene solo l'ultimo avvio e il precedente (`.prev.log`, porta 193). I tempi delle istruzioni sono "dal
+  tasto A in hbmenu", con un margine di 30 s sul primo segmento.

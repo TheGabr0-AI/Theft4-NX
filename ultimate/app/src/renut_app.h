@@ -31,6 +31,7 @@
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #endif
 #include "cpu/banjo_enhancements.h"
+#include "cpu/gta4_fpcr.h"
 #if defined(KATAMARI_BUILTIN_CONFIG)
 #include "katamari_builtin_config.h"  // generated from app/katamari_switch_defaults.toml and katamari_switch.toml (CMake)
 #endif
@@ -66,6 +67,8 @@ void RexSwitchApmRequestGpuMhz(int mhz);  // sdk/src/ui/switch_apm.cpp
 void RexSwitchApmApply(void);
 }
 #endif
+
+extern "C" const char* RexAppBuildStamp(void);  // port 193 (TFU-nx's): src/build_stamp.cpp
 
 class RenutApp : public rex::ReXApp {
 public:
@@ -136,6 +139,7 @@ public:
         fps_dialog_ = std::make_unique<FpsOverlayDialog>(drawer);
         fps_dialog_->fpsManager = &fpsManager;
         fpsManager.showFPS = REXCVAR_GET(banjo_show_fps);  // banjo-nx (2026-10-21)
+        fpsManager.GetCreateCounter("Shown");  // port 196 (S4ep1-nx's): made here, before the display thread ticks it
         drawer->AddDialog(fps_dialog_.get());
         drawer->AddDialog(new RenuLogOverlayDialog(drawer));
         // CPU/GPU profiler window ported from UnleashedRecomp (F5 / banjo_show_profiler).
@@ -238,6 +242,8 @@ public:
         // main.cpp alone: the repository's commit, "-dirty" with uncommitted changes in ultimate/ or tools/ultimate/).
         REXLOG_INFO("theft4-nx: GTA IV on the Ultimate Base, build {} ({})", THEFT4_BUILD_COMMIT, THEFT4_BUILD_NAME);
 #endif
+        REXLOG_INFO("[build] {}", RexAppBuildStamp());  // port 193 (TFU-nx's): ties this log to its build
+        theft4::fpcr::Init();  // U23: gta4_fpcr_one_mode's level before the game's threads start
         // blur-nx (2026-11-17, #220; renut-ultimate port 151): the small-block arena, blur_small_alloc_mb (32 MB by
         // default, Blur's size; 0 in a game's toml turns it off). Before the DLC install, as Blur has it.
         blur::small_alloc::Enable();

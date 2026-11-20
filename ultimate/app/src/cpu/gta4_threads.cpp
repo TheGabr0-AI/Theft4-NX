@@ -16,6 +16,7 @@
 // 0 / -1 give back what the thread had when it registered. The guest code and what it computes are untouched: a
 // placement only.
 #include "gta4_threads.h"
+#include "gta4_fpcr.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -251,6 +252,7 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
       rage_func = rex::memory::load_and_swap<uint32_t>(runtime->memory()->TranslateVirtual<const uint8_t*>(context));
   }
   const Role role = GuestRole(entry, rage_func, name);
+  theft4::fpcr::SetThreadClass(FpcrClass(role));  // U23: gta4_fpcr_one_mode's class, on this thread
   char label[32];
   if (const char* l = RoleLabel(role))
     std::snprintf(label, sizeof(label), "%s", l);

@@ -89,6 +89,18 @@ inline Role GuestRole(uint32_t entry, uint32_t rage_func, const char* xthread_na
   return Role::kGuestMisc;
 }
 
+// U23: a guest thread's class for gta4_fpcr_one_mode (cpu/gta4_fpcr.cpp): 1 the mixer, 2 the other audio threads,
+// 3 the rest.
+inline unsigned char FpcrClass(Role r) {
+  switch (r) {
+    case Role::kMixer: return 1;
+    case Role::kXAudioPeon:
+    case Role::kRageAudio:
+    case Role::kAudioUpdate: return 2;
+    default: return 3;
+  }
+}
+
 // A host thread's role from the name it gave itself (guest threads are classified at their start instead).
 inline Role HostRole(const char* name) {
   if (!name) return Role::kOther;

@@ -62,6 +62,10 @@ REXCVAR_DEFINE_STRING(t4_bench_plan, "", "Theft4/Bench",
                       "CPUaudio\": from t4_bench_auto_after_s, each one's live keys set, t4_bench_warmup_s of warm-up, "
                       "then a segment of t4_bench_auto_seconds (scene \"plan\"); at the end t4_preset's keys again. A "
                       "name not known: no plan (a warning in the log)");
+// U23: one session, several launches (a stage a toml): each stage names its segments, and the files carry the name.
+REXCVAR_DEFINE_STRING(t4_bench_scene, "", "Theft4/Bench",
+                      "The scene name of t4_bench_plan's and t4_bench_auto_after_s's segments (empty: \"plan\" / "
+                      "\"auto\"); with a name the files are logs/bench/seg_<name>_NNN.txt, so a later launch keeps them");
 REXCVAR_DEFINE_INT32(t4_bench_warmup_s, 5, "Theft4/Bench",
                      "t4_bench_plan: the seconds between a preset's keys and its segment (the threads settle)")
     .range(0, 120);
@@ -155,6 +159,18 @@ bool g_start_wanted = false, g_stop_wanted = false;
 Segment g_segment;
 std::string g_last_result;
 int g_written = 0;
+
+// U23: t4_bench_scene, the name of the automatic segments; "name_" in the file names (letters, digits, - and _ only).
+std::string SceneOr(const char* fallback) {
+  const std::string s = REXCVAR_GET(t4_bench_scene);
+  return s.empty() ? std::string(fallback) : s;
+}
+std::string SceneTag() {
+  std::string t;
+  for (char c : std::string(REXCVAR_GET(t4_bench_scene)))
+    if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') t += c;
+  return t.empty() ? t : t + "_";
+}
 // The sampler's history (a sample a second, the last six) for the live view.
 std::vector<Totals> g_history;
 std::atomic<bool> g_sampler_started{false};
@@ -243,7 +259,8 @@ void WriteSegment(const Segment& seg, const Totals& end) {
                      Fmt(role("streamer")), Fmt(role("task_worker")), Fmt(role("host_render")), Fmt(role("uam")),
                      Fmt(role("renut_bg")), seg.options);
   }
-  const std::filesystem::path txt = dir / fmt::format("seg_{:03d}.txt", index);
+  const std::string tag = SceneTag();
+  const std::filesystem::path txt = dir / fmt::format("seg_{}{:03d}.txt", tag, index);
   if (std::ofstream o(txt); o) {
     o << fmt::format("segment {}: scene {}, preset {}, {:.1f} s ({} asked)\n", index, seg.scene, seg.preset, secs,
                      seg.seconds ? std::to_string(seg.seconds) + " s" : std::string("manual"));
@@ -267,7 +284,7 @@ void WriteSegment(const Segment& seg, const Totals& end) {
   g_last_result = fmt::format("#{} {} [{}] {:.1f} s: {:.2f} fps, p95 {:.1f} p99 {:.1f} ms, GPU {} ms, render {} ms, "
                               "audio {} %", index, seg.scene, seg.preset, secs, f.fps, f.p95_ms, f.p99_ms, Fmt(gpu, 1),
                               Fmt(render, 1), Fmt(audio, 1));
-  REXLOG_INFO("[bench] {} (logs/bench/seg_{:03d}.txt)", g_last_result, index);
+  REXLOG_INFO("[bench] {} (logs/bench/seg_{}{:03d}.txt)", g_last_result, tag, index);
 }
 
 // Under g_mutex.
@@ -330,7 +347,7 @@ void PlanTick(uint64_t now) {
     }
     case Plan::kWarm:
       if (now < p.at_ns) return;
-      Start("plan", theft4::debug::PresetName(p.steps[p.step]), REXCVAR_GET(t4_bench_auto_seconds));
+      Start(SceneOr("plan"), theft4::debug::PresetName(p.steps[p.step]), REXCVAR_GET(t4_bench_auto_seconds));
       p.phase = Plan::kRun;
       return;
     case Plan::kRun:
@@ -437,7 +454,7 @@ void OnGameFrame() {
       auto_done = true;
     } else if (now - g_first_frame_ns.load(std::memory_order_relaxed) >= uint64_t(after) * 1000000000ull) {
       auto_done = true;
-      Start("auto", "custom", REXCVAR_GET(t4_bench_auto_seconds));
+      Start(SceneOr("auto"), "custom", REXCVAR_GET(t4_bench_auto_seconds));
     }
   }
 #if !REX_PLATFORM_SWITCH
