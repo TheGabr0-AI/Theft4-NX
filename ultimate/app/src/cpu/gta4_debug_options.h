@@ -14,8 +14,11 @@ namespace theft4::debug {
 // U23: the natives are the NRO's default (AudioNX = Baseline now); FPCRaudio / FPCRall = CPU+audio with
 // gta4_fpcr_one_mode 2 / 3 (cpu/gta4_fpcr.cpp).
 // U22audio = CPU+audio with the voice filter native off (U22's natives only).
+// U24: VoiceFast = CPU+audio with the voice filter's shorter chain (gta4_anx_voice_fast); Profile = CPU+audio with the
+// stack sampler on (switch_profile_stacks, live since U24): its cost against CPU+audio in the same session.
 enum Preset {
-  kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kPresetCount
+  kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
+  kProfile, kPresetCount
 };
 const char* PresetName(int preset);
 

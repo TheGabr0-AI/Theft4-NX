@@ -118,10 +118,17 @@ inline bool VoicePipeline(PPCContext& __restrict ctx, uint8_t* base, uint32_t se
     stage[n] = ch, st[n][0] = hp[0], st[n][1] = hp[1], ++n;
     stage[n] = ch, st[n][0] = hp[2], st[n][1] = hp[3], ++n;
   }
-  if (n == 4)
-    ::theft4::anx::VoiceFilterRow<4>(::banjo::hot::Raw(base, rows), stage, st);
-  else
-    ::theft4::anx::VoiceFilterRow<2>(::banjo::hot::Raw(base, rows), stage, st);
+  uint8_t* const row = ::banjo::hot::Raw(base, rows);
+  if (::theft4::anx::g_tune.voice_fast) {  // U24 (gta4_anx_voice_fast): the shorter chain, not bit-exact
+    if (n == 4)
+      ::theft4::anx::VoiceFilterRow<4, true>(row, stage, st);
+    else
+      ::theft4::anx::VoiceFilterRow<2, true>(row, stage, st);
+  } else if (n == 4) {
+    ::theft4::anx::VoiceFilterRow<4>(row, stage, st);
+  } else {
+    ::theft4::anx::VoiceFilterRow<2>(row, stage, st);
+  }
   n = 0;
   if (lpf) {
     lp[0] = st[n][0], lp[1] = st[n][1], ++n;

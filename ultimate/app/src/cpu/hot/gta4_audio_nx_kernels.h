@@ -219,7 +219,13 @@ struct VfStage {
   float b0, b1, b2, a1, a2;
 };
 // st[k]: lane k's s1, s2 (in and out). Lanes at or past Depth are not used.
-template <int Depth>
+// U24 (Fast, gta4_anx_voice_fast): NOT bit-exact. U23's console profile put this loop at 11.7 % of the mixer's samples
+// (VoiceFilterRow<2> 10.4 %, <4> 1.3 %); its step is one serial chain y -> fmul -> fma -> fadd -> s1 (on the A57 about
+// 9 + 5 + 9 + 5 cycles). Fast sums the same terms in another order, so that s1's chain is two fused operations:
+//   s1 = (x*b1 + s2) - y*a1  as fma(fma(s2, x, b1), y, -a1);   s2 = x*b2 - y*a2  as fma(x*b2, y, -a2)
+// (x*b1 + s2 and x*b2 off the chain). Each state differs from the original's by its last bits (one rounding moved);
+// tools/ultimate/test_audio_nx.cpp bounds the difference.
+template <int Depth, bool Fast = false>
 inline void VoiceFilterRow(uint8_t* row, const VfStage stage[4], float st[4][2]) {
   static_assert(Depth == 2 || Depth == 4, "one pair or two");
   constexpr uint32_t depth = Depth;
@@ -241,8 +247,14 @@ inline void VoiceFilterRow(uint8_t* row, const VfStage stage[4], float st[4][2])
     // lane 0 <- x[t], lane k <- lane k-1's y of the step before
     const simde_float32x4_t in = simde_vextq_f32(simde_vdupq_n_f32(x[t]), y, 3);
     const simde_float32x4_t yn = simde_vfmaq_f32(s1, in, b0);                                         // fmadds
-    const simde_float32x4_t s1n = simde_vaddq_f32(simde_vfmaq_f32(simde_vmulq_f32(yn, na1), in, b1), s2);  // fmuls fmsubs fadds
-    const simde_float32x4_t s2n = simde_vfmaq_f32(simde_vmulq_f32(yn, na2), in, b2);                      // fmuls fmsubs
+    simde_float32x4_t s1n, s2n;
+    if constexpr (Fast) {
+      s1n = simde_vfmaq_f32(simde_vfmaq_f32(s2, in, b1), yn, na1);
+      s2n = simde_vfmaq_f32(simde_vmulq_f32(in, b2), yn, na2);
+    } else {
+      s1n = simde_vaddq_f32(simde_vfmaq_f32(simde_vmulq_f32(yn, na1), in, b1), s2);  // fmuls fmsubs fadds
+      s2n = simde_vfmaq_f32(simde_vmulq_f32(yn, na2), in, b2);                      // fmuls fmsubs
+    }
     if (t + 1 >= depth && t < 256) [[likely]] {
       y = yn, s1 = s1n, s2 = s2n;  // every lane on a real sample
     } else {

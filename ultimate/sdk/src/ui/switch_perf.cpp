@@ -1137,6 +1137,7 @@ void ProfilerMain(void*) {
     sample_stacks = true;
     std::fclose(flag);
   }
+  const bool stacks_from_file = sample_stacks;  // theft4-nx (U24): the flag file keeps it on whatever the cvar says
   // banjo-nx (as futari-nx): also from the config, so a profiling config works without copying the flag file to
   // the SD card (the title defines the cvar switch_profile_stacks).
   {
@@ -1194,6 +1195,7 @@ void ProfilerMain(void*) {
 
   size_t rr = 0;
   size_t mode_index = 0;
+  u64 stacks_checked = armGetSystemTick();
   while (true) {
     __real_svcSleepThread(sample_stacks ? sample_interval_ns : kPassiveIntervalNs);
 
@@ -1256,6 +1258,14 @@ void ProfilerMain(void*) {
     const u64 now = armGetSystemTick();
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
     overlay.Step(now, tick_freq, true);
+    // theft4-nx (U24): switch_profile_stacks read again once a second, so a benchmark plan turns the sampler on and off
+    // in one session and its cost is measured in the same place (Theft4-NX's t4_preset "Profile"; U23's stage 3 at 1 ms:
+    // 13 fps in the street against 20 without it, two different sessions). The interval stays the start's.
+    if (!stacks_from_file && now - stacks_checked >= tick_freq) {
+      stacks_checked = now;
+      const std::string value = rex::cvar::GetFlagByName("switch_profile_stacks");
+      sample_stacks = value == "true" || value == "1";
+    }
     if (now - report_start >= kReportSeconds * tick_freq) {
       // sasrt-nx (2026-11-11, port 71): the report sorts and groups up to 32k stack samples and writes ~800 lines to
       // the SD, and it ran here at 0x2A, above every game thread, on a core the game's threads use. Only the 1 ms

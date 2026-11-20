@@ -30,6 +30,10 @@ int main() {
   CHECK(PresetIndex("fpcr-all") == 8);
   CHECK((ParsePlan("CPUaudio,FPCRaudio,FPCRall") == std::vector<int>{2, 7, 8}));
   CHECK(PresetIndex("U22audio") == 9);
+  CHECK(PresetIndex("VoiceFast") == 10);  // U24
+  CHECK(PresetIndex("profile") == 11);
+  CHECK(PresetIndex("Profile2") == -1);
+  CHECK(ParsePlan("CPUaudio,Profile,VoiceFast").size() == 3);
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

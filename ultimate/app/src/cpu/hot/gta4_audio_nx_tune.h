@@ -19,6 +19,7 @@ struct Tunables {
   int reverb_idle = 0;         // gta4_anx_reverb_idle (frames; 0: off)
   bool voice = false;          // gta4_anx_voice_filter (U23)
   bool voice_verify = false;   // gta4_anx_voice_verify (U23, PC tests)
+  bool voice_fast = false;     // gta4_anx_voice_fast (U24: the voice filter's shorter chain, not bit-exact)
 };
 extern Tunables g_tune;
 extern bool g_ready;

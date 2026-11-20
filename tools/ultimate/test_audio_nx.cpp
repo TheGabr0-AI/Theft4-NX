@@ -142,6 +142,45 @@ static void TestVoice(std::mt19937& rng) {
   std::printf("voice filter pipeline: 3 modes x 20 rows compared bit for bit\n");
 }
 
+// ---- U24: the Fast chain (gta4_anx_voice_fast), not bit-exact: against the listing's order over 200 rows in a row (the
+// states carried from row to row, as in the game), the largest difference of a sample or a state stays under half a
+// 16-bit output's step (3.05e-5 / 2), with full-scale noise and the RBJ pairs. (A quarter step was the first bound: the
+// samples reached 9.45e-6, 0.31 of a step, -100 dBFS; U23's PC check had already seen 1.08e-5 between the PC's exact
+// native and the pipeline, from the PC's fmaf.)
+static void TestVoiceFast(std::mt19937& rng) {
+  std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+  const VfStage lp = Rbj(0.08, false), hp = Rbj(0.01, true);
+  float worst = 0.0f, worst_out = 0.0f;
+  for (int mode = 0; mode < 3; ++mode) {
+    VfStage stage[4];
+    int depth = 0;
+    if (mode != 1) stage[depth++] = lp, stage[depth++] = lp;
+    if (mode != 0) stage[depth++] = hp, stage[depth++] = hp;
+    float st[4][2] = {}, rst[4][2] = {};
+    for (int run = 0; run < 200; ++run) {
+      std::vector<uint8_t> row(1024), ref;
+      for (int n = 0; n < 256; ++n) StoreBE(row.data() + 4 * n, (run % 10 == 9 && n > 32) ? 0.0f : u(rng));
+      ref = row;
+      if (depth == 4)
+        VoiceFilterRow<4, true>(row.data(), stage, st);
+      else
+        VoiceFilterRow<2, true>(row.data(), stage, st);
+      for (int n = 0; n < 256; ++n) {
+        float x = LoadBE(ref.data() + 4 * n);
+        for (int k = 0; k < depth; ++k) x = RefStage(x, stage[k], rst[k][0], rst[k][1]);
+        StoreBE(ref.data() + 4 * n, x);
+      }
+      for (int n = 0; n < 256; ++n)
+        worst_out = std::fmax(worst_out, std::fabs(LoadBE(row.data() + 4 * n) - LoadBE(ref.data() + 4 * n)));
+      for (int k = 0; k < depth; ++k)
+        worst = std::fmax(worst, std::fmax(std::fabs(st[k][0] - rst[k][0]), std::fabs(st[k][1] - rst[k][1])));
+    }
+  }
+  std::printf("voice filter fast chain: 3 modes x 200 rows, largest difference of a sample %.3g (bound 1.5e-5), of a state %.3g (bound 1.5e-5)\n", worst_out, worst);
+  CHECK(worst_out < 3.05e-5f / 2, "voice filter fast chain: a sample differs by %g", worst_out);
+  CHECK(worst < 3.05e-5f / 2, "voice filter fast chain: a state differs by %g", worst);
+}
+
 // ---- sub_828C3AA0's table form (the listing's loc_828C3B68 .. loc_828C3BD0)
 static float RefShape(const Shaper& p, float in) {
   const float f31 = p.gain * in;
@@ -273,6 +312,7 @@ int main() {
   TestSmall();
   TestMc(rng);
   TestVoice(rng);
+  TestVoiceFast(rng);
   TestShaper(rng);
   TestResample(rng);
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);

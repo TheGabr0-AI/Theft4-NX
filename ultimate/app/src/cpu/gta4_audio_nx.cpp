@@ -39,6 +39,10 @@ REXCVAR_DEFINE_BOOL(gta4_anx_voice_filter, false, "Theft4/Audio",
 REXCVAR_DEFINE_BOOL(gta4_anx_voice_verify, false, "Theft4/Audio",
                     "Test: with gta4_anx_voice_filter, each call runs the pipeline and the exact native on the same "
                     "row and filter and compares their bytes (the census counts mismatches; the exact result is kept)");
+REXCVAR_DEFINE_BOOL(gta4_anx_voice_fast, false, "Theft4/Audio",
+                    "U24, inexact: with gta4_anx_voice_filter, each biquad stage's state sums its terms in another order "
+                    "(two fused operations on the serial chain instead of four); the states differ in their last bits. "
+                    "Off: the original's order, bit for bit");
 REXCVAR_DEFINE_BOOL(gta4_anx_census, false, "Theft4/Audio",
                     "Diagnostic: every 10 s, the inexact audio natives' calls and skips (the log's [audio-nx] line)");
 
@@ -65,11 +69,12 @@ void Refresh() {
   t.reverb_idle = idle <= 0 ? 0 : (idle < 8 ? 8 : idle);
   t.voice = REXCVAR_GET(gta4_anx_voice_filter);
   t.voice_verify = REXCVAR_GET(gta4_anx_voice_verify);
+  t.voice_fast = REXCVAR_GET(gta4_anx_voice_fast);
   g_tune = t;  // a few words: a native reading them while they change sees an old or a new value of each
   REXLOG_INFO("[audio-nx] mix floor {:g}, silent routes {}, silent filters {} (state floor {:g}), multichannel filter "
-              "{}, waveshaper {}, resampler {}, reverb idle {}, voice filter {}",
+              "{}, waveshaper {}, resampler {}, reverb idle {}, voice filter {} (fast chain {})",
               t.mix_floor, t.mix_silent, t.filter_silent, t.state_floor, t.mc, t.shaper, t.resampler, t.reverb_idle,
-              t.voice);
+              t.voice, t.voice_fast);
 }
 
 }  // namespace
@@ -80,7 +85,7 @@ void Ready() {
   Refresh();
   for (const char* key : {"gta4_anx_mix_floor", "gta4_anx_mix_silent", "gta4_anx_filter_silent", "gta4_anx_state_floor",
                           "gta4_anx_mc_filter", "gta4_anx_shaper", "gta4_anx_resampler", "gta4_anx_reverb_idle",
-                          "gta4_anx_voice_filter", "gta4_anx_voice_verify"})
+                          "gta4_anx_voice_filter", "gta4_anx_voice_verify", "gta4_anx_voice_fast"})
     rex::cvar::RegisterChangeCallback(key, [](std::string_view, std::string_view) { Refresh(); });
   g_ready = true;
 }

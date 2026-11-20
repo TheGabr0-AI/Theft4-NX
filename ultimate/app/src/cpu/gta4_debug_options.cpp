@@ -20,7 +20,8 @@ namespace theft4::debug {
 
 const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
-                                       "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio"};
+                                       "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
+                                       "VoiceFast", "Profile"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -154,7 +155,20 @@ std::vector<Option> Make() {
   o.push_back({"gta4_anx_voice_filter", "Audio, inexact (U22)", "Voice filter, NEON pipeline (U23)", OffOn(), 1, false,
                "The voice filter 828C2D28 (16 % of the mixer in U18): its four biquad stages as a NEON pipeline.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "false"}});
+  // U24: not bit-exact (host test: a sample within 9.5e-6 of the listing's order, 0.31 of a 16-bit step); off by
+  // default until a console run has heard it; VoiceFast (10) turns it on.
+  o.push_back({"gta4_anx_voice_fast", "Audio, inexact (U22)", "Voice filter, shorter chain (U24)", OffOn(), 0, false,
+               "The voice filter's biquad states summed in another order: two fused operations a step on the serial "
+               "chain instead of four (U23 console: the filter 11.7 % of the mixer).",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
   o.push_back(Header("Diagnostics and profiling"));
+  // U24: live (the sampler reads it once a second); Profile (11) turns it on. Its interval, switch_profile_stacks_ms,
+  // is read at start.
+  o.push_back({"switch_profile_stacks", "Diagnostics and profiling", "Stack sampler", OffOn(), 0, false,
+               "Pauses one game thread every switch_profile_stacks_ms to sample where it runs (rex_profile.log): the "
+               "function ranking; it costs frames (U23, 1 ms: 13 fps against 20).",
+               {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                "true"}});
   o.push_back({"t4_bench_sampler", "Diagnostics and profiling", "Benchmark sampler", OnOff(), 0, false,
                "Per-core and per-thread CPU once a second (~0.3 ms a second). Off: frame, GPU, render times only.", {}});
   o.push_back({"sasrt_deko3d_diag_barriers", "Diagnostics and profiling", "Barrier census", OffOn(), 0, true,
@@ -167,6 +181,8 @@ std::vector<Option> Make() {
     if (!x.preset[kFpcrAudio]) x.preset[kFpcrAudio] = x.preset[kCpuAudio];
     if (!x.preset[kFpcrAll]) x.preset[kFpcrAll] = x.preset[kCpuAudio];
     if (!x.preset[kU22Audio]) x.preset[kU22Audio] = x.preset[kCpuAudio];
+    if (!x.preset[kVoiceFast]) x.preset[kVoiceFast] = x.preset[kCpuAudio];  // U24
+    if (!x.preset[kProfile]) x.preset[kProfile] = x.preset[kCpuAudio];
   }
   return o;
 }
