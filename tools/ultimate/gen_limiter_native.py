@@ -129,6 +129,16 @@ inline uint64_t Reference(const uint32_t* p, uint32_t n) {
     step(p[20 + j]);
   return f0.u64;
 }
+// U25 (the mixer's U24 console profile: 18 of the limiter's 26 samples on its double divide): the gain's
+// double(float(a / b)). When a and b are both single values, normal, the single divide's result is the double quotient
+// rounded to single (one rounding of the exact quotient either way: 53 >= 2 * 24 + 2, also for a subnormal or
+// flushed result), so the same bits without the A57's longer double divide. Otherwise the original's statement.
+[[gnu::always_inline]] inline double DivS(double a, double b) {
+  const float fa = float(a), fb = float(b);
+  if (double(fa) == a && double(fb) == b && std::isnormal(fa) && std::isnormal(fb)) [[likely]]
+    return double(fa / fb);
+  return double(float(a / b));
+}
 }  // namespace limiter
 '''
 
@@ -178,6 +188,11 @@ def main():
            lines[l0:sel + 1] + FAST.strip('\n').split('\n') + lines[sel + 1:])
     native = '\n'.join(out)
     native = re.sub(r'\breturn;', 'return true;', native)
+    # U25: the gain's divide through limiter::DivS (same bits, a single divide when it can).
+    div = '\tll_f13.f64 = double(float(f30.f64 / ll_f13.f64));'
+    if native.count(div) != 1:
+        sys.exit('gen_limiter_native: the gain divide %r is not there once' % div)
+    native = native.replace(div, '\tll_f13.f64 = limiter::DivS(f30.f64, ll_f13.f64);')
     calls = sorted(set(re.findall(r'\bf_(sub_[0-9A-F]{8})\(ctx, base, s\)', native)))
     for c in calls:
         native = native.replace('f_%s(ctx, base, s)' % c, 'C::%s(ctx, base, s)' % c)

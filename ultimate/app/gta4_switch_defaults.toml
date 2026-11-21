@@ -86,6 +86,12 @@ gta4_anx_reverb_idle = 16
 # host test (tools/ultimate/test_audio_nx.cpp) gives the listing's order bit for bit, and the PC's in-game check
 # (gta4_anx_voice_verify) compares it with the exact native call by call. Rollback: gta4_anx_voice_filter = false.
 gta4_anx_voice_filter = true
+# U25 (2026-11-21, doc 22 section 10): two U24 keys on by default after the U24 console A/B (the street, the same place,
+# two pairs each, audio 100 % in every segment, nothing heard): gta4_anx_voice_fast (the voice filter's shorter chain:
+# mixer 3.07/3.08 -> 3.00/3.02 ms a block) and gta4_fpcr_one_mode = 2 (the flush mode kept on in the audio threads, no
+# msr fpcr at each VMX/FPU switch: 3.07/3.08 -> 2.97/2.92 ms). Rollback: false / 0 in gta4.toml, or t4_preset "U24base".
+gta4_anx_voice_fast = true
+gta4_fpcr_one_mode = 2
 # U23: the base's docs/render-thread-turn-offs.md (blur-nx's, 2026-11-20): a key that checks every draw for a case the
 # game never has. banjo_renut_stream_redeem: no "made cacheable again" line in the whole U22 session (17 minutes:
 # kitchen, street on foot and by car, a cutscene), so off (exact both ways; ~0.24 us of render thread a draw in

@@ -1,0 +1,44 @@
+# Theft4-NX regression (tools/regress/config_check.py): the cvars GTA IV on the Switch REQUIRES, with the effective
+# default (gta4_switch_defaults.toml if it sets the key, else the C++ default) they must have. A different effective
+# value is a FAILURE of `config_check.py check` (and of run_all.py), whatever the snapshot says.
+# Add a key: a [table] named as the cvar, its value, and a reason (the run or the doc section that showed it).
+
+[sasrt_renut_depth_restore]
+value = true
+reason = "U23 regression: port 202 (merged in U23) turned it off by default; GTA IV draws its resolved depth back as colour and needs the EDRAM depth restore, else the scene is see-through but for the sky (docs/switch-port/22 section 9; out/u24/pc-restore-off vs pc-restore-on)"
+
+[gta4_renut_depth_restore_stencil_fast]
+value = true
+reason = "GTA IV's depth restore of its stencil (the depth-words copy) in two passes; the restore above relies on it (docs/switch-port/22)"
+
+[dishonored_renut_clamp_7e3]
+value = true
+reason = "U19 (docs/switch-port/20 section 2.29): with the 7e3 clamp off the taxi office and garage windows go black (the clamp turns NaN into 0, as the Xenos 7e3 target does)"
+
+[gta4_renut_clamp_7e3_skip_additive]
+value = true
+reason = "U19: the clamp kept off ONE/ONE additive lights only; without it the kitchen lamp is a flat bright disc that flickers (U18 MAX-A run L)"
+
+[banjo_deko3d_vertex_texture_barrier]
+value = true
+reason = "U18 MAX-B: vertex shaders that sample textures wait for earlier GPU writes (port 161); kept on for the outside lights' blinking (U19: no measured cost)"
+
+[banjo_renderer]
+value = "renut"
+reason = "The Switch NRO runs Renut's renderer (gta4_switch_defaults.toml); the base default 'native' is banjo-nx's"
+
+[renut_gpu_backend]
+value = "deko3d"
+reason = "The NRO links no Vulkan driver (REXGLUE_SWITCH_NVK off): deko3d is the only backend"
+
+[banjo_renut_game_gamma]
+value = true
+reason = "GTA IV's gamma ramp on the output as the Xbox 360's display does (docs/switch-port/20 section 2.9): without it the midtones are lighter and the sky washed out"
+
+[gta4_xaudio_thread_priority]
+value = 45
+reason = "U11 X1: GTA IV's XAudio threads at 0x2D, the time-critical priority the game asks for; at the game's 0x3B the audio starves (U10)"
+
+[blur_renut_target_bias_rgb]
+value = false
+reason = "Port 155's exponent-bias rule on RGB is not for GTA IV: its HDR targets have bias -1 and the PC (no bias rule) draws it right; it would need a new shader package and DKSH cache"

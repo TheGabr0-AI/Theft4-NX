@@ -96,7 +96,8 @@ enum : uint32_t {
   kRageReverb = 24,  // Theft4-NX (U18 MAX): GTA IV's reverb sub_828C6740 (gta4_reverb_native.inc)
   kRageLimiter = 25,  // Theft4-NX (U18 MAX): GTA IV's look-ahead limiter sub_828C5A58 (gta4_limiter_native.inc)
   kRageBiquad = 26,  // Theft4-NX (U18 MAX-B): GTA IV's filter sub_828C2D28, two biquad pairs (gta4_biquad_native.inc)
-  kNatives = 27
+  kRageSlots = 27,   // Theft4-NX (U25): GTA IV's RAGE voice-slot pass sub_82896E28 (gta4_rage_natives.h)
+  kNatives = 28
 };
 extern uint8_t g_state[kNatives];
 uint8_t Init(uint32_t which);
@@ -2897,5 +2898,6 @@ template <class S>
 #undef n_rage_biquad
 // Theft4-NX (U22, 2026-11-19): the inexact audio natives (Chansey's go-ahead), each off unless its gta4_anx_* key is on.
 #include "cpu/hot/gta4_audio_nx.h"
+#include "cpu/hot/gta4_rage_natives.h"  // Theft4-NX (U25)
 
 }  // namespace banjo::hand

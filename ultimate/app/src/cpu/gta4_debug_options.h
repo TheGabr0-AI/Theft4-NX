@@ -18,8 +18,11 @@ namespace theft4::debug {
 // stack sampler on (switch_profile_stacks, live since U24): its cost against CPU+audio in the same session.
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
-  kProfile, kPresetCount
+  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kPresetCount
 };
+// U25: U24base = CPU+audio as U24 shipped (FPCR mode off, the exact voice chain); U25audio = the NRO's defaults (FPCR
+// mode in the audio threads, the fast voice chain); U25cpu = the FPCR mode in every game thread; U25all = both
+// (gta4_debug_options.cpp's kU25).
 const char* PresetName(int preset);
 
 struct Choice {

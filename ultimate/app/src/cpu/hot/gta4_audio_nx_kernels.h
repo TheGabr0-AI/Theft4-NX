@@ -185,18 +185,27 @@ inline void Resample(const uint8_t* src, uint64_t pos0, uint64_t step, float g0,
   const simde_float32x4_t scale = simde_vdupq_n_f32(1.0f / 32768.0f), fscale = simde_vdupq_n_f32(1.0f / 2147483648.0f);
   const float lanes[4] = {0.0f, 1.0f, 2.0f, 3.0f};
   const simde_float32x4_t lane = simde_vld1q_f32(lanes), vg0 = simde_vdupq_n_f32(g0), vgs = simde_vdupq_n_f32(gstep);
+  // U25 (the U24 console profile: this loop ~8 % of the mixer, the four positions kept in vector registers and moved to
+  // the integer side for every address, eight 2-byte loads and six lane inserts): the positions in integer registers,
+  // each lane's two neighbouring int16 in ONE 4-byte load, the bytes swapped and the pairs split with one vector
+  // shuffle. The same integers, so the same output bits (tools/ultimate/test_audio_nx.cpp compares with the U22 form).
+  const uint64_t step2 = step + step, step3 = step2 + step, step4 = step2 + step2;
   uint64_t pos = pos0;
-  for (uint32_t n = 0; n < n_out; n += 4) {
-    int32_t a[4], b[4];
-    uint32_t fr[4];
-    for (int k = 0; k < 4; ++k, pos += step) {
-      const uint8_t* at = src + 2 * (pos >> 32);
-      a[k] = LoadBE16(at);
-      b[k] = LoadBE16(at + 2);
-      fr[k] = uint32_t(pos) >> 1;
-    }
-    const simde_float32x4_t s0 = simde_vmulq_f32(simde_vcvtq_f32_s32(simde_vld1q_s32(a)), scale);
-    const simde_float32x4_t s1 = simde_vmulq_f32(simde_vcvtq_f32_s32(simde_vld1q_s32(b)), scale);
+  for (uint32_t n = 0; n < n_out; n += 4, pos += step4) {
+    const uint64_t p1 = pos + step, p2 = pos + step2, p3 = pos + step3;
+    uint32_t w[4];  // big-endian pairs: bytes s0hi s0lo s1hi s1lo
+    std::memcpy(&w[0], src + 2 * (pos >> 32), 4);
+    std::memcpy(&w[1], src + 2 * (p1 >> 32), 4);
+    std::memcpy(&w[2], src + 2 * (p2 >> 32), 4);
+    std::memcpy(&w[3], src + 2 * (p3 >> 32), 4);
+    const uint32_t fr[4] = {uint32_t(pos) >> 1, uint32_t(p1) >> 1, uint32_t(p2) >> 1, uint32_t(p3) >> 1};
+    // rev16 makes each int16 little-endian: lanes (s0, s1) of every pair; uzp splits the s0s from the s1s
+    const simde_int16x8_t pairs = simde_vreinterpretq_s16_u8(simde_vrev16q_u8(simde_vld1q_u8(reinterpret_cast<const uint8_t*>(w))));
+    const simde_int16x8x2_t split = simde_vuzpq_s16(pairs, pairs);
+    const simde_int32x4_t a = simde_vmovl_s16(simde_vget_low_s16(split.val[0]));
+    const simde_int32x4_t b = simde_vmovl_s16(simde_vget_low_s16(split.val[1]));
+    const simde_float32x4_t s0 = simde_vmulq_f32(simde_vcvtq_f32_s32(a), scale);
+    const simde_float32x4_t s1 = simde_vmulq_f32(simde_vcvtq_f32_s32(b), scale);
     const simde_float32x4_t f = simde_vmulq_f32(simde_vcvtq_f32_u32(simde_vld1q_u32(fr)), fscale);
     const simde_float32x4_t g = simde_vfmaq_f32(vg0, vgs, simde_vaddq_f32(lane, simde_vdupq_n_f32(float(n))));
     const simde_float32x4_t y = simde_vfmaq_f32(simde_vmulq_f32(s0, g), simde_vsubq_f32(s1, s0), simde_vmulq_f32(f, g));

@@ -1,0 +1,63 @@
+Theft4-NX U25 - prova sulla console (2 tappe, circa 18 minuti in tutto). Nessun menu, nessun grafico da leggere.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 10 (U25).
+
+Cosa confronta: nella stessa strada, U24 cosi' com'era (U24base), U24 con le ottimizzazioni audio di U25 (U25audio),
+U24 con quelle CPU (U25cpu) e tutto insieme (U25all). Il gioco cambia impostazione da solo: tu stai fermo e ascolti.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u25
+NRO:  theft4-ultimate.nro, {NRO_BYTES} byte, SHA-256 {NRO_SHA}
+Build: {STAMP} (everyday). Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/, SPOSTA (non cancellare) ogni vecchia NRO di Theft4 in sdmc:/theft4-old/.
+    In sdmc:/switch/ deve restare solo la cartella theft4-ultimate/ con dentro, alla fine del punto 3, una sola .nro.
+ 2. Rinomina la cartella sdmc:/switch/theft4-ultimate/logs  in  logs-U24 .
+ 3. Copia TUTTO il contenuto di
+       C:\dev\Theft4-NX-clean\out\console-runs\u25\COPY_TO_SD\switch\theft4-ultimate\
+    dentro  sdmc:/switch/theft4-ultimate/  sovrascrivendo (theft4-ultimate.nro e gta4.toml).
+    NON copiare e NON cancellare deko3d_shaders.bin o pipeline_list.bin: restano quelli della SD.
+ 4. Copia  C:\dev\Theft4-NX-clean\out\console-runs\u25\TAPPA-1-strada\gta4.toml
+    sopra  sdmc:/switch/theft4-ultimate/gta4.toml  (sovrascrivi).
+ 5. Rimetti la SD nella console. In hbmenu seleziona "Theft4 Ultimate" (NON avviarlo ancora): la VERSIONE in
+    basso deve essere  0.7.0-u25 . Se e' diversa, fermati: e' la NRO sbagliata.
+
+Durante le tappe NON aprire il menu del gioco (L+R+Su) e non premere tasti oltre a quelli scritti qui.
+Tieni un cronometro (telefono): i tempi sono "da quando premi A su Theft4 Ultimate in hbmenu".
+
+===================================================================================================================
+TAPPA 1 - LA STRADA (circa 9 minuti)
+===================================================================================================================
+ 1. Avvia Theft4 Ultimate da hbmenu e FAI PARTIRE IL CRONOMETRO.
+ 2. Carica il salvataggio, esci a piedi e vai nella STESSA strada di U24. Devi essere li' PRIMA DI 2 minuti e 30.
+ 3. A 2:30 fermati sul marciapiede nello stesso punto di U24, NON muovere la telecamera, NON toccare niente.
+ 4. Resta fermo fino a 9:00. Dal minuto 3 il gioco cambia impostazione ogni 35 secondi: ascolta l'audio.
+    Se senti crepitii, vuoti, voci o sirene che mancano, un'eco strana o un riverbero diverso, annota il minuto.
+ 5. A 9:00 chiudi il gioco: tasto HOME, poi X (chiudi software).
+ 6. SD nel PC: copia la cartella sdmc:/switch/theft4-ultimate/logs e il file sdmc:/switch/theft4-ultimate/deko3d.log
+    in  C:\dev\Theft4-NX-clean\out\console-runs\u25\TAPPA-1-strada\
+    Poi sulla SD rinomina  logs  in  logs-U25-tappa1 .
+
+===================================================================================================================
+TAPPA 2 - DOVE VANNO CPU E GPU (circa 8 minuti)
+===================================================================================================================
+ 1. SD nel PC: copia  C:\dev\Theft4-NX-clean\out\console-runs\u25\TAPPA-2-profilo\gta4.toml
+    sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Rimetti la SD.
+ 2. Avvia, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella STESSA strada entro 2:30.
+ 3. Da 2:30 a 7:00 resta fermo, telecamera ferma.
+ 4. A 7:30 chiudi il gioco (HOME, X).
+ 5. SD nel PC: copia logs e deko3d.log in  C:\dev\Theft4-NX-clean\out\console-runs\u25\TAPPA-2-profilo\
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Scrivimi le note (audio, eventuali difetti grafici, minuti). I log li leggo io.
+ - Per giocare dopo la prova: copia COPY_TO_SD\switch\theft4-ultimate\gta4.toml sulla SD.
+
+SE QUALCOSA VA STORTO
+ - Il gioco si chiude da solo o si blocca: chiudi (HOME, X), annota tappa e minuto, copia i log nella cartella della
+   tappa e prosegui.
+ - Grafica rotta (scena trasparente, nera, a pezzi): copia i log, fermati e scrivimi.
+ - La versione in hbmenu non e' 0.7.0-u25: non fare nulla, scrivimi.
+ - Per tornare a U24 (riferimento funzionante): la NRO U24 e' in out\console-runs\u24\COPY_TO_SD\switch\theft4-ultimate\ .

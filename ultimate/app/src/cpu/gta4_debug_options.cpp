@@ -21,7 +21,7 @@ namespace theft4::debug {
 const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
-                                       "VoiceFast", "Profile"};
+                                       "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -88,9 +88,11 @@ std::vector<Option> Make() {
                {nullptr, "4", "4", nullptr, "4"}});
   o.push_back({"t4_core_anim_workers", "Job system", "Animation workers", CoreChoices(), 0, false,
                "[RAGE] crmtScheduler: the animation jobs.", {nullptr, "4", "4", nullptr, "4"}});
-  // U23: live, by thread class (cpu/gta4_fpcr.cpp); FPCRaudio (7) and FPCRall (8) set it.
+  // U23: live, by thread class (cpu/gta4_fpcr.cpp); FPCRaudio (7) and FPCRall (8) set it. U25: "Audio threads" is the
+  // default (gta4_switch_defaults.toml; U24 console, the street, two pairs: mixer 3.07/3.08 -> 2.97/2.92 ms a block,
+  // audio 100 %); U24base (12) turns it off.
   o.push_back({"gta4_fpcr_one_mode", "CPU and scheduling", "FPCR one mode (no flush switches)",
-               {{"Off", "0"}, {"Mixer", "1"}, {"Audio threads", "2"}, {"Every game thread", "3"}}, 0, false,
+               {{"Off", "0"}, {"Mixer", "1"}, {"Audio threads", "2"}, {"Every game thread", "3"}}, 2, false,
                "The flush-to-zero mode kept on in these threads: no msr fpcr at each VMX/FPU switch (~40 ns each). "
                "Scalar denormals become zero.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "2", "3"}});
@@ -155,9 +157,10 @@ std::vector<Option> Make() {
   o.push_back({"gta4_anx_voice_filter", "Audio, inexact (U22)", "Voice filter, NEON pipeline (U23)", OffOn(), 1, false,
                "The voice filter 828C2D28 (16 % of the mixer in U18): its four biquad stages as a NEON pipeline.",
                {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "false"}});
-  // U24: not bit-exact (host test: a sample within 9.5e-6 of the listing's order, 0.31 of a 16-bit step); off by
-  // default until a console run has heard it; VoiceFast (10) turns it on.
-  o.push_back({"gta4_anx_voice_fast", "Audio, inexact (U22)", "Voice filter, shorter chain (U24)", OffOn(), 0, false,
+  // U24: not bit-exact (host test: a sample within 9.5e-6 of the listing's order, 0.31 of a 16-bit step). U25: on by
+  // default (U24 console, two pairs: mixer 3.07/3.08 -> 3.00/3.02 ms a block, audio 100 %, nothing heard); U24base (12)
+  // turns it off.
+  o.push_back({"gta4_anx_voice_fast", "Audio, inexact (U22)", "Voice filter, shorter chain (U24)", OffOn(), 1, false,
                "The voice filter's biquad states summed in another order: two fused operations a step on the serial "
                "chain instead of four (U23 console: the filter 11.7 % of the mixer).",
                {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "true"}});
@@ -183,6 +186,26 @@ std::vector<Option> Make() {
     if (!x.preset[kU22Audio]) x.preset[kU22Audio] = x.preset[kCpuAudio];
     if (!x.preset[kVoiceFast]) x.preset[kVoiceFast] = x.preset[kCpuAudio];  // U24
     if (!x.preset[kProfile]) x.preset[kProfile] = x.preset[kCpuAudio];
+  }
+  // U25: the comparison presets, CPU+audio's layout in all four, the live keys as below. U24base = U24 as it shipped;
+  // U25audio = the NRO's defaults (the audio threads' FPCR mode, the voice filter's fast chain); U25cpu = U24's audio
+  // with the FPCR mode in every game thread (main, RenderThread, workers: ~4 % of a core on msr fpcr in U24's profile;
+  // not exact for scalar denormals); U25all = both. Compiled in, so in every preset: ports 236-241, the raw spin locks,
+  // the census counters without atomics, the resampler's one-load gather, the limiter's single divide.
+  struct U25Key {
+    const char* key;
+    const char* value[4];  // U24base, U25audio, U25cpu, U25all
+  };
+  static const U25Key kU25[] = {
+      {"gta4_fpcr_one_mode", {"0", "2", "3", "3"}},
+      {"gta4_anx_voice_fast", {"false", "true", "false", "true"}},
+  };
+  const int kU25Presets[4] = {kU24Base, kU25Audio, kU25Cpu, kU25All};
+  for (Option& x : o) {
+    for (int p : kU25Presets) x.preset[p] = x.preset[kCpuAudio];
+    for (const U25Key& k : kU25)
+      if (x.key == std::string_view(k.key))
+        for (int i = 0; i < 4; ++i) x.preset[kU25Presets[i]] = k.value[i];
   }
   return o;
 }

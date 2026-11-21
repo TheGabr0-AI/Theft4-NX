@@ -38,12 +38,17 @@ enum Counter : uint32_t {
   kShCalls, kShRows, kShSilent,
   kRvCalls, kRvSkip,
   kRsCalls, kRsSamples,
+  kSlotsNative, kSlotsDeclined, kSlotsMismatch, kSlotsNoise,  // U25: sub_82896E28's native (gta4_rage_natives.h)
   kCounters
 };
 extern std::atomic<uint64_t> g_count[kCounters];
 void Tick();  // the report when 10 s have passed (called every 4096 mix calls)
+// U25 (the mixer's U24 console profile: ~6 % of its samples on these counters' ldxr/stxr loops, census on or off): a
+// relaxed load and store, no read-modify-write. The counters are the census's (a count lost when two threads add at
+// once only changes a diagnostic figure); nothing the audio computes reads them.
 [[gnu::always_inline]] inline void Count(Counter c, uint64_t n = 1) {
-  const uint64_t before = g_count[c].fetch_add(n, std::memory_order_relaxed);
+  const uint64_t before = g_count[c].load(std::memory_order_relaxed);
+  g_count[c].store(before + n, std::memory_order_relaxed);
   if (c == kMixCalls && (before & 4095u) == 4095u) [[unlikely]] Tick();
 }
 

@@ -34,6 +34,10 @@ int main() {
   CHECK(PresetIndex("profile") == 11);
   CHECK(PresetIndex("Profile2") == -1);
   CHECK(ParsePlan("CPUaudio,Profile,VoiceFast").size() == 3);
+  CHECK(PresetIndex("U24base") == 12);  // U25
+  CHECK(PresetIndex("U25audio") == 13);
+  CHECK(PresetIndex("u25cpu") == 14);
+  CHECK(PresetIndex("U25all") == 15);
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

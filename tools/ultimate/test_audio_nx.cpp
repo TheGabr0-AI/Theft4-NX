@@ -259,6 +259,31 @@ static void RefResample(const uint8_t* src, uint64_t pos, uint64_t step, float g
   } while (left > 0);
 }
 
+// U22's resampler kernel as it was (gta4_audio_nx_kernels.h before U25), the reference of the U25 gather.
+static void ResampleU22(const uint8_t* src, uint64_t pos0, uint64_t step, float g0, float gstep, uint8_t* out,
+                        uint32_t n_out) {
+  const simde_float32x4_t scale = simde_vdupq_n_f32(1.0f / 32768.0f), fscale = simde_vdupq_n_f32(1.0f / 2147483648.0f);
+  const float lanes[4] = {0.0f, 1.0f, 2.0f, 3.0f};
+  const simde_float32x4_t lane = simde_vld1q_f32(lanes), vg0 = simde_vdupq_n_f32(g0), vgs = simde_vdupq_n_f32(gstep);
+  uint64_t pos = pos0;
+  for (uint32_t n = 0; n < n_out; n += 4) {
+    int32_t a[4], b[4];
+    uint32_t fr[4];
+    for (int k = 0; k < 4; ++k, pos += step) {
+      const uint8_t* at = src + 2 * (pos >> 32);
+      a[k] = LoadBE16(at);
+      b[k] = LoadBE16(at + 2);
+      fr[k] = uint32_t(pos) >> 1;
+    }
+    const simde_float32x4_t s0 = simde_vmulq_f32(simde_vcvtq_f32_s32(simde_vld1q_s32(a)), scale);
+    const simde_float32x4_t s1 = simde_vmulq_f32(simde_vcvtq_f32_s32(simde_vld1q_s32(b)), scale);
+    const simde_float32x4_t f = simde_vmulq_f32(simde_vcvtq_f32_u32(simde_vld1q_u32(fr)), fscale);
+    const simde_float32x4_t g = simde_vfmaq_f32(vg0, vgs, simde_vaddq_f32(lane, simde_vdupq_n_f32(float(n))));
+    const simde_float32x4_t y = simde_vfmaq_f32(simde_vmulq_f32(s0, g), simde_vsubq_f32(s1, s0), simde_vmulq_f32(f, g));
+    simde_vst1q_u8(out + 4 * n, simde_vrev32q_u8(simde_vreinterpretq_u8_f32(y)));
+  }
+}
+
 static void TestResample(std::mt19937& rng) {
   std::uniform_int_distribution<int> s(-32768, 32767);
   std::vector<uint8_t> src(2 * 4096);
@@ -282,6 +307,86 @@ static void TestResample(std::mt19937& rng) {
     std::printf("resampler ratio %.4f: worst absolute difference %.3g (a 16-bit step is 3.05e-5)\n", ratio, worst);
     CHECK(worst < 2e-6f, "resampler ratio %g differs by %g", ratio, worst);
   }
+  // U25: the one-load gather against U22's kernel (copied here as it was): the same bytes, at random positions, steps
+  // (0.1 to 4.6, exactly 1.0, low words near 2^32) and gains.
+  std::uniform_int_distribution<uint32_t> lo32;
+  std::uniform_real_distribution<double> r(0.1, 4.6);
+  int bad = 0;
+  for (int run = 0; run < 400; ++run) {
+    const uint64_t step = run % 5 == 0 ? (uint64_t(1) << 32) : uint64_t(r(rng) * 4294967296.0);
+    const uint64_t pos = (run % 7 == 0) ? 0xFFFFFFF0u : lo32(rng);
+    const int count = 8 * (1 + run % 32);
+    std::vector<uint8_t> a(4 * count), b(4 * count);
+    const float g0 = float(r(rng)) * 0.2f, gstep = float(r(rng) - 2.3) * 1e-3f;
+    Resample(src.data(), pos, step, g0, gstep, a.data(), count);
+    ResampleU22(src.data(), pos, step, g0, gstep, b.data(), count);
+    bad += std::memcmp(a.data(), b.data(), a.size()) != 0;
+  }
+  std::printf("resampler one-load gather: 400 calls compared byte for byte with U22's kernel, %d differ\n", bad);
+  CHECK(bad == 0, "resampler gather: %d calls differ from U22's kernel", bad);
+}
+
+// U25: the Fast chain against EXACT arithmetic, not only against the original's rounding. regress/diff_bench found the
+// Fast chain 8.3e-5 from the original's order with a 96 Hz high-pass (poles near 1 amplify any rounding difference).
+// Both float forms are measured here against a double-precision cascade of the same coefficients: if the Fast chain is
+// no further from it than the original's order, the difference is two roundings of the same filter, not a loss.
+static void TestVoiceFastAccuracy(std::mt19937& rng) {
+  std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+  for (double fc : {0.01, 0.002, 0.001}) {
+    const VfStage lp = Rbj(0.08, false), hp = Rbj(fc, true);
+    VfStage stage[4] = {lp, lp, hp, hp};
+    float st_o[4][2] = {}, st_f[4][2] = {};
+    double sd[4][2] = {};
+    double err_o = 0, err_f = 0, sum_o = 0, sum_f = 0;
+    uint64_t n_all = 0;
+    for (int run = 0; run < 400; ++run) {
+      std::vector<uint8_t> row_o(1024), row_f(1024);
+      float x[256];
+      for (int n = 0; n < 256; ++n) x[n] = u(rng), StoreBE(row_f.data() + 4 * n, x[n]);
+      VoiceFilterRow<4, true>(row_f.data(), stage, st_f);
+      for (int n = 0; n < 256; ++n) {
+        float xo = x[n];
+        double xd = x[n];
+        for (int k = 0; k < 4; ++k) {
+          xo = RefStage(xo, stage[k], st_o[k][0], st_o[k][1]);
+          const VfStage& c = stage[k];
+          const double y = xd * c.b0 + sd[k][0];
+          sd[k][0] = xd * c.b1 - y * c.a1 + sd[k][1];
+          sd[k][1] = xd * c.b2 - y * c.a2;
+          xd = y;
+        }
+        const double eo = std::fabs(double(xo) - xd), ef = std::fabs(double(LoadBE(row_f.data() + 4 * n)) - xd);
+        err_o = std::fmax(err_o, eo), err_f = std::fmax(err_f, ef), sum_o += eo, sum_f += ef, ++n_all;
+      }
+    }
+    std::printf("voice filter vs double precision, high-pass fc %.3f (%.0f Hz): original's order max %.3g mean %.3g; "
+                "fast chain max %.3g mean %.3g\n",
+                fc, fc * 48000, err_o, sum_o / n_all, err_f, sum_f / n_all);
+    CHECK(err_f <= 2.0 * err_o + 1e-6, "fast chain at fc %g: %g from exact against the original's %g", fc, err_f, err_o);
+  }
+}
+
+// U25: the limiter's gain divide (gta4_limiter_native.inc's limiter::DivS): for single values, the single divide gives
+// the bits of the double divide rounded to single. Random pairs over the whole exponent range (results overflowing,
+// normal, subnormal) and the gain's own range.
+static void TestLimiterDiv(std::mt19937& rng) {
+  std::uniform_int_distribution<uint32_t> bits(0x00800000u, 0x7F7FFFFFu);  // positive normal floats
+  std::uniform_real_distribution<float> gain(1e-4f, 4.0f);
+  uint64_t bad = 0, n = 0;
+  for (int k = 0; k < 10000000; ++k, ++n) {
+    uint32_t ua = bits(rng), ub = bits(rng);
+    float a, b;
+    std::memcpy(&a, &ua, 4);
+    std::memcpy(&b, &ub, 4);
+    if (k & 1) a = gain(rng), b = gain(rng);
+    if (k % 3 == 0) a = -a;
+    const double ref = double(float(double(a) / double(b)));
+    const double got = double(a / b);
+    bad += std::memcmp(&ref, &got, 8) != 0;
+  }
+  std::printf("limiter divide: %llu pairs, %llu differ between the single divide and the double one rounded\n",
+              (unsigned long long)n, (unsigned long long)bad);
+  CHECK(bad == 0, "limiter divide: %llu pairs differ", (unsigned long long)bad);
 }
 
 static void TestSmall() {
@@ -315,6 +420,8 @@ int main() {
   TestVoiceFast(rng);
   TestShaper(rng);
   TestResample(rng);
+  TestLimiterDiv(rng);
+  TestVoiceFastAccuracy(rng);
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

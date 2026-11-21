@@ -302,6 +302,11 @@ REXCVAR_DEFINE_BOOL(gta4_hand_limiter, true, "Theft4/Enhancements",
                     "a NaN and every channel's last sample run the original statements). The guard cannot compare this "
                     "function (real calls before its loop): see gta4_hand_limiter_verify")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gta4_hand_rage_slots, true, "Theft4/Enhancements",
+                    "U25: hand-written native of GTA IV's RAGE voice-slot pass (sub_82896E28, 10.9 % of the RageAudio "
+                    "thread in U24): with one active listener slot, sub_828A0A38 on the voice in place, no 224-byte copies "
+                    "in and out and no dead field copy (cpu/hot/gta4_rage_natives.h; gta4_hand_rage_slots_verify checks it)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gta4_hand_limiter_verify, false, "Theft4/Enhancements",
                     "Check every sample of gta4_hand_limiter against the original statements' arithmetic (REX_FSUBS "
                     "and the fsel test in the original's order). A difference logs \"[hot] DIFFERENCE sub_828C5A58\", "
@@ -333,14 +338,14 @@ constexpr const char* kNames[kNatives] = {"memcpy", "memset", "constant writers"
                                           "XAudio voice filter", "XAudio channel mix", "matrix copy",
                                           "matrix multiplies", "translation matrix", "identity matrix",
                                           "matrix comparison", "word copy", "string hash",
-                                          "4-float parameter set", "matrix product", "four-vector set", "sphere-in-box test", "vector rotation", "point transform", "body integration", "sine", "transform chain", "box test", "translate and multiply", "GTA IV reverb", "GTA IV limiter", "GTA IV filter"};
+                                          "4-float parameter set", "matrix product", "four-vector set", "sphere-in-box test", "vector rotation", "point transform", "body integration", "sine", "transform chain", "box test", "translate and multiply", "GTA IV reverb", "GTA IV limiter", "GTA IV filter", "GTA IV voice slots"};
 constexpr const char* kKeys[kNatives] = {"banjo_hand_memcpy", "banjo_hand_memset", "banjo_hand_constants",
                                          "banjo_hand_state_flush", "banjo_hand_audio_filter",
                                          "banjo_hand_xaudio_mix", "katamari_hand_matrix_copy",
                                          "katamari_hand_matrix_multiply", "katamari_hand_matrix_translation",
                                          "katamari_hand_matrix_identity", "katamari_hand_matrix_compare",
                                          "katamari_hand_copy_words", "katamari_hand_string_hash",
-                                         "katamari_hand_vec4_update", "katamari_hand_matrix_product", "katamari_hand_vector_set", "katamari_hand_sphere_box", "katamari_hand_rotate_vectors", "katamari_hand_transform_points", "katamari_hand_integrate", "katamari_hand_sine", "katamari_hand_transform_chain", "katamari_hand_box_test", "katamari_hand_translate_multiply", "gta4_hand_reverb", "gta4_hand_limiter", "gta4_hand_biquad"};
+                                         "katamari_hand_vec4_update", "katamari_hand_matrix_product", "katamari_hand_vector_set", "katamari_hand_sphere_box", "katamari_hand_rotate_vectors", "katamari_hand_transform_points", "katamari_hand_integrate", "katamari_hand_sine", "katamari_hand_transform_chain", "katamari_hand_box_test", "katamari_hand_translate_multiply", "gta4_hand_reverb", "gta4_hand_limiter", "gta4_hand_biquad", "gta4_hand_rage_slots"};
 bool Own(uint32_t which) {
   return which == kMemcpy           ? bool(REXCVAR_GET(banjo_hand_memcpy))
          : which == kMemset         ? bool(REXCVAR_GET(banjo_hand_memset))
@@ -368,6 +373,7 @@ bool Own(uint32_t which) {
          : which == kRageReverb     ? bool(REXCVAR_GET(gta4_hand_reverb))
          : which == kRageLimiter    ? bool(REXCVAR_GET(gta4_hand_limiter))
          : which == kRageBiquad     ? bool(REXCVAR_GET(gta4_hand_biquad))
+         : which == kRageSlots      ? bool(REXCVAR_GET(gta4_hand_rage_slots))  // Theft4-NX (U25)
                                     : bool(REXCVAR_GET(katamari_hand_vec4_update));
 }
 // banjo_hot_count: calls by size, bucket 0 = size 0, bucket k = sizes [2^(k-1), 2^k).

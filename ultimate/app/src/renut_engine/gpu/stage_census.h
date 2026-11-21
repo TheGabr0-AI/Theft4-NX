@@ -45,10 +45,17 @@ enum Stage : uint32_t {
 // in the street (console run MAX-B A), each Scope asking once.
 extern std::atomic<int8_t> g_on_state;
 bool OnSlow();
+#if defined(RENUT_DIAG_CENSUS_OFF)
+// banjo-nx (2026-11-20, BANJO_SWITCH_DIAG_CENSUS OFF, the Switch's default): no census in this build; every Scope and
+// check compiles away (N&B's render thread in Showdown Town against 1.0.2: the checks with the key off cost ~0.1 us a
+// draw with the host batch census's). blur_renut_diag_stage_census does nothing here.
+constexpr bool On() { return false; }
+#else
 inline bool On() {
   const int8_t s = g_on_state.load(std::memory_order_relaxed);
   return s >= 0 ? s != 0 : OnSlow();
 }
+#endif
 
 struct Acc {
   std::atomic<uint64_t> ticks{0};

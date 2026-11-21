@@ -1,9 +1,13 @@
 // Theft4-NX (U22, 2026-11-19): the keys of GTA IV's inexact audio natives (cpu/hot/gta4_audio_nx.h) and their census.
 // Every key is live: its change callback refreshes theft4::anx::g_tune, which the natives read at each call (the
 // menu's Options tab, the benchmark plan's AudioNX preset). Off by default: the code before (the exact natives).
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <string>
+
+#include <fmt/format.h>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -108,10 +112,34 @@ void Tick() {
   auto pct = [](uint64_t part, uint64_t whole) { return whole ? 100.0 * double(part) / double(whole) : 0.0; };
   REXLOG_INFO("[audio-nx] {:.1f} s: mix {} routes ({:.1f} % under the floor, {:.1f} % silent source); filter {} calls "
               "({:.1f} % skipped, {} native, {} verified, {} mismatched: {} under 1e-7, {} under a 16-bit step, {} more); multichannel filter {} calls, {} channels run, {} silent; waveshaper {} calls, {} rows "
-              "run, {} silent; reverb {} calls ({:.1f} % skipped); resampler {} calls, {} samples",
+              "run, {} silent; reverb {} calls ({:.1f} % skipped); resampler {} calls, {} samples; RAGE voice slots "
+              "(82896E28) {} native, {} declined, {} verify mismatches, {} original-vs-original differences",
               s, d[kMixCalls], pct(d[kMixFloor], d[kMixCalls]), pct(d[kMixSilent], d[kMixCalls]), d[kBqCalls],
               pct(d[kBqSkip], d[kBqCalls]), d[kBqVoice], d[kBqVerified], d[kBqMismatch], d[kBqUlp1], d[kBqUlp4], d[kBqUlpMore], d[kMcCalls], d[kMcChannels], d[kMcSilent], d[kShCalls], d[kShRows],
-              d[kShSilent], d[kRvCalls], pct(d[kRvSkip], d[kRvCalls]), d[kRsCalls], d[kRsSamples]);
+              d[kShSilent], d[kRvCalls], pct(d[kRvSkip], d[kRvCalls]), d[kRsCalls], d[kRsSamples], d[kSlotsNative],
+              d[kSlotsDeclined], d[kSlotsMismatch], d[kSlotsNoise]);
 }
 
 }  // namespace theft4::anx
+
+// U25: sub_82896E28's native (cpu/hot/gta4_rage_natives.h): its verify key and counters.
+REXCVAR_DEFINE_BOOL(gta4_hand_rage_slots_verify, false, "Theft4/Enhancements",
+                    "Test (PC): every call of the RAGE voice-slot native (82896E28) also runs the original's form (the "
+                    "voice copied, 828A0A38 on the copy, copied back) and compares the 224 bytes; the original's are "
+                    "kept, a difference logs \"[hot] DIFFERENCE sub_82896E28\" (the census counts them). 828A0A38 runs twice");
+
+namespace banjo::hand::rage_detail {
+bool SlotsVerifyKey() { return REXCVAR_GET(gta4_hand_rage_slots_verify); }
+void SlotsMismatch(uint32_t voice, uint32_t k, uint32_t first_byte) {
+  theft4::anx::Count(theft4::anx::kSlotsMismatch);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
+    REXLOG_WARN("[hot] DIFFERENCE sub_82896E28: voice {:08X} slot {}: {}", voice, k,
+                first_byte == 0xFFFFFFFEu ? std::string("828A0A38 wrote the voice while it ran on the copy")
+                                          : fmt::format("in-place bytes differ from byte {}", first_byte));
+}
+void SlotsNoise() { theft4::anx::Count(theft4::anx::kSlotsNoise); }
+void SlotsCount(bool native) {
+  theft4::anx::Count(native ? theft4::anx::kSlotsNative : theft4::anx::kSlotsDeclined);
+}
+}  // namespace banjo::hand::rage_detail

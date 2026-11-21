@@ -1187,24 +1187,54 @@ void KfRaiseIrql_raw(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = static_cast<uint32_t>(old_irql);
 }
 
+// theft4-nx (U25, the mixer's U24 console profile: the spin lock calls ~6 % of its samples, most of it port 201's
+// IsCurrentGuestContext, two ThreadState::Get a call, and a seq_cst CAS): the raw entry points are only reached from
+// the guest's own code with its own context, so the port's check is always true here and is not made; the lock word
+// takes the PCR at the caller's r13 as before (the same owner word, the same IRQL writes, the same r3). The CAS
+// acquires (ldaxr/stxr) and the release stores with release order: a spin lock's own ordering. xeKeKf* (the host
+// paths, e.g. XThread::EnqueueApc with another thread's context) keep port 201's check.
+namespace {
+[[gnu::always_inline]] inline void RawSpinAcquire(X_KSPINLOCK* lock, uint32_t pcr) {
+  const uint32_t self = rex::byte_swap(pcr);
+  uint32_t* const word = reinterpret_cast<uint32_t*>(&lock->prcb_of_owner.value);
+  uint32_t expected = 0;
+  while (!__atomic_compare_exchange_n(word, &expected, self, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    expected = 0;
+    rex::thread::MaybeYield();
+  }
+}
+[[gnu::always_inline]] inline void RawSpinRelease(X_KSPINLOCK* lock) {
+  __atomic_store_n(reinterpret_cast<uint32_t*>(&lock->prcb_of_owner.value), 0u, __ATOMIC_RELEASE);
+}
+}  // namespace
+
 void KfAcquireSpinLock_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
-  ctx.r3.u64 = xeKeKfAcquireSpinLock(&ctx, lock);
+  const uint32_t pcr_addr = static_cast<uint32_t>(ctx.r13.u64);
+  auto* pcr = rex::memory::GuestPtr<X_KPCR*>(base, pcr_addr);
+  const uint8_t old_irql = pcr->current_irql;
+  pcr->current_irql = IRQL_DISPATCH;
+  RawSpinAcquire(lock, pcr_addr);
+  ctx.r3.u64 = static_cast<uint32_t>(old_irql);
 }
 
 void KfReleaseSpinLock_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
-  xeKeKfReleaseSpinLock(&ctx, lock, ctx.r4.u32);
+  const uint32_t old_irql = ctx.r4.u32;
+  RawSpinRelease(lock);
+  if (old_irql < IRQL_DISPATCH) {
+    rex::memory::GuestPtr<X_KPCR*>(base, static_cast<uint32_t>(ctx.r13.u64))->current_irql =
+        static_cast<uint8_t>(old_irql);
+  }
 }
 
 void KeAcquireSpinLockAtRaisedIrql_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
-  xeKeKfAcquireSpinLock(&ctx, lock, false);
+  RawSpinAcquire(lock, static_cast<uint32_t>(ctx.r13.u64));
 }
 
 void KeReleaseSpinLockFromRaisedIrql_raw(PPCContext& ctx, uint8_t* base) {
-  auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
-  xeKeKfReleaseSpinLock(&ctx, lock, 0, false);
+  RawSpinRelease(rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32));
 }
 
 void NtQueueApcThread_entry(u32 thread_handle, mapped_void apc_routine,
