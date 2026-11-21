@@ -10,7 +10,8 @@ Tests (subsystems in brackets; --since maps the files changed since REV onto the
   test_bench_plan      tools/ultimate/test_bench_plan.cpp      [config]
   test_fpcr_one_mode   tools/ultimate/test_fpcr_one_mode.cpp   [cpu, sdk]  (-std=c++23; the SDK's headers and its own stubs)
   diff_bench           tools/regress/kernels/diff_bench.cpp    [audio natives, sdk]
-  config_check         config_check.py check                   [config, renderer, sdk]
+  natives_reproducible gen_*_native.py --out tmp == gta4_*_native.inc  [audio natives, codegen]
+  config_check        config_check.py check                   [config, renderer, sdk]
   config_selftest      selftest_config_check.py                [tools]
   log_rules_selftest   renderer_log_check on the known U23 regression, when out/console-runs has the logs [tools]
   renderer_log:N       renderer_log_check.py --ref --new (each --log-pair)  [renderer, config]
@@ -155,6 +156,31 @@ def py_tool(cmd, outdir, logname, warn_code=2):
     return status, (lines[-1] if lines else "(no output)"), [log], out
 
 
+NATIVES = ("biquad", "reverb", "limiter")
+
+
+def natives_check(outdir):
+    """U26: the gitignored gta4_*_native.inc must be what tools/ultimate/gen_*_native.py writes from today's
+    app/generated/hot, so a hand edit to an .inc that the generator lacks is caught before a regeneration loses it."""
+    if not (REPO / "ultimate/app/generated/hot").is_dir():
+        return "SKIP", "app/generated/hot not in this tree (run regenerate.ps1)", []
+    gen, logs, drift = outdir / "gen_natives", [], []
+    gen.mkdir(parents=True, exist_ok=True)
+    for n in NATIVES:
+        cur, new = REPO / f"ultimate/app/src/cpu/hot/gta4_{n}_native.inc", gen / f"gta4_{n}_native.inc"
+        log = outdir / f"natives_{n}.log"
+        code, _ = run([PY, "-I", str(REPO / f"tools/ultimate/gen_{n}_native.py"), "--out", str(new)], REPO, log)
+        logs.append(log)
+        if code != 0 or not new.is_file():
+            drift.append(f"{n}: generator failed")
+        elif not cur.is_file():
+            drift.append(f"{n}: .inc missing")
+        elif [ln for ln in cur.read_text(encoding="utf-8").splitlines() if ln.strip()] != \
+                [ln for ln in new.read_text(encoding="utf-8").splitlines() if ln.strip()]:  # blank lines aside
+            drift.append(f"{n}: the .inc differs from its generator's output ({new.relative_to(REPO)})")
+    return ("FAIL" if drift else "PASS"), "; ".join(drift) or f"{len(NATIVES)} native .inc = their generators", logs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--since", help="git revision: list the files changed since it as suspects of failing subsystems")
@@ -189,6 +215,10 @@ def main():
             if name == "diff_bench" and logs:
                 details = Path(logs[-1]).read_text(encoding="utf-8", errors="replace").split("\n\n", 1)[-1]
             add(name, HOST_TESTS[name][0], status, summary, logs, t0, details)
+    if want("natives_reproducible"):
+        t0 = time.time()
+        st, summ, logs = natives_check(outdir)
+        add("natives_reproducible", ["audio natives", "codegen"], st, summ, logs, t0)
     if want("config_check"):
         t0 = time.time()
         st, summ, logs, out = py_tool([str(HERE / "config_check.py"), "check"], outdir, "config_check")

@@ -365,6 +365,14 @@ class WriterFileSink final : public spdlog::sinks::base_sink<std::mutex> {
 
 std::shared_ptr<WriterFileSink> g_file_writer;  // the same sink as g_file_sink when log_file_writer is on
 
+// Theft4-NX U26: with log_file_writer a flush is an SD write of its own (the writer wakes), and the console's
+// warnings are ~300 "[io] SLOW: read" lines a session, in bursts while the streamer reads the same card (U25 runs).
+// So only errors force a flush there; warnings ride the 1 s batch. A fatal error still writes the unwritten tail
+// (RexLogUnwrittenTail) and FlushLogging still writes everything.
+spdlog::level::level_enum EffectiveFlushLevel(spdlog::level::level_enum level) {
+  return REXCVAR_GET(log_file_writer) ? std::max(level, spdlog::level::err) : level;
+}
+
 std::filesystem::path NextSequentialLogPath(const std::filesystem::path& logs_dir,
                                             std::string_view app_name) {
   std::filesystem::create_directories(logs_dir);
@@ -493,7 +501,7 @@ std::shared_ptr<spdlog::logger> CreateCategoryLogger(const std::string& name) {
     logger = std::make_shared<spdlog::logger>(name, sinks.begin(), sinks.end());
   }
   logger->set_level(ResolveCategoryLevel(name));
-  logger->flush_on(g_config.flush_level);
+  logger->flush_on(EffectiveFlushLevel(g_config.flush_level));
   spdlog::register_logger(logger);
   return logger;
 }
@@ -541,7 +549,7 @@ void InitLogging(const LogConfig& config) {
       if (!entry.logger)
         continue;
       entry.logger->set_level(ResolveCategoryLevel(entry.name));
-      entry.logger->flush_on(config.flush_level);
+      entry.logger->flush_on(EffectiveFlushLevel(config.flush_level));
       if (g_config.category_levels.count(entry.name))
         entry.has_explicit_level = true;
     }

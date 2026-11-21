@@ -2726,7 +2726,9 @@ void LatchTuning() {
   g_latched.small_captures = REXCVAR_GET(banjo_renut_small_captures);
   g_latched.delta_masks = REXCVAR_GET(banjo_renut_delta_masks);
   g_latched.delta_prefetch = REXCVAR_GET(banjo_renut_delta_prefetch);
-  g_latched.counts = REXCVAR_GET(log_level) != "off" && REXCVAR_GET(banjo_renut_draw_counts);  // banjo-nx (2026-11-20, batch #4)
+  // banjo-nx (2026-11-20, batch #4); Theft4-NX U26: off at "warn" too, where the 10 s lines that read them are not logged
+  const std::string &level = REXCVAR_GET(log_level);
+  g_latched.counts = (level == "trace" || level == "debug" || level == "info") && REXCVAR_GET(banjo_renut_draw_counts);
   g_latched.ready = true;  // banjo-nx (2026-11-20, batch #3): Latch() reads this one
   g_latched_ready.store(true, std::memory_order_release);
 }

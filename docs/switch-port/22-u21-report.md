@@ -748,3 +748,161 @@ U24base (i due default nuovi, compilati in tutti i preset: porte 236-249, spinlo
 RAGE, quindi U24base NON è la build U24: misura solo le due chiavi), U25cpu e U25all (il modo FPCR in tutti i thread, non
 esatto per i denormali scalari: guardare la fisica). Il guadagno di ciò che è compilato si legge contro U24 (stessa strada,
 14,1-14,2 fps, mixer 3,07 ms). Tappa 2: profilo a 2 ms e GPU per tipo di lavoro (`renut_gpu_profile = 10`).
+
+## 11. U26 (2026-11-21): dove aspetta il frame, log e SD, `.inc` riproducibili, flickering, audio sul DSP
+
+### 11.1 La prova U25 sulla console [SW: misurato, due tappe lette per intero]
+
+Preset riconosciuti (righe `[bench] t4_preset`, colonna `options`), segmenti interi (30,1-30,3 s; 45,2-45,3 s), audio
+100 % in ognuno. Confronto appaiato (`bench_compare.py --base U24base`, tappa 1, strada):
+
+| preset | fps (Δ appaiato) | mixer ms/blocco | CPU mixer | CPU RAGE | p95 ms |
+|---|---|---|---|---|---|
+| U24base (i due default nuovi spenti) | 13,40 | 2,83 | 53,0 | 37,6 | 80,8 |
+| U25audio (default) | 13,55 (+0,15: +0,13 / +0,17) | 2,65 | 49,7 | 35,9 | 81,1 |
+| U25cpu (modo FPCR 3 ovunque) | 13,41 (+0,01) | 2,87 | 53,9 | 41,5 | 83,0 |
+| U25all | 13,50 (+0,10) | 2,77 | 52,1 | 41,8 | 80,1 |
+
+- **Nessun guadagno fps distinguibile dal rumore** (deriva nella sessione ±0,4). Il mixer è sceso davvero: 3,07 ms/blocco
+  in U24 → 2,64-2,92 in U25 (tutti i preset: i nativi U25 sono compilati), CPU del mixer 55,6-57,8 % → 49,6-54,8 %.
+- **Il modo FPCR 3 peggiora**: RAGE Audio +4 punti, p95 +2,3 ms, mixer +0,85. Il default resta il modo 2 (U25).
+- Stessa strada: U24 14,1-14,2 fps, U25 13,1-13,9. Non leggo un peggioramento (sessioni diverse, deriva), né un guadagno.
+- GPU 49,5-50,2 ms a frame (U24 47,6-48,7), draw 3.000-3.270. Tappa 2: U25audio 13,74 / 13,35, Profile 13,92 / 13,03.
+- **GPU per tipo di lavoro** (tappa 2, `renut_gpu_profile`, 136 frame in strada, 49,4 ms): passata principale 1280×720
+  colore+profondità 22,9 ms (775 draw/frame), ombre 1280×1280 profondità 7,7 ms (2.066 draw/frame: ~3,7 µs a draw, limite
+  di front-end, non di riempimento), resolve 6,0 ms, resolve di profondità 1,9, due passate 1280×720 a schermo intero
+  4,7 ms (2,35 ms l'una), present 1,2, il resto < 1 ms ciascuno.
+- Barriere deko3d in strada (contatori cumulativi, differenze su 10 s): ~76 Fragments, ~6 Primitives, ~2 full e ~83
+  invalidazioni di texture a frame (U20 ne contava ~1.800: non sono più un costo GPU rilevante).
+
+**Perché l'audio più leggero non sposta gli fps** (tappa 2, 906 campioni a 2 ms per thread in strada; i campioni presi
+dentro una chiamata al kernel = bloccato; `tools/ultimate/run_analysis/prof_waits.py`, nuovo):
+
+| thread | CPU | bloccato | pronto ma senza core (stima) | dove si blocca |
+|---|---|---|---|---|
+| Main | 56,7 % | 35,3 % | ~8 % | NtWaitForMultipleObjectsEx da `sub_829A2278` 22,5 %, semaforo `sub_829A96E8` 11,9 % |
+| [GTA] RenderThread | 39,2 % | 59,3 % | ~1,5 % | semaforo `sub_829A96E8` **50,1 %**, fence del renderer 6,5 % |
+| renut render | 50,7 % | 52,9 % | ~0 | in attesa di lavoro 52,3 % |
+| mixer | 55,3 % | 44,2 % | ~0 | |
+
+Main + RenderThread + attese fence ≈ 100 % del tempo reale (anche in U24: 53 + 40 + 8): **i due thread del gioco si
+passano il testimone invece di lavorare in parallelo**. 72 ms a frame ≈ 39 ms di main + 28 di RenderThread + 5 di fence;
+la GPU è occupata 50 ms su 72 e il render thread di ReNut 37. La contesa dei core costa al main ~8 %: liberare CPU
+(mixer, DSP) vale al massimo quell'8 % finché la catena resta seriale. È il collo di bottiglia principale trovato in U26
+[SW: misurato]. Gli stack host si fermano ai wrapper di attesa di RAGE (il codice ricompilato non tiene la catena x29):
+per sapere **quale** oggetto, serve il censimento delle attese (§11.2).
+
+### 11.2 Il censimento delle attese [implementato; PC: §11.7; Switch: tappa 1 U26]
+
+`t4_wait_census` (spento di default, init-only; `xboxkrnl_threading.cpp`): attorno a `NtWaitForSingleObjectEx`,
+`NtWaitForMultipleObjectsEx`, `KeWaitForMultipleObjects` misura il tempo reale dell'attesa e risale lo stack **guest**
+(catena di r1, LR salvato a back−8: il codice generato scrive `ctx.lr` prima di ogni `bl`) per 4 chiamanti sopra il
+wrapper. Ogni 10 s un blocco `[waits]`: le 24 catene con più ms/s, per thread (id e nome), tipo di attesa, LR e
+catena. Spento: una lettura di uno static per attesa. Con i dati: identificare gli oggetti (semaforo del RenderThread,
+attese del main) e capire se la serializzazione è del gioco o introdotta dall'emulazione (un evento segnalato tardi, una
+fence, un `Swap`), poi romperla. Decisione dopo la prova, non prima.
+
+### 11.3 Log e SD [misurato su SW; corretto]
+
+- `log_level` non era nel toml: default `info`. Il report di 10 s gira sul game thread (thread del gioco) e **costa
+  2,0-5,6 ms ogni 10 s** (riga "the last 10 s report took", tappa 1): 0,03 % del tempo, non i 45 ms visti da Chansey.
+  Il log è già scritto in RAM e scaricato sulla SD da un thread proprio (`log_file_writer`, core 3) una volta al secondo:
+  la scrittura differita proposta esiste già. ~3.200 righe in 9 minuti (~2 KB/s).
+- **Il problema reale**: i warning forzavano un flush, cioè una scrittura SD a sé, e sono ~300 righe
+  `[io] SLOW: read` a sessione, a raffiche proprio mentre lo streamer legge la SD. Corretto (`logging.cpp`
+  `EffectiveFlushLevel`): con `log_file_writer` solo gli errori forzano il flush; i warning restano nel log e vanno col
+  lotto di 1 s; crash ed exit scrivono tutto come prima (`RexLogUnwrittenTail`, `FlushLogging`).
+- Con `log_level = "warn"` i contatori per-draw del report (`banjo_renut_draw_counts`) restavano accesi (si spegnevano
+  solo con `off`): ora si spengono anche a `warn`, dove nessuno li scrive (`banjo_renut_tuning.cpp`).
+- Il `gta4.toml` per giocare (COPY_TO_SD) ha `log_level = "warn"`; i toml delle prove restano a `info`. Tappa 2 U26:
+  stesso piano a `warn` contro la tappa 1 a `info` (fps, p95/p99; il caricamento a cronometro, indicativo).
+
+### 11.4 Artefatti generati [verificato; corretto]
+
+`gta4_{biquad,reverb,limiter}_native.inc` (gitignorati, scritti da `gen_*_native.py`): rigenerati in una cartella
+temporanea e confrontati. Biquad e riverbero: identici a parte una riga vuota. **Limiter: diverso.** La modifica U25
+(divisione single, `DivS`) è nel generatore (6 occorrenze in entrambi); il file U25 era stato ritoccato a mano su una
+copia vecchia del codegen (lo diceva un commento: "put in by hand"), quindi la rigenerazione portava anche i cambi del
+codegen intanto arrivati nel resto della funzione (`sub_827F9E98` invece di `__imp__sub_827F9E98`, `r11` passato alla
+chiamata, `REX_VSEL`). Rigenerato dal generatore (copia U25 in `out/u26/backup/gta4_limiter_native.u25.inc`). La prima build Switch è fallita proprio qui: il codegen di oggi scrive le chiamate reali come `sub_X(ctx, base)`, che gcc rifiuta nel template (`-Wtemplate-body`, nessuna dichiarazione in `banjo_hot_guest.cpp`; clang-cl sul PC le accettava): era il secondo ritocco a mano di U25 (`REX_EXTERN(__imp__…)`), assente dal generatore. Ora è nel generatore (`gen_limiter_native.py`: le chiamate reali riscritte in `__imp__sub_X` e dichiarate); il `.inc` rigenerato differisce da quello U25 solo per `r11` passato alle due chiamate reali e per la macro `REX_VSEL` del codegen. Verificato
+con la build PC e `gta4_hand_limiter_verify` (§11.7). Nuovo test statico `run_all.py` `natives_reproducible` (tabella
+in `regression.md`): fallisce se un `.inc` differisce dall'uscita del suo generatore.
+
+### 11.5 Flickering di ombre, vetri e auto [analizzato; prova A/B nella stessa NRO]
+
+`renderer_log_check` U24 contro U25 (tappa 1): PASS (restore EDRAM 8/8 righe, hand-over, nessun tipo d'errore nuovo):
+non è la regressione U23. Tra U24 e U25 il renderer ha preso le porte 236-249 dell'Ultimate Base; le uniche che
+cambiano **cosa** si lega (non solo quanto costa) sono le scorciatoie delle texture di banjo-nx batch #18 e #29, entrambe
+sull'A/B 170: `FillTextures` che salta confronto e copia delle parole di slot quando nessuno chiede, e
+`SlotLastEpochHolds` che salta il confronto dell'epoca della texture finché `g_texture_bind_gen` non cambia (con la
+risposta del memo che segna `checked_gen` anche nei casi "memo con il solo controllo del frame", 79.144 in 10 s). Ombre,
+riflessi di vetri e carrozzerie sono texture scritte dalla GPU ogni frame: una risposta stantia lì sfarfalla. Ipotesi,
+non provata. Prova: tappa 3, `banjo_renut_ab_target = 170`, `banjo_renut_ab_s = 30` (spenta e accesa ogni 30 s, righe
+`[renut A/B]`): se il flickering segue le metà spente/accese, è lei e si spegne nel default. Nessuna modifica grafica
+nella build principale.
+
+### 11.6 Audio sul DSP [ricerca; prototipo implementato; Switch: tappa 4]
+
+Fatti (fonti: Switchbrew "Audio services", header libnx 4.x installati, esempi devkitPro, sorgenti di yuzu/Ryujinx):
+- Il renderer audio di sistema (`audren:u`, `IAudioRenderer`) genera **comandi per l'ADSP** e li invia in memoria di
+  dispositivo; l'ADSP li esegue a quanti di 5 ms (240 campioni a 48 kHz). È questo che usano i giochi commerciali. Anche
+  l'Opus hardware è libopus sull'ADSP.
+- Da homebrew, libnx `audrv` espone: voci PCM8/16/24/32/float/ADPCM con **ricampionamento (pitch) sul DSP**, volume,
+  **2 biquad per voce**, submix con **matrice di mix** e sink del dispositivo. **Non espone gli effetti** (riverbero,
+  I3DL2, delay, aux, limiter): l'ABI li prevede (revisioni BehaviorInfo 3-14), le strutture sono ricostruibili dai
+  sorgenti di Ryujinx (`ReverbParameter.cs`) e yuzu (`I3dl2Reverb`), ma vanno scritte in libnx. Il buffer delle
+  prestazioni (tempo DSP per voce/mix) è nell'ABI e non in `audrv`.
+- **Codice proprio sul DSP: no** senza firmware firmato (il firmware ADSP lo carica il sistema; su S2 esiste solo una
+  shell di debug). Quindi non si porta sul DSP il codice Xbox 360: si **ricrea** il grafo di XAudio con le primitive di
+  audren.
+- Il port oggi usa `audout` (tutto mixato in CPU, poi PCM al sistema).
+
+Cosa si può spostare, contro il profilo U25 del mixer: router/mix (30 %), resampler `82185E38` (10 %), filtro voce
+(8 %), volumi: sì, con le primitive esistenti (~50 % del mixer). Riverbero (14 %) e limiter (5,5 %): solo estendendo
+libnx con gli effetti, e con un suono diverso da quello di XAudio (algoritmi del sistema, non del gioco). RAGE Audio
+(42 %, logica 3D e mandate): resta su CPU. Ostacolo principale: il mixer di GTA IV è XAudio **dentro il gioco** (codice
+guest), quindi servono le import/funzioni di XAudio sostituite (voce sorgente → voce audren, submix → mix audren,
+`SetOutputMatrix` → mix factor, `SetFilterParameters` → biquad, `SetFrequencyRatio` → pitch, XMA già decodificato in
+PCM16 → wavebuf), con il fallback CPU invariato.
+
+**Prototipo** `tools/dsp_probe` (NRO separata, non tocca il gioco; fasi 1-4 della richiesta): avvia audren, poi per
+16/32/64/96/128/192/256 voci (GTA IV in strada: ~77 voci ricampionate e ~27 filtrate a blocco) suona 10 s di voci 32 kHz
+a pitch diversi con un biquad e due livelli di mix (4 submix → finale), e registra: CPU dell'host per `audrvUpdate`, voci
+scartate dal DSP (il segnale di sovraccarico del suo budget), campioni suonati contro quelli attesi, e lo stesso lavoro
+fatto da un riferimento C sulla CPU (ms a frame di 5 ms risparmiati). Limite noto: niente rilettura dell'uscita del DSP
+(serve il sink a buffer circolare, nell'ABI ma non in `audrv`): la correttezza si verifica con i conteggi e all'ascolto.
+Esito atteso dalla tappa 4: se a 96-128 voci il DSP non scarta nulla e `audrvUpdate` costa molto meno del riferimento,
+il passo successivo è l'HLE delle voci XAudio dietro una chiave spenta di default.
+
+**Priorità, con i numeri di §11.1:** il DSP toglierebbe ~25-30 % di un core dai core 0-2, ma finché main e RenderThread
+sono serializzati il guadagno fps è limitato (main pronto senza core ~8 %). Va avanti in parallelo, non prima.
+### 11.7 Implementato in U26 e prove [PC: testato; Switch: da misurare]
+
+- `logging.cpp` `EffectiveFlushLevel`: con `log_file_writer` il flush forzato solo dagli errori (§11.3).
+- `banjo_renut_tuning.cpp`: contatori per-draw spenti anche a `log_level = "warn"`.
+- `xboxkrnl_threading.cpp`: `t4_wait_census` (§11.2), spento di default.
+- `gen_limiter_native.py`: le chiamate reali dichiarate dal generatore; `.inc` del limiter rigenerato (§11.4).
+- `tools/regress/run_all.py`: test `natives_reproducible`. `tools/ultimate/run_analysis/prof_waits.py`: bloccato /
+  CPU / pronto per thread e stack d'attesa dal `rex_profile.log`. `tools/dsp_probe` (§11.6).
+- **Non cambiati**: default di renderer, audio, scheduling, FPCR (il modo 3 resta fuori dai default: §11.1).
+
+Prove: `run_all.py --quick` PASS 8/8 (`natives_reproducible`, `diff_bench` sul `DivS` del limiter rigenerato,
+`config_check` con i toml U26: PASS, `t4_wait_census` riconosciuta). Build PC (clang-cl) e run di 180 s con
+`gta4_hand_limiter_verify` e `gta4_hand_rage_slots_verify`: nessuna `DIFFERENCE sub_828C5A58`, slot RAGE 0 discrepanze;
+`renderer_log_check` contro il PC U25: PASS; censimento delle attese attivo (53 catene in 10 s; esempio: il
+RenderThread, id 10, attende in `sub_82193000` ai ritorni `82193138` e `821930C0` sopra il suo ingresso `82193B98`). Il
+primo anello della catena vale `BEBEBEBE` (il wrapper `sub_829A96E8` non salva LR in quel punto): gli anelli successivi
+sono validi. Il campo `entry` (ingresso guest del thread, anche attraverso il trampolino RAGE) è stato aggiunto dopo la
+run PC ed è compilato solo nella build Switch. Build Switch (gcc, -j3, ricompilazione completa): la prima fallita per il
+limiter (§11.4), la seconda exit 0. `theft4-dsp-probe.nro` compilata con devkitA64/libnx (252.101 byte), non eseguita
+(serve la console).
+
+### 11.8 Pacchetto U26 e prova
+
+`out/console-runs/u26` (`tools/ultimate/run_packages/u26/`): `COPY_TO_SD` (NRO + `gta4.toml` per giocare, `log_level =
+"warn"`), `TAPPA-1-attese`, `TAPPA-2-warn`, `TAPPA-3-flicker`, `TAPPA-4-dsp` (la NRO della sonda), `LEGGIMI-U26.txt`, ELF e
+mappa. NRO `4b443f2bcb21-dirty+u26` (costruita dal working tree poi committato senza altre modifiche al codice),
+69.966.021 byte, SHA-256 `308c40be41e02dfca1aa7335f45bc4b2cb0c3aca47d906de0d0e24f8dc7b62ee`, NACP `0.7.0-u26`;
+manifesto `ultimate-manifests/switch-u26.json`. Sonda: SHA-256
+`e9072b8903f107316ed4ab3bc960b778c881aecad55342f9514ab5f2427706cc`. Circa 28 minuti: tappa 1 dove aspettano i thread,
+tappa 2 il log a `warn`, tappa 3 il flickering con l'A/B 170 (annotare i minuti con e senza), tappa 4 il DSP.

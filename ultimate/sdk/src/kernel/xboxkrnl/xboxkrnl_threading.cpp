@@ -17,6 +17,8 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <vector>
 
 #include <rex/chrono/clock.h>
@@ -25,6 +27,7 @@
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/kernel/xboxkrnl/threading.h>
 #include <rex/logging.h>
+#include <rex/memory/utils.h>
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
@@ -880,9 +883,133 @@ u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 pro
   return result;
 }
 
+/*
+ * Theft4-NX U26 (t4_wait_census): where the game's threads block. The U25 console profile has the main thread blocked
+ * 35 % of the time and the [GTA] RenderThread 59 % (50 % on one semaphore), with the GPU busy 50 of 72 ms: the frame is
+ * a chain of waits, not a full core. The host stacks stop at the RAGE wait wrappers (sub_829A96E8, sub_829A2278), so
+ * this walks the guest stack (r1's back chain, each frame's saved LR at back - 8) for the wrapper's callers and adds
+ * the wall time of the wait to (thread, kind, chain). Every 10 s, from whichever thread waits, a "[waits]" block: the
+ * top chains by time. Off: one load of a static per wait.
+ */
+REXCVAR_DEFINE_BOOL(t4_wait_census, false, "Kernel",
+                    "Diagnostic (Theft4-NX U26): the wall time of the game's NtWait*/KeWait* calls by thread and by guest "
+                    "caller chain, top entries every 10 s ([waits] lines)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace wait_census {
+constexpr int kDepth = 4;
+constexpr size_t kSlots = 512;
+struct Entry {
+  uint32_t thread_id = 0, kind = 0, lr = 0, chain[kDepth] = {};
+  uint64_t ns = 0, count = 0;
+  uint32_t entry = 0;  // the thread's guest entry (through RAGE's trampoline: its block's first word)
+};
+
+uint32_t EntryOf(XThread* t) {
+  if (!t)
+    return 0;
+  const auto* p = t->creation_params();
+  if (p->start_address == 0x827DADF0u && p->start_context)  // sysIpcCreateThread's trampoline (docs/switch-port/21 §2)
+    return rex::memory::load_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(p->start_context));
+  return p->start_address;
+}
+std::mutex g_mutex;
+std::array<Entry, kSlots> g_table;
+size_t g_used = 0;
+uint64_t g_dropped = 0;
+int64_t g_last_ns = 0;
+
+inline int64_t NowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool On() {
+  static const bool on = REXCVAR_GET(t4_wait_census);
+  return on;
+}
+
+// The guest return addresses above the frame of the function that called the import.
+void Chain(uint32_t* out) {
+  PPCContext* ctx = current_ppc_context();
+  if (!ctx)
+    return;
+  auto* mem = REX_KERNEL_MEMORY();
+  uint32_t sp = uint32_t(ctx->r1.u64);
+  for (int i = 0; i < kDepth && sp; ++i) {
+    const uint32_t back = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(sp));
+    if (back <= sp + 8 || back - sp > (1u << 20))  // the chain goes up the same stack, or it is not a chain (shortcut:
+      break;                                       // a frameless leaf above us ends the walk early; fine for a census)
+    out[i] = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(back - 8));
+    sp = back;
+  }
+}
+
+void Report(int64_t now) {  // g_mutex held
+  std::array<const Entry*, kSlots> order;
+  for (size_t i = 0; i < g_used; ++i)
+    order[i] = &g_table[i];
+  std::sort(order.begin(), order.begin() + g_used, [](const Entry* a, const Entry* b) { return a->ns > b->ns; });
+  const double s = double(now - g_last_ns) / 1e9;
+  REXKRNL_INFO("[waits] {:.1f} s: {} chains ({} not kept: the table was full); by thread and caller, ms of wall time a second:",
+               s, g_used, g_dropped);
+  static const char* kKinds[] = {"single", "multiple", "Ke single", "Ke multiple", "signal+wait"};
+  for (size_t i = 0; i < g_used && i < 24; ++i) {
+    const Entry& e = *order[i];
+    REXKRNL_INFO("[waits]   {:7.1f} ms/s {:6.0f}/s  id {} entry {:08X} | {} | lr {:08X} <- {:08X} <- {:08X} <- {:08X} <- {:08X}",
+                 double(e.ns) / 1e6 / s, double(e.count) / s, e.thread_id, e.entry, kKinds[e.kind], e.lr, e.chain[0],
+                 e.chain[1], e.chain[2], e.chain[3]);
+  }
+  g_used = 0;
+  g_dropped = 0;
+  g_last_ns = now;
+}
+
+void Add(uint32_t kind, int64_t from) {
+  const int64_t now = NowNs();
+  XThread* t = XThread::GetCurrentThread();
+  PPCContext* ctx = current_ppc_context();
+  uint32_t chain[kDepth] = {};
+  Chain(chain);
+  const uint32_t id = t ? t->thread_id() : 0, lr = ctx ? uint32_t(ctx->lr) : 0;
+  std::lock_guard lock(g_mutex);
+  if (g_last_ns == 0)
+    g_last_ns = now;
+  Entry* e = nullptr;
+  for (size_t i = 0; i < g_used && !e; ++i) {
+    Entry& c = g_table[i];
+    if (c.thread_id == id && c.kind == kind && c.lr == lr && std::equal(chain, chain + kDepth, c.chain))
+      e = &c;
+  }
+  if (!e && g_used < kSlots) {
+    e = &g_table[g_used++];
+    *e = Entry{id, kind, lr, {chain[0], chain[1], chain[2], chain[3]}, 0, 0, EntryOf(t)};
+  }
+  if (e) {
+    e->ns += uint64_t(now - from);
+    ++e->count;
+  } else {
+    ++g_dropped;
+  }
+  if (now - g_last_ns >= 10'000'000'000LL)
+    Report(now);
+}
+
+// Times the scope's wait when the census is on.
+struct Scope {
+  uint32_t kind;
+  int64_t from;
+  explicit Scope(uint32_t k) : kind(k), from(On() ? NowNs() : 0) {}
+  ~Scope() {
+    if (from)
+      Add(kind, from);
+  }
+};
+}  // namespace wait_census
+
 u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertable,
                                   mapped_u64 timeout_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
+  wait_census::Scope census(0);
 
   auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
   if (object) {
@@ -905,6 +1032,7 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
                                    u32 wait_reason, u32 processor_mode, u32 alertable,
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
   assert_true(wait_type <= 1);
+  wait_census::Scope census(3);
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
   // (the 360's MAXIMUM_WAIT_OBJECTS) on the stack, more on the heap as before (newlib's malloc has one lock
@@ -970,6 +1098,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
 
 u32 NtWaitForMultipleObjectsEx_entry(u32 count, mapped_u32 handles, u32 wait_type, u32 wait_mode,
                                      u32 alertable, mapped_u64 timeout_ptr) {
+  wait_census::Scope census(1);
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   return xeNtWaitForMultipleObjectsEx(count, handles, wait_type, wait_mode, alertable,
                                       timeout_ptr ? &timeout : nullptr);
