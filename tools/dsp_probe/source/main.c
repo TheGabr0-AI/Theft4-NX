@@ -23,7 +23,10 @@
 #include <switch.h>
 
 #define MAX_VOICES 256
-#define SUBMIXES 4
+// U27: no submixes. U26 console: "FAIL: audrvCreate 0x00001759" (LibnxError_BadInput): libnx's audrvCreate refuses
+// num_final_mix_channels < config->num_mix_buffers, so with audrv the final mix takes every mix buffer and
+// audrvMixAdd has none left. The voices go straight into the final mix; submixes need audren without audrv.
+#define SUBMIXES 0
 #define SRC_RATE 32000
 #define OUT_RATE 48000
 #define FRAME 240  // output samples per 5 ms audren frame at 48 kHz
@@ -116,14 +119,6 @@ int main(void) {
   audrvMemPoolAttach(&drv, mp);
   static const u8 sink_ch[] = {0, 1};
   audrvDeviceSinkAdd(&drv, AUDREN_DEFAULT_DEVICE_NAME, 2, sink_ch);
-  int submix[SUBMIXES];
-  for (int m = 0; m < SUBMIXES; ++m) {
-    submix[m] = audrvMixAdd(&drv, OUT_RATE, 2);
-    audrvMixSetDestinationMix(&drv, submix[m], AUDREN_FINAL_MIX_ID);
-    audrvMixSetMixFactor(&drv, submix[m], 1.0f, 0, 0);
-    audrvMixSetMixFactor(&drv, submix[m], 1.0f, 1, 1);
-    audrvMixSetVolume(&drv, submix[m], 1.0f);
-  }
   rc = audrvUpdate(&drv);
   if (R_SUCCEEDED(rc)) rc = audrenStartAudioRenderer();
   if (R_FAILED(rc)) { Log("FAIL: start 0x%08" PRIx32, rc); goto close; }
@@ -148,7 +143,7 @@ int main(void) {
       wb[v].end_sample_offset = src_len;
       wb[v].is_looping = true;
       audrvVoiceInit(&drv, v, 1, PcmFormat_Int16, SRC_RATE);
-      audrvVoiceSetDestinationMix(&drv, v, submix[v % SUBMIXES]);
+      audrvVoiceSetDestinationMix(&drv, v, AUDREN_FINAL_MIX_ID);
       audrvVoiceSetMixFactor(&drv, v, (v & 1) ? 0.3f : 0.7f, 0, 0);
       audrvVoiceSetMixFactor(&drv, v, (v & 1) ? 0.7f : 0.3f, 0, 1);
       audrvVoiceSetVolume(&drv, v, vol);

@@ -906,3 +906,179 @@ mappa. NRO `4b443f2bcb21-dirty+u26` (costruita dal working tree poi committato s
 manifesto `ultimate-manifests/switch-u26.json`. Sonda: SHA-256
 `e9072b8903f107316ed4ab3bc960b778c881aecad55342f9514ab5f2427706cc`. Circa 28 minuti: tappa 1 dove aspettano i thread,
 tappa 2 il log a `warn`, tappa 3 il flickering con l'A/B 170 (annotare i minuti con e senza), tappa 4 il DSP.
+
+## 12. U27 (2026-11-21): il percorso critico del frame, i worker alla priorità del main, chi sveglia chi
+
+Legenda: **[SW]** misurato sulla Switch; **[SW+diag]** misurato sulla Switch con uno strumento attivo (censimento
+delle attese e/o campionatore di stack: costano frame, vedi sotto); **[PC]** misurato sul PC (mai un dato di tempo per
+la console); **[stima]** calcolato, non misurato; **[codice]** letto nel codice generato o nel sorgente.
+
+### 12.1 La prova U26 sulla console [SW, quattro tappe lette per intero]
+
+| tappa | preset (segmenti da 45 s) | fps | ms/frame medio | p95 | GPU ms | strumenti |
+|---|---|---|---|---|---|---|
+| 1 attese | U25audio / Profile / U25audio / Profile | 13,82 / 13,30 / 13,49 / 12,96 | 72,4 / 75,2 / 74,1 / 77,2 | 77,9-85,1 | 48,8-49,7 | censimento sempre; stack in Profile [SW+diag] |
+| 2 warn | stessi | 13,85 / 13,83 / 13,43 / 13,26 | 72,2 / 72,3 / 74,5 / 75,4 | 77,8-83,0 | 48,6-49,5 | stack in Profile [SW+diag] |
+| 3 flicker | U25audio, A/B 170 ogni 30 s | 13,1-14,3 sia accesa sia spenta | | | 48,9-50,0 | [SW] |
+| 4 DSP | sonda separata | `FAIL: audrvCreate 0x00001759` | | | | |
+
+- Riferimento: U24 14,1-14,2 fps, U25 13,1-13,9, U26 13,0-13,9 nella stessa strada. **Nessun cambiamento** misurabile
+  da U24 (sessioni diverse: deriva ±0,4 fps). Audio 100 % consegnato in ogni segmento, mixer 2,71-2,77 ms/blocco.
+- `log_level = "warn"` (tappa 2) contro `info` (tappa 1): stessa forbice di fps; il guadagno atteso era ≤ 0,03 %
+  (§11.3), non misurabile. Il default per giocare resta `warn`, le prove a `info`.
+- Il campionatore di stack (Profile) costa ~0,4-0,5 fps contro U25audio nella stessa sessione (13,30 contro 13,82;
+  12,96 contro 13,49): i numeri di funzione qui sotto sono [SW+diag].
+
+### 12.2 La catena del frame: chi aspetta chi [SW+diag: censimento U26 tappa 1; codice: `ultimate/app/generated`]
+
+Strumento nuovo: `tools/ultimate/run_analysis/wait_chains.py` (somma i blocchi `[waits]` di una finestra per thread e
+catena; ms/s, attese/s, ms per attesa, ms a frame). Finestra 17:45:30-17:49:30 (24 blocchi, 13,4 fps). Il censimento
+U26 aveva la tabella piena (512 catene, ~2.750 perse a blocco, quasi tutte catene con parole di stack vecchie):
+le somme sono limiti inferiori, ma le catene per-frame del main e del RenderThread entrano sempre (sono le prime).
+
+Le due funzioni del passaggio main → RenderThread, lette nel codice generato [codice]:
+
+- `sub_82192C28` (main, fine frame): se il byte `+4040` è 0 aspetta il semaforo `+4024` ("frame finito") del frame
+  **precedente**, poi prepara (`sub_821948F0`, `sub_82195000`, `sub_821DD3D8`, `sub_821979B8`), scambia gli indici dei
+  buffer (`+7200`, `+4032`) e rilascia `+4020` ("inizia il frame") a `82192D50`. Se `+4040` ≠ 0 aspetta `+4024`
+  **dopo** il rilascio: il modo sincrono (il byte `0x82AA3DA0` chiede di scambiare i due modi).
+- `sub_82193000` (RenderThread, ciclo): esegue i comandi in coda (`+4048`); a coda vuota aspetta `+4020`, disegna
+  (`sub_821DD3D8`, `sub_82196F60`, `sub_821EB1E0`), rilascia `+4024`.
+
+Il censimento non vede mai il main fermo su `+4024` (né a `82192C50` né a `82192D90`): il gioco è nel modo **pipelined**
+e il RenderThread finisce il frame prima che il main torni a chiederlo. Quindi:
+
+```
+main     |== update (CPU ~39 ms) ==|-- attese ~20,5 ms --|-- pronto senza core ~6 ms --|kick +4020|== update ...
+RT       ...disegna frame N-1 (~36 ms)...|------- fermo su +4020: 36,7 ms/frame -------|disegna N ...
+GPU      ...49,7 ms occupata su ~73...
+```
+
+| thread (id) | attende in | primitiva | ms/frame | per attesa | /s | chi lo sveglia | lavoro bloccato |
+|---|---|---|---|---|---|---|---|
+| RenderThread (10) | `sub_82193000` → `82193104` | semaforo `+4020` | **36,7** | 36,6 ms | 13,4 | main, `sub_82192C28` a `82192D50` | nessuno: non ha lavoro finché il main non consegna |
+| main (4) | `sub_82729A08` ← `822836C0` (`sub_82283490`) | semaforo `0x82F0F3F8+22628+36` (join del crmtScheduler) | **9,0** | 9,8 ms | 12,3 | l'ultimo worker delle animazioni (id 17-19, `sub_8272xxxx`) | tutto il resto del frame del main |
+| main (4) | sotto `sub_8218C388` ← `8222B800` (`sub_8222B498` ← `sub_8222CE78`) | NtWaitForMultipleObjects | **5,4** | 5,4 ms | 13,4 | i task worker (id 7-9, a `827EE5C0`) [PC: censimento U27] | idem |
+| main (4) | chiamata virtuale nel ciclo di `sub_828E4288` (ritorno `828E4790`) | NtWaitForMultipleObjects | **~4,5** (più catene) | 3,7-7,7 ms | ~14 | i task worker (id 7-9, a `827EE5C0`) [PC: censimento U27] | idem |
+| task worker (7-9) | `827EE53C` | semaforo | (inattivi ~78 %) | 1,4 ms | ~540 | il main / chi accoda | |
+| worker animazioni (17-19) | `8272A640` | semaforo | (inattivi ~85 %) | ~60 ms | 14 | il main (una volta a frame) | |
+
+**Il percorso critico è il main**, non il RenderThread [SW+diag + codice]: il RenderThread aspetta il main per metà
+del frame, il main non aspetta mai il RenderThread. "Main + RenderThread ≈ 100 %" di U26 (§11.1) era una coincidenza
+dei numeri, non un passaggio di testimone: il RenderThread è pronto, la GPU ha ~23 ms di margine. Il frame è
+`CPU del main (~39 ms, piatta: la funzione più cara è 4,2 %) + attese del main (~20,5 ms) + main pronto senza core
+(~6 ms)`. Per questo il mixer più leggero di U25 non ha spostato gli fps: non è su questa catena.
+
+**Perché il join delle animazioni costa 9,8 ms per ~3,4 ms di lavoro per worker** [stima dai dati SW + regola del
+kernel]: i tre worker (crmtScheduler, `0x8272A710`) e i task worker (sysTaskManager, `0x827EE518`) girano a 0x3B; sui
+core 0-2 il kernel di Horizon ruota i thread della priorità 59 (0x3B) ogni 10 ms (la sua priorità di preemption su
+quei core), quindi un worker svegliato dal main aspetta il turno dietro RAGE Audio (41 % di un core, 0x3B), gli altri
+worker, le particelle e l'audio update. Il main e il RenderThread sono a 0x3A dal preset CPU di U20 proprio per questo;
+i worker che il main aspetta no. È la spiegazione più probabile dell'attesa più lunga del percorso critico (dedotta:
+la tappa 1 U27 la mette alla prova con il solo cambio di priorità).
+
+**Conferma sul PC** [PC, censimento U27, 180 s; solo chi sveglia chi, nessun tempo]: il join delle animazioni del main è
+svegliato dai worker 17/18/19 (a `827DAD40`), le attese sotto `sub_8218C388` e nel ciclo di `sub_828E4288` dai task
+worker 7/8/9 (a `827EE5C0`), il RenderThread dal main (id 4). Le tre attese del main sono tutte join sui worker: sono
+esattamente i thread a cui U27 alza la priorità.
+
+### 12.3 Intervento U27: i worker che il main aspetta alla priorità del main [implementato; PC: compilato e avviato; Switch: da misurare]
+
+- `gta4_threads.cpp`: chiavi live `t4_prio_task_workers` e `t4_prio_anim_workers` (-1 = 0x3B come prima, 58 = 0x3A),
+  applicate dal layout come `t4_prio_main`. Nessun codice del gioco toccato, nessun semaforo cambiato: l'ordine e la
+  sincronizzazione del gioco restano identici; cambia solo quando i worker ottengono il core.
+- Preset `U27jobs` (task + animazioni a 0x3A) e `U27anim` (solo animazioni), entrambi `U25audio` (= default U26) con
+  una variabile in più; menu e `t4_bench_plan` li conoscono (`bench_plan.h`, test aggiornato).
+- **Default invariato** (-1): rischio noto, l'audio. A 0x3A i worker passano davanti a RAGE Audio (0x3B) quando sono
+  pronti; il mixer (0x2D) resta sopra a tutti. Diventa default solo se la tappa 1 U27 mostra fps su e audio 100 %.
+- Atteso [stima]: il join da ~9,8 a ~4 ms e parte delle altre due attese del main (se sono anch'esse lavoro dei
+  worker): 5-9 ms su ~73, cioè +7-14 % di fps. Da dimostrare: obiettivo minimo −10 % di ms/frame, appaiato, con audio
+  100 %.
+
+### 12.4 Chi sveglia chi: il censimento U27 [implementato; PC: verificato; Switch: tappa 2 U27]
+
+- Ogni `NtSetEvent`, `KeSetEvent`, `NtReleaseSemaphore`, `KeReleaseSemaphore` registra, quando il censimento è acceso,
+  il thread e il chiamante guest dell'ultimo segnale per oggetto; ogni attesa terminata da un oggetto aggiunge alla
+  sua riga `woken by id N at XXXXXXXX`. Risponde alla domanda "quale thread sblocca le attese 2 e 3 del main".
+- Tabella a 4.096 catene con indice hash (U26: 512, piena), 32 righe a blocco. Il cammino dello stack resta dentro lo
+  stack del thread (base e fine dal PCR): sul PC un segnale vicino all'ingresso del thread usciva dallo stack (lettura di
+  una pagina non mappata, crash); i thread host (senza contesto guest) segnalano come id 0.
+
+### 12.5 GPU [analisi; nessuna modifica in U27]
+
+GPU 48,6-50,0 ms a frame [SW] contro un frame di ~73: **non è sul percorso critico** e non lo sarà finché il frame non
+scende sotto ~50 ms (≈ 20 fps). Ridurla oggi non alza gli fps; la priorità resta la catena del main. Opportunità
+ordinate per guadagno atteso, quando la GPU tornerà il limite [stime dal profilo GPU U25, §11.1]:
+1. **Ombre 7,7 ms, 2.066 draw a ~3,7 µs**: limite di front-end, non di riempimento. Costo per draw da tagliare
+   (aggiornamenti di costanti e cambi di stato tra draw della stessa mappa); il conteggio dei byte di costanti per draw
+   delle ombre è il primo dato da raccogliere.
+2. **Resolve 6,0 + 1,9 ms**: già con `banjo_renut_resolve_skip`; resta da vedere quali resolve leggono davvero il
+   risultato nello stesso frame.
+3. **Due passate a schermo intero 4,7 ms**: candidate a una passata unica se leggono la stessa sorgente.
+Nessuna è stata implementata: senza una misura per-draw sulla console sarebbero modifiche al renderer a rischio di
+glitch per un guadagno che oggi non diventa fps.
+
+### 12.6 Flickering [analizzato; nessuna modifica]
+
+- Tappa 3 U26 [SW]: A/B 170 spenta e accesa ogni 30 s, fps 13,1-14,3 in entrambe le metà: nessun costo misurabile.
+  Dalle note dell'utente il flickering compare dal minuto 1:00 entrando in strada (finestre, insegne, auto, alcune
+  ombre, luci) e cala dopo ~5:00 quando le insegne si spengono, senza un'alternanza a 30 s riferita.
+- Nel codice [codice]: `SlotLastEpochHolds` salta il confronto dei bucket solo se `g_texture_bind_gen` non è cambiato, e
+  **ogni** scrittura dei bucket (`BumpTexturePage`, `BumpTextureVa`, gli unici scrittori di `g_texture_page_epochs` /
+  `g_texture_va_epochs`) incrementa anche `g_texture_bind_gen`: la scorciatoia è equivalente al confronto completo. Una
+  texture riscritta dalla GPU ogni frame non cambia il proprio binding (stesso descrittore, contenuto nuovo nella stessa
+  memoria), quindi una "risposta stantia" lì non può nascere da 170. L'ipotesi 170 è **indebolita, non esclusa**
+  (manca l'annotazione minuto per minuto).
+- Lo spegnimento delle insegne a ~5:00 coincide con l'ora del giorno del gioco (le luci emissive si spengono): indica
+  che il glitch riguarda luci ed emissivi, non che una scorciatoia sia la causa. Prossimo candidato da isolare in una
+  tappa a parte: le opzioni del renderer con l'asterisco nei default (`banjo_renut_resolve_skip`,
+  `gta4_renut_clamp_7e3_skip_additive`), una per volta.
+
+### 12.7 DSP [corretto; Switch: tappa 3 U27]
+
+`0x1759` = modulo 345 (libnx), descrizione 11 = `LibnxError_BadInput`. In libnx `audrvCreate` la sola uscita BadInput
+è `if (num_final_mix_channels < config->num_mix_buffers)`, prima di qualunque chiamata al servizio: la sonda chiedeva 2
+canali finali con 10 mix buffer (4 submix × 2 + 2). È un limite di `audrv` (con `audrv` il mix finale prende tutti i
+mix buffer e `audrvMixAdd` non ne trova), non del DSP né di `audren`, che aveva accettato la stessa configurazione.
+Sonda corretta: voci direttamente nel mix finale (`SUBMIXES 0`, 2 mix buffer), stesse misure. Il passaggio per submix
+richiederà `audren` senza `audrv`. Resta una ricerca separata: non tocca l'audio del gioco.
+
+### 12.8 Rapporto CPU per Chansey (U26, la strada di riferimento, 720p, clock standard)
+
+Fonte: U26 tappa 1, segmento 2 (Profile, 45,2 s, 13,30 fps, 75,2 ms/frame) per core e thread; 35 intervalli da 10 s a
+10-16 fps (13,85 fps medi) per le funzioni (`prof_sym.py`, campioni a 2 ms); censimento delle attese 17:45:30-17:49:30.
+**Tutto [SW+diag]**: censimento acceso, campionatore di stack acceso nei segmenti Profile (~−0,5 fps). Nessun dato PC.
+
+Core (sistema compreso): 0 93,2 %, 1 92,8 %, 2 92,9 %, 3 83,0 %.
+
+| thread | core (maschera, preferito) | priorità | CPU % di un core | ms CPU/frame [stima] | bloccato | funzioni più care (% dei campioni del thread, ms/frame [stima]) |
+|---|---|---|---|---|---|---|
+| Main XThread | 0-2 | 0x3A | 51,8 | ~39 | ~20,5 ms/frame (join animazioni 9,0; `sub_8218C388` 5,4; `sub_828E4288` ~4,5) | piatta: `828D9E50` 4,2 % 1,65; `828DC908` 2,5 % 0,98; `827D5840` 2,0 %; `823F7618` 1,9 %; `82430508` 1,7 %; `824E1EF8` 1,4 % |
+| T4 Mixer (XAudio) | 0-2 | 0x2D | 51,3 | ~38 | in attesa del blocco successivo | `8216D7E0` (router) 33,9 % 13,2; riverbero nativo 13,3 % 5,2; resampler `82185E38` 10,4 % 4,1; `82178398` 7,2 %; limiter nativo 6,6 %; filtro voce NEON 4,8 % |
+| renut render (host) | 1 | 0x2C | 48,5 | ~36 | in attesa di lavoro (U25 tappa 2: 52 %) | `FastDrawLocked` 20,8 % 7,7; `PushFloatConstants` 7,6 % 2,8; `WholeGeometryTry` 5,8 %; `QueueCapture` 4,7 %; `FillTextures` 4,3 %; `BindWholeStreams` 3,7 % |
+| T4 RageAudio | 0-3, pref. 3 | 0x3B | 41,0 | ~31 | | `828A0A38` 19,5 % 5,9; `828AA448` 13,2 % 4,0; `8289F7A8` 12,1 % 3,7; `8289C980` 7,7 %; `RtlEnterCriticalSection` 2,4 % |
+| T4 Render ([GTA] RenderThread) | 0-2 | 0x3A | 38,2 | ~29 | **36,7 ms/frame** sul semaforo `+4020` (aspetta il main) | `CaptureDelta` 9,2 % 2,7; `8285D398` 4,9 %; `82850F98` 3,8 %; `Push` 3,3 %; `PrefetchDeltaLines` 2,8 % |
+| T4 TaskWkr × 3 | 0-3 | 0x3B | 16,2 / 16,1 / 15,9 | ~12 ciascuno | ~78 % inattivi | `8294E390` 27-36 % 3,2-4,3; `82221530` ~7 %; `82954120` 5-7 %; `824A3610`; `82950DC0` |
+| XMA Decoder | 0-2 | 0x2B | 11,0 | ~8 | | |
+| T4 AudioUpd | 0-3, pref. 3 | 0x3B | 5,3 | ~4 | | |
+| T4 AnimWkr × 3 | 0-3 | 0x3B | 4,9 / 4,4 / 4,2 | ~3,4 ciascuno | il main li aspetta 9,8 ms a frame | |
+| altri (particelle, streamer, path, UI, timer) | | | ≤ 1,7 ciascuno | | | |
+
+Relazioni (§12.2): il main consegna il frame al RenderThread a `82192D50`; il RenderThread non blocca mai il main (modo
+pipelined); la GPU è occupata ~49 ms su ~73. Il collo di bottiglia è il main: ~39 ms di CPU piatta + ~20,5 ms di attese
+su lavoro di altri thread + ~6 ms senza core. Domande per Chansey: (1) nei suoi port il main aspetta i worker allo
+stesso modo, e la priorità dei worker uguale a quella del main ha dato problemi audio? (2) `sub_8218C388` e il ciclo di
+`sub_828E4288`: li riconosce (DrawList / sysTaskManager)? (3) Il byte `+4040` (modo sincrono del RenderThread) è mai
+acceso nei suoi port?
+
+Differenze U25 → U26 → U27: U25 e U26 stessa forbice di fps (13,0-13,9) [SW]; U26 ha aggiunto solo strumenti e
+correzioni di log. U27: la priorità dei worker (A/B in tappa 1), il censimento con chi sveglia chi; nessun default
+cambiato. I numeri U27 arriveranno dalla tappa 1 U27.
+
+### 12.9 Prove sul PC e pacchetto U27
+
+- `tools/regress/run_all.py --since 00b90e4`: PASS 8/8 (`test_bench_plan` con i preset U27, `natives_reproducible`,
+  `config_check`). `config_check diff --from 00b90e4`: aggiunte solo `t4_prio_task_workers = -1` e
+  `t4_prio_anim_workers = -1`, 0 default effettivi cambiati; `sasrt_renut_depth_restore` effettivo `true`. I tre toml
+  U27: PASS.
+- Build PC (clang-cl) e run: vedi §12.10. Nessun tempo PC usato come guadagno.

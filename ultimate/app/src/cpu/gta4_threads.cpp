@@ -67,6 +67,18 @@ REXCVAR_DEFINE_INT32(t4_prio_render, -1, "Theft4/Threads",
                      "GTA IV's [GTA] RenderThread's host priority (Switch): -1 the base's 0x3B, 0x38-0x3A runs it "
                      "before the other game threads. Applied at once")
     .range(-1, 0x3B);
+// U27: the main thread joins these each frame (U26 console census: ~9.8 ms a frame waiting on the crmtScheduler join
+// sub_82729A08 for ~3.4 ms of work a worker, plus the sysTaskManager jobs). At 0x3B they are rotated every 10 ms on
+// cores 0-2 with every other 0x3B thread (the kernel's preemption priority there is 59), so a join waits behind RAGE
+// Audio, the streamer and each other; at 0x3A (the main thread's own) a worker runs as soon as it is woken.
+REXCVAR_DEFINE_INT32(t4_prio_task_workers, -1, "Theft4/Threads",
+                     "GTA IV's sysTaskManager workers' host priority (Switch): -1 the base's 0x3B, 0x3A the main "
+                     "thread's (no 10 ms rotation behind the other game threads). Applied at once")
+    .range(-1, 0x3B);
+REXCVAR_DEFINE_INT32(t4_prio_anim_workers, -1, "Theft4/Threads",
+                     "GTA IV's crmtScheduler animation workers' host priority (Switch): -1 the base's 0x3B, 0x3A the "
+                     "main thread's. Applied at once")
+    .range(-1, 0x3B);
 
 namespace theft4::threads {
 namespace {
@@ -93,6 +105,8 @@ int CoreModeOf(Role r) {
 int PriorityOf(Role r) {
   if (r == Role::kMain) return REXCVAR_GET(t4_prio_main);
   if (r == Role::kRender) return REXCVAR_GET(t4_prio_render);
+  if (r == Role::kTaskWorker) return REXCVAR_GET(t4_prio_task_workers);
+  if (r == Role::kAnimWorker) return REXCVAR_GET(t4_prio_anim_workers);
   return -1;
 }
 
@@ -208,12 +222,14 @@ std::vector<ThreadInfo> Snapshot() {
 std::string LayoutSummary() {
   std::string s = fmt::format(
       "keys: streamer {} diskcache {} rage_audio {} audio_update {} task_workers {} anim_workers {} path_server {} "
-      "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} prio_main {} prio_render {}",
+      "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} prio_main {} prio_render {} "
+      "prio_task_workers {} prio_anim_workers {}",
       REXCVAR_GET(t4_core_streamer), REXCVAR_GET(t4_core_diskcache), REXCVAR_GET(t4_core_rage_audio),
       REXCVAR_GET(t4_core_audio_update), REXCVAR_GET(t4_core_task_workers), REXCVAR_GET(t4_core_anim_workers),
       REXCVAR_GET(t4_core_path_server), REXCVAR_GET(t4_core_particles), REXCVAR_GET(t4_core_guest_misc),
       REXCVAR_GET(t4_core_xma_decoder), REXCVAR_GET(t4_core_uam), REXCVAR_GET(t4_core_renut_bg),
-      REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render));
+      REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render),
+      REXCVAR_GET(t4_prio_task_workers), REXCVAR_GET(t4_prio_anim_workers));
 #if REX_PLATFORM_SWITCH
   s += " | applied:";
   for (const ThreadInfo& t : Snapshot())

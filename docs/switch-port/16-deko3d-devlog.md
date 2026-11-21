@@ -4715,3 +4715,12 @@ line will. No GPU change: the glitches are not explained by U20's data (doc 22 ย
 - Nativi e ottimizzazioni CPU: `82896E28` (slot RAGE, sul posto), spinlock guest senza controllo del contesto, contatori
   del censimento senza atomiche, gather del resampler a un load, divisione single nel limiter. Porte della base 236-249.
 - Sistema anti-regressione `tools/regress` (doc `regression.md`): avrebbe fermato U23 prima della console (prova fatta).
+
+**U27 (2026-11-21, doc 22 ยง12).** U26 on the console: GPU 48.6-50.0 ms a frame against a ~73 ms frame, barriers no
+longer a cost (~76 fragment barriers a frame). The frame's critical path is GTA IV's main thread (its CPU ~39 ms, its
+waits on the animation and job workers ~20.5 ms, ready without a core ~6 ms); the [GTA] RenderThread waits for the main
+thread 36.7 ms a frame and the GPU has ~23 ms of slack, so no renderer change can raise the frame rate until the frame
+is under ~50 ms. U27 changes no renderer default. GPU candidates for then, by expected gain: the shadow pass (7.7 ms,
+2,066 draws at ~3.7 us: front-end bound, the per-draw constant and state updates first), the resolves (6.0 + 1.9 ms),
+the two full-screen passes (4.7 ms). Flicker: A/B 170's texture-slot shortcut is equivalent to the full check
+(every bucket write bumps `g_texture_bind_gen`) and changed nothing measurable in U26 stage 3; not the cause shown.

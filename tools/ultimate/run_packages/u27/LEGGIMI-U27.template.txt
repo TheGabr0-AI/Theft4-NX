@@ -1,0 +1,63 @@
+Theft4-NX U27 - prova sulla console (3 tappe, circa 18 minuti in tutto). Nessun menu, nessun grafico da leggere.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 12 (U27).
+
+Cosa misura: (1) se dare ai thread di lavoro (job e animazioni) la stessa priorita' del main thread accorcia il frame:
+U26 ha mostrato che il main aspetta ~10 ms a frame i worker delle animazioni, che a priorita' 0x3B girano a turni di
+10 ms dietro agli altri thread del gioco. La tappa alterna da sola le due impostazioni nella stessa sessione.
+(2) chi sveglia chi: lo stesso censimento delle attese di U26, ora con il thread che sblocca ogni attesa.
+(3) la sonda DSP corretta (U26 falliva subito per un limite di libnx, non del DSP).
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u27
+NRO:  theft4-ultimate.nro, {NRO_BYTES} byte, SHA-256 {NRO_SHA}
+Build: {STAMP} (everyday). Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/, SPOSTA (non cancellare) ogni vecchia NRO di Theft4 fuori da theft4-ultimate in
+    sdmc:/theft4-old/ (in theft4-ultimate deve restare UNA sola NRO: quella che copi al punto 3).
+ 2. Rinomina la cartella sdmc:/switch/theft4-ultimate/logs  in  logs-U26 .
+ 3. Copia TUTTO il contenuto di  ...\u27\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    sovrascrivendo. NON copiare e NON cancellare deko3d_shaders.bin o pipeline_list.bin.
+ 4. Copia la cartella  ...\u27\TAPPA-3-dsp\COPY_TO_SD\switch\theft4-dsp-probe\  in  sdmc:/switch/  sovrascrivendo
+    (programma a parte; cancella prima il vecchio dsp_probe.log se c'e').
+ 5. Copia  ...\u27\TAPPA-1-ab\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+ 6. In hbmenu seleziona "Theft4 Ultimate" (non avviarlo): la VERSIONE in basso deve essere  0.7.0-u27 .
+
+Durante le tappe NON aprire il menu del gioco. Cronometro: "da quando premi A su Theft4 Ultimate in hbmenu".
+
+===================================================================================================================
+TAPPA 1 - LA PROVA A/B (circa 9 minuti)
+===================================================================================================================
+ 1. Avvia, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella STESSA strada di U24/U25/U26 entro 2:30.
+ 2. Da 2:30 a 8:00 resta fermo sul marciapiede, telecamera ferma. Il gioco cambia da solo impostazione ogni 45 s.
+    Se senti l'audio gracchiare o interrompersi, annota il minuto (e' il dato piu' importante dopo gli fps).
+ 3. A 8:30 chiudi (HOME, X).
+ 4. SD nel PC: copia  logs  e  deko3d.log  in  ...\u27\TAPPA-1-ab\ . Poi sulla SD rinomina logs in logs-U27-t1 .
+ 5. Copia  ...\u27\TAPPA-2-attese\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+
+===================================================================================================================
+TAPPA 2 - CHI SVEGLIA CHI (circa 6 minuti)
+===================================================================================================================
+ 1. Come la tappa 1 (stessa strada entro 2:30), fermo da 2:30 a 5:00.
+ 2. A 5:30 chiudi (HOME, X).
+ 3. SD nel PC: copia  logs  e  deko3d.log  in  ...\u27\TAPPA-2-attese\ . Poi rinomina logs in logs-U27-t2 .
+
+===================================================================================================================
+TAPPA 3 - IL DSP AUDIO (circa 2 minuti, programma separato)
+===================================================================================================================
+ 1. In hbmenu avvia "theft4-dsp-probe". Si sente un tono basso (volume ridotto): e' normale.
+ 2. Aspetta la riga "done" (circa 70 secondi, 7 livelli da 10 s). Annota se il tono si interrompe o gracchia e a che
+    livello (la riga "tier ..." sullo schermo). Premi + per uscire.
+ 3. SD nel PC: copia  sdmc:/switch/theft4-dsp-probe/dsp_probe.log  in  ...\u27\TAPPA-3-dsp\ .
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Per giocare: copia COPY_TO_SD\switch\theft4-ultimate\gta4.toml sulla SD (impostazioni U26, log a "warn").
+ - Scrivimi le note (audio nella tappa 1 con i minuti, flickering se lo noti, tempi di caricamento). I log li leggo io.
+
+SE QUALCOSA VA STORTO
+ - Il gioco si chiude o si blocca: chiudi (HOME, X), annota tappa e minuto, copia i log nella cartella della tappa.
+ - Grafica rotta (scena trasparente, nera, a pezzi): copia i log, fermati e scrivimi.
+ - Per tornare a U26 (riferimento funzionante): out\console-runs\u26\COPY_TO_SD\switch\theft4-ultimate\ .

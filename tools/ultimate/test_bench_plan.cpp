@@ -38,6 +38,9 @@ int main() {
   CHECK(PresetIndex("U25audio") == 13);
   CHECK(PresetIndex("u25cpu") == 14);
   CHECK(PresetIndex("U25all") == 15);
+  CHECK(PresetIndex("U27jobs") == 16);  // U27
+  CHECK(PresetIndex("u27anim") == 17);
+  CHECK((ParsePlan("U25audio,U27jobs,U25audio,U27jobs,U27anim") == std::vector<int>{13, 16, 13, 16, 17}));
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

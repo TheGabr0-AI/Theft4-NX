@@ -21,7 +21,8 @@ namespace theft4::debug {
 const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
-                                       "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all"};
+                                       "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
+                                       "U27jobs",   "U27anim"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -52,6 +53,15 @@ std::vector<Option> Make() {
   o.push_back({"t4_prio_render", "CPU and scheduling", "RenderThread priority", PrioChoices(), 0, false,
                "[GTA] RenderThread (builds the frame's draws). Base: 0x3B; 0x3A runs it before the other game threads.",
                {nullptr, "58", "58", nullptr, "58"}});
+  // U27: the workers the main thread joins each frame; only the U27 presets set them (below).
+  o.push_back({"t4_prio_task_workers", "CPU and scheduling", "Job workers priority", PrioChoices(), 0, false,
+               "sysTaskManager workers (jobs the main thread waits for). Base: 0x3B, rotated every 10 ms with the "
+               "other game threads; 0x3A: the main thread's, run as soon as woken.",
+               {}});
+  o.push_back({"t4_prio_anim_workers", "CPU and scheduling", "Animation workers priority", PrioChoices(), 0, false,
+               "crmtScheduler workers (the main thread waits ~10 ms a frame for them in U26). Base: 0x3B; 0x3A: the "
+               "main thread's.",
+               {}});
   o.push_back({"switch_yield_backoff", "CPU and scheduling", "Spin-wait backoff", OnOff(), 0, false,
                "Guest spin waits sleep 100 us after 16 quick yields, giving the core to the thread they wait for.",
                {}});
@@ -206,6 +216,13 @@ std::vector<Option> Make() {
     for (const U25Key& k : kU25)
       if (x.key == std::string_view(k.key))
         for (int i = 0; i < 4; ++i) x.preset[kU25Presets[i]] = k.value[i];
+  }
+  // U27: U25audio plus the joined workers at 0x3A (one variable against U25audio in each).
+  for (Option& x : o) {
+    x.preset[kU27Jobs] = x.preset[kU27Anim] = x.preset[kU25Audio];
+    const std::string_view key = x.key;
+    if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers") x.preset[kU27Jobs] = "58";
+    if (key == "t4_prio_anim_workers") x.preset[kU27Anim] = "58";
   }
   return o;
 }

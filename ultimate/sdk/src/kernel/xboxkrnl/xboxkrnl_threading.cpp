@@ -495,6 +495,11 @@ void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 
   }
 }
 
+// U27 (t4_wait_census, below): the thread and guest caller that last signalled an object, for the waits it ends.
+namespace wait_census {
+void Signaled(const void* object);
+}
+
 uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
   auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr);
   if (!ev) {
@@ -502,6 +507,7 @@ uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
     return 0;
   }
 
+  wait_census::Signaled(ev.get());
   return ev->Set(increment, !!wait);
 }
 
@@ -565,6 +571,7 @@ uint32_t xeNtSetEvent(uint32_t handle, rex::be<uint32_t>* previous_state_ptr) {
 
   auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
   if (ev) {
+    wait_census::Signaled(ev.get());
     int32_t was_signalled = ev->Set(0, false);
     if (previous_state_ptr) {
       *previous_state_ptr = static_cast<uint32_t>(was_signalled);
@@ -635,6 +642,7 @@ uint32_t xeKeReleaseSemaphore(X_KSEMAPHORE* semaphore_ptr, uint32_t increment, u
     return 0;
   }
 
+  wait_census::Signaled(sem.get());
   // TODO(benvanik): increment thread priority?
   // TODO(benvanik): wait?
 
@@ -693,6 +701,7 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, mapped_u32 previ
 
   auto sem = REX_KERNEL_OBJECTS()->LookupObject<XSemaphore>(sem_handle);
   if (sem) {
+    wait_census::Signaled(sem.get());
     bool success = sem->ReleaseSemaphore(static_cast<int32_t>(release_count), &previous_count);
     if (!success) {
       result = X_STATUS_SEMAPHORE_LIMIT_EXCEEDED;
@@ -898,11 +907,14 @@ REXCVAR_DEFINE_BOOL(t4_wait_census, false, "Kernel",
 
 namespace wait_census {
 constexpr int kDepth = 4;
-constexpr size_t kSlots = 512;
+// U27: 4,096 chains (U26 console: 512 were full, ~2,700 chains a block not kept), found by hash instead of a scan.
+constexpr size_t kSlots = 4096;
 struct Entry {
   uint32_t thread_id = 0, kind = 0, lr = 0, chain[kDepth] = {};
   uint64_t ns = 0, count = 0;
   uint32_t entry = 0;  // the thread's guest entry (through RAGE's trampoline: its block's first word)
+  // U27: who signalled the object that ended the wait last (0: a timeout, an object never signalled, a Ke multiple)
+  uint32_t sig_id = 0, sig_caller = 0;
 };
 
 uint32_t EntryOf(XThread* t) {
@@ -915,9 +927,19 @@ uint32_t EntryOf(XThread* t) {
 }
 std::mutex g_mutex;
 std::array<Entry, kSlots> g_table;
+std::array<uint16_t, kSlots * 2> g_index;  // open addressing: slot + 1 into g_table, 0 empty
 size_t g_used = 0;
 uint64_t g_dropped = 0;
 int64_t g_last_ns = 0;
+
+// U27: the last signaller of each object (by its native pointer), read by the wait the signal ends. A racy census:
+// a slot another object took meanwhile gives "nobody" (0), never a wrong thread for this object's key.
+struct Signal {
+  std::atomic<uintptr_t> object{0};
+  std::atomic<uint64_t> who{0};  // thread id << 32 | the guest caller
+};
+std::array<Signal, 4096> g_signals;
+inline Signal& SignalSlot(const void* o) { return g_signals[(uintptr_t(o) >> 4) * 0x9E3779B97F4A7C15ull >> 52]; }
 
 inline int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -928,20 +950,65 @@ bool On() {
   return on;
 }
 
+// U27: the guest context, or null on a host thread (a host thread signals events too; current_ppc_context() would
+// dereference its missing ThreadState).
+PPCContext* GuestContext() {
+  auto* ts = rex::runtime::ThreadState::Get();
+  return ts ? ts->context() : nullptr;
+}
+
 // The guest return addresses above the frame of the function that called the import.
 void Chain(uint32_t* out) {
-  PPCContext* ctx = current_ppc_context();
+  PPCContext* ctx = GuestContext();
   if (!ctx)
     return;
   auto* mem = REX_KERNEL_MEMORY();
+  // U27: inside the thread's own stack only (the PCR's stack base and end): a shallow call (a signal from near the
+  // thread's entry) walked past the top of the stack into an unmapped page on the PC.
+  XThread* t = XThread::GetCurrentThread();
+  if (!t || !t->pcr_ptr())
+    return;
+  const uint32_t hi = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(t->pcr_ptr() + 0x70));
+  const uint32_t lo = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(t->pcr_ptr() + 0x74));
   uint32_t sp = uint32_t(ctx->r1.u64);
-  for (int i = 0; i < kDepth && sp; ++i) {
+  for (int i = 0; i < kDepth && sp >= lo && sp + 4 <= hi; ++i) {
     const uint32_t back = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(sp));
-    if (back <= sp + 8 || back - sp > (1u << 20))  // the chain goes up the same stack, or it is not a chain (shortcut:
-      break;                                       // a frameless leaf above us ends the walk early; fine for a census)
+    if (back <= sp + 8 || back - sp > (1u << 20) || back > hi)  // the chain goes up the same stack, or it is not a
+      break;  // chain (shortcut: a frameless leaf above us ends the walk early; fine for a census)
     out[i] = rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual(back - 8));
     sp = back;
   }
+}
+
+// The first return address of the chain that is guest code (the wrappers leave 0xBEBEBEBE or stale words).
+uint32_t Caller(const uint32_t* chain) {
+  for (int i = 0; i < kDepth; ++i)
+    if (chain[i] >= 0x82000000u && chain[i] < 0x83000000u)
+      return chain[i];
+  return 0;
+}
+
+void Signaled(const void* object) {
+  if (!On() || !object)
+    return;
+  uint32_t chain[kDepth] = {};
+  XThread* t = nullptr;
+  if (GuestContext()) {  // a host thread's signal: id 0, no caller
+    Chain(chain);
+    t = XThread::GetCurrentThread();
+  }
+  Signal& s = SignalSlot(object);
+  s.who.store(uint64_t(t ? t->thread_id() : 0) << 32 | Caller(chain), std::memory_order_relaxed);
+  s.object.store(uintptr_t(object), std::memory_order_release);
+}
+
+uint64_t LastSignal(const void* object) {
+  if (!object)
+    return 0;
+  Signal& s = SignalSlot(object);
+  if (s.object.load(std::memory_order_acquire) != uintptr_t(object))
+    return 0;
+  return s.who.load(std::memory_order_relaxed);
 }
 
 void Report(int64_t now) {  // g_mutex held
@@ -953,36 +1020,48 @@ void Report(int64_t now) {  // g_mutex held
   REXKRNL_INFO("[waits] {:.1f} s: {} chains ({} not kept: the table was full); by thread and caller, ms of wall time a second:",
                s, g_used, g_dropped);
   static const char* kKinds[] = {"single", "multiple", "Ke single", "Ke multiple", "signal+wait"};
-  for (size_t i = 0; i < g_used && i < 24; ++i) {
+  for (size_t i = 0; i < g_used && i < 32; ++i) {
     const Entry& e = *order[i];
-    REXKRNL_INFO("[waits]   {:7.1f} ms/s {:6.0f}/s  id {} entry {:08X} | {} | lr {:08X} <- {:08X} <- {:08X} <- {:08X} <- {:08X}",
+    REXKRNL_INFO("[waits]   {:7.1f} ms/s {:6.0f}/s  id {} entry {:08X} | {} | lr {:08X} <- {:08X} <- {:08X} <- {:08X} <- {:08X}"
+                 " | woken by id {} at {:08X}",
                  double(e.ns) / 1e6 / s, double(e.count) / s, e.thread_id, e.entry, kKinds[e.kind], e.lr, e.chain[0],
-                 e.chain[1], e.chain[2], e.chain[3]);
+                 e.chain[1], e.chain[2], e.chain[3], e.sig_id, e.sig_caller);
   }
   g_used = 0;
+  g_index.fill(0);
   g_dropped = 0;
   g_last_ns = now;
 }
 
-void Add(uint32_t kind, int64_t from) {
+void Add(uint32_t kind, int64_t from, const void* object) {
   const int64_t now = NowNs();
-  XThread* t = XThread::GetCurrentThread();
-  PPCContext* ctx = current_ppc_context();
+  PPCContext* ctx = GuestContext();
+  XThread* t = ctx ? XThread::GetCurrentThread() : nullptr;
   uint32_t chain[kDepth] = {};
   Chain(chain);
   const uint32_t id = t ? t->thread_id() : 0, lr = ctx ? uint32_t(ctx->lr) : 0;
+  const uint64_t who = LastSignal(object);
+  const uint32_t sig_id = uint32_t(who >> 32), sig_caller = uint32_t(who);
+  uint64_t h = (uint64_t(id) << 40 ^ uint64_t(kind) << 32 ^ lr ^ uint64_t(sig_id) << 48 ^ sig_caller) * 0x9E3779B97F4A7C15ull;
+  for (uint32_t c : chain)
+    h = (h ^ c) * 0x9E3779B97F4A7C15ull;
   std::lock_guard lock(g_mutex);
   if (g_last_ns == 0)
     g_last_ns = now;
   Entry* e = nullptr;
-  for (size_t i = 0; i < g_used && !e; ++i) {
-    Entry& c = g_table[i];
-    if (c.thread_id == id && c.kind == kind && c.lr == lr && std::equal(chain, chain + kDepth, c.chain))
+  size_t k = size_t(h >> 51) & (g_index.size() - 1);
+  for (; g_index[k]; k = (k + 1) & (g_index.size() - 1)) {
+    Entry& c = g_table[g_index[k] - 1];
+    if (c.thread_id == id && c.kind == kind && c.lr == lr && c.sig_id == sig_id && c.sig_caller == sig_caller &&
+        std::equal(chain, chain + kDepth, c.chain)) {
       e = &c;
+      break;
+    }
   }
   if (!e && g_used < kSlots) {
     e = &g_table[g_used++];
-    *e = Entry{id, kind, lr, {chain[0], chain[1], chain[2], chain[3]}, 0, 0, EntryOf(t)};
+    *e = Entry{id, kind, lr, {chain[0], chain[1], chain[2], chain[3]}, 0, 0, EntryOf(t), sig_id, sig_caller};
+    g_index[k] = uint16_t(g_used);
   }
   if (e) {
     e->ns += uint64_t(now - from);
@@ -998,10 +1077,11 @@ void Add(uint32_t kind, int64_t from) {
 struct Scope {
   uint32_t kind;
   int64_t from;
+  const void* object = nullptr;  // U27: the object that ended the wait, when the caller knows it
   explicit Scope(uint32_t k) : kind(k), from(On() ? NowNs() : 0) {}
   ~Scope() {
     if (from)
-      Add(kind, from);
+      Add(kind, from, object);
   }
 };
 }  // namespace wait_census
@@ -1018,6 +1098,8 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
     if (alertable && result == X_STATUS_USER_APC) {
       XThread::GetCurrentThread()->DeliverAPCs();
     }
+    if (result == X_STATUS_SUCCESS)
+      census.object = object.get();
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -1061,6 +1143,8 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
   if (alertable && result == X_STATUS_USER_APC) {
     XThread::GetCurrentThread()->DeliverAPCs();
   }
+  if (result < count)  // STATUS_WAIT_0 + n: the object that ended it (wait-any; wait-all: the first)
+    census.object = objects[result].get();
   return result;
 }
 
@@ -1100,8 +1184,14 @@ u32 NtWaitForMultipleObjectsEx_entry(u32 count, mapped_u32 handles, u32 wait_typ
                                      u32 alertable, mapped_u64 timeout_ptr) {
   wait_census::Scope census(1);
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
-  return xeNtWaitForMultipleObjectsEx(count, handles, wait_type, wait_mode, alertable,
-                                      timeout_ptr ? &timeout : nullptr);
+  const uint32_t result = xeNtWaitForMultipleObjectsEx(count, handles, wait_type, wait_mode, alertable,
+                                                       timeout_ptr ? &timeout : nullptr);
+  object_ref<XObject> ended;
+  if (census.from && result < count) {  // the census only: the object that ended it, looked up again
+    ended = REX_KERNEL_OBJECTS()->LookupObject<XObject>(handles[result]);
+    census.object = ended.get();
+  }
+  return result;
 }
 
 u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 alertable,
