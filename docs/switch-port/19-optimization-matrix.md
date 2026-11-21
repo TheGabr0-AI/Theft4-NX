@@ -463,3 +463,6 @@ fps: in auto (13,5) e in filmato (26) la distanza è minore.
 U24 (doc 22 §9.3, misurato sulla console, U23 tappa 3): il mixer resta il primo thread (68 % di un core), poi RAGE Audio
 (48 %, quattro funzioni da 600-1000 istruzioni), main (53 %, sparso), RenderThread (48 %, `CaptureDelta` 14 %) e render
 thread di Renut (62 %, falsato dal renderer rotto). Candidate audio con la quota misurata: doc 22 §9.4 (24 voci).
+
+U25 (doc 22 §10): misurato U24 sulla console, strada: CPU 70 ms a fotogramma, GPU 48 ms. Dopo la CPU la GPU: con la CPU a
+48 ms si arriverebbe a ~21 fps. Le 30 opportunità audio con lo stato sono in doc 22 §10.3; la CPU non audio in §10.4.

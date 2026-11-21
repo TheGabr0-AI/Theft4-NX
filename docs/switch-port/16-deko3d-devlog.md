@@ -4707,3 +4707,11 @@ line will. No GPU change: the glitches are not explained by U20's data (doc 22 �
   resampler 12,4 %, reverb 11,9 %, filtro voce 11,7 %), RAGE Audio al 48 % di un core in 4 funzioni (doc 22 §9.3-9.4).
 - `gta4_anx_voice_fast` (non bit-esatto, spento, preset `VoiceFast`), campionatore di stack a caldo (preset `Profile`).
 - C: da 2,6 a 39,2 GB liberi: 96 cartelle di run vecchie spostate su D: con verifica SHA-256.
+
+### U25 (2026-11-21)
+
+- U24 sulla console: renderer corretto, 14,1-14,2 fps in strada; la GPU impiega 48 ms a fotogramma (i 30 fps chiedono
+  anche ~30 % di GPU in meno). A/B: filtro voce veloce −2 %, modo FPCR audio −4 % del mixer; entrambi ora di default.
+- Nativi e ottimizzazioni CPU: `82896E28` (slot RAGE, sul posto), spinlock guest senza controllo del contesto, contatori
+  del censimento senza atomiche, gather del resampler a un load, divisione single nel limiter. Porte della base 236-249.
+- Sistema anti-regressione `tools/regress` (doc `regression.md`): avrebbe fermato U23 prima della console (prova fatta).

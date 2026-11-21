@@ -627,3 +627,124 @@ filtro voce veloce), FPCRaudio (il modo FPCR, mai misurato perché U23 non ha es
 esatto spento); tappa 2, il profilo per funzione con il renderer giusto e il costo del campionatore a 2 ms; tappa 3, il
 draw log dei difetti che lampeggiano. Non testato: la catena veloce nel gioco sul PC (solo test host), le NRO non girano
 sul PC.
+
+## 10. U25 (2026-11-21): più riscritture, sistema anti-regressione
+
+### 10.1 La prova U24 sulla console [SW: misurato]
+
+Renderer corretto (confermato dal giocatore: la correzione `sasrt_renut_depth_restore = true` funziona; glitch "quasi del
+tutto spariti", forse le finestre lontane: da ricontrollare nella missione con Roman). Tutte e tre le tappe complete,
+preset riconosciuti (righe `[bench] t4_preset`), segmenti interi (30,1-30,2 s e 45,2 s), audio 100 % in ogni segmento.
+
+| tappa 1, strada (stesso punto) | fps | mixer ms/blocco | CPU mixer | CPU RAGE |
+|---|---|---|---|---|
+| CPU+audio (U24 default) | 14,13 / 13,46 | 3,07 / 3,08 | 57,5 / 57,8 | 41,2 / 42,0 |
+| VoiceFast | 14,18 / 13,90 | 3,00 / 3,02 | 56,3 / 56,6 | 42,6 / 41,8 |
+| FPCRaudio | 14,22 / 13,86 | 2,97 / 2,92 | 55,6 / 54,7 | 41,6 / 42,5 |
+| U22audio (filtro voce nativo spento) | 13,83 / 12,67 | 3,23 / 3,53 | 60,6 / 66,2 | 43,5 / 47,3 |
+
+Differenze appaiate (`tools/regress/bench_compare.py`): VoiceFast +0,24 fps, −0,06 ms; FPCRaudio +0,24 fps, −0,13 ms;
+U22audio −0,55 fps, +0,30 ms. Gli fps scendono nella sessione (CPU+audio 14,13 → 13,46): solo il confronto appaiato vale.
+Tappa 2: il campionatore a 2 ms non ha un costo distinguibile dalla deriva (Profile 13,77 / 13,52 contro 14,43 / 13,43).
+
+**GPU: 47,6-48,7 ms a fotogramma in strada** (somma degli intervalli delle command list, `video.cpp` `CollectGpuTime`:
+le attese della CPU escluse). Con la CPU infinita la strada farebbe ~21 fps: **i 30 fps richiedono anche ~30 % di GPU in
+meno**. La CPU (70 ms a fotogramma, core 0-2 al 92-96 %) resta il limite di oggi; la GPU sarà il prossimo.
+
+Confronto con U22/U23: U22 a piedi 10,2-11,4 fps (altra configurazione, nativi in parte spenti), U23 non confrontabile
+(renderer rotto, scena trasparente = meno lavoro GPU). U24 14,1-14,2 nella stessa strada è il nuovo riferimento.
+
+### 10.2 Profilo aggiornato (U24 tappa 2, 4.097 campioni a 2 ms) [SW]
+
+| thread (% di un core) | prime funzioni (quota del thread) |
+|---|---|
+| Mixer (61) | router `8216D7E0` 31,7, reverb 13,9, resampler (`82185E38`) 12,1, `82178398` 6,5, filtro voce 6,8, limiter 4,0, spinlock 4,0, `821686F8` 2,2 |
+| Main (53) | sparso: `828D9E50` 3,8, `82430508` 2,0 |
+| TaskWkr (3 × ~17) | GJK `8294E390` 25,8, `82954120` 7,0, `82221530` 6,9 |
+| RAGE Audio (43) | `828A0A38` 20,9, `8289F7A8` 13,0, `82896E28` 10,9, `828AA448` 10,5, `8289C980` 5,7 |
+| renut render (51) | `FastDrawLocked` 17,0, `WholeGeometryTry` 8,2, `PushFloatConstants` 5,3 |
+| T4 Render (40) | `CaptureDelta` 9,8, `Push` 3,7 |
+
+Su `msr fpcr` (cambi di modo flush): mixer ~7 %, RAGE 8,7 %, main e task worker ~3,5 %, render 1,4 %.
+
+### 10.3 Opportunità audio (30) e loro stato [analisi da profilo SW; stime marcate]
+
+| # | dove | quota misurata | intervento | stato |
+|---|---|---|---|---|
+| 1 | contatori del censimento audio | ~6 % del mixer (ldxr/stxr) | load/store relaxed | **fatto U25** (esatto per l'audio) |
+| 2 | spinlock/IRQL guest | ~6 % del mixer | via rapida nei `_raw` | **fatto U25** (esatto) |
+| 3 | resampler, gather | ~8 % del mixer | un load da 4 byte a corsia | **fatto U25** (identico a U22, 400 chiamate) |
+| 4 | limiter, divisione double | 18 dei 26 campioni del limiter | divisione single | **fatto U25** (0 differenze su 10 M coppie e nella verifica PC) |
+| 5 | `82896E28`, slot RAGE | 10,9 % di RAGE | nativo sul posto con uno slot | **fatto U25** (verifica PC: 1 su 970.584, entro il rumore) |
+| 6 | modo FPCR audio | mixer −4 %, RAGE −8,7 % stimato | `gta4_fpcr_one_mode = 2` | **default U25** (misurato U24) |
+| 7 | filtro voce, catena | mixer −2 % | `gta4_anx_voice_fast` | **default U25** (misurato U24; precisione = originale contro doppia) |
+| 8 | modo FPCR ovunque | ~4 % di un core stimato | `gta4_fpcr_one_mode = 3` | **A/B U25** (preset U25cpu/U25all) |
+| 9 | reverb, blocco comb | 13,9 % del mixer | 4 fmul + 3 faddp, tbl unico, comb srotolati | proposta (stima 4-6 % mixer, bit-esatto, 1-2 giorni) |
+| 10 | router, ciclo delle rotte | 31,7 % del mixer | nativo del ciclo (rampa, floor, mix) | proposta (stima 4-7 %, 2-4 giorni) |
+| 11 | memset `8298EB40` | in `821686F8` 2,2 % | nativo memset + una card | proposta (1,5-2 %) |
+| 12 | memset VMX `829A1260` | nel router | idem | proposta |
+| 13 | resampler generico `8217D0D8` | 2,2 % del mixer | nativo col kernel | proposta (1,5-2 %) |
+| 14 | resampler passo 2^32 | ? | via senza interpolazione | da contare (censimento) |
+| 15 | `RowSilent` via stack | minore | NEON `umaxv` | proposta |
+| 16 | flag del modo FPCR in `PPCContext` | 0,3-0,5 % | niente TLS a ogni cambio | proposta |
+| 17 | `82178398` (voce sorgente) | 6,5 % | prefetch della voce seguente | proposta (1-2 %, incerto) |
+| 18 | `8289F7A8` mandate riverbero | 13,0 % di RAGE | nativo, ciclo 4 altoparlanti NEON | proposta (stima 9-10 % RAGE) |
+| 19 | `828A0A38` parametri 3D | 20,9 % di RAGE | nativo a pezzi (panning, clamp, 82896058) | proposta (stima 14 %, grande) |
+| 20 | `828AA448` slot hardware | 10,5 % di RAGE | puntatori calcolati una volta | proposta (stima 4-5 %) |
+| 21 | `8289C980`, `828AB1B8`, `828A69C0` | 13,4 % di RAGE | prefetch nei cicli dei suoni | proposta (1-3 %) |
+| 22 | `utf8_to_utf16` nel thread RAGE | 1,3 % | conversione da memorizzare | da capire |
+| 23 | XMA `malloc`/`free` | 13 % del decoder | buffer in pool | proposta (codice host) |
+| 24 | XMA `memmove`/`memset` | 22 % del decoder | scrivere nel buffer finale | proposta |
+| 25 | `821737C0` dispatch effetti | 1,4 % | – | non conviene |
+| 26 | 5 canali → stereo | – | – | scartata: i 5 sono slot d'ascolto, il gioco piega già a stereo |
+| 27 | riverbero a metà frequenza | – | – | scartata (udibile) |
+| 28 | byte-swap della destinazione | ~5,7 % mixer (ciclo NEON) | – | non conviene (legato alla memoria) |
+| 29 | GTA Audio Update | 4 % di un core | – | non prioritaria |
+| 30 | `828C5A58` limiter `fsel`/`fcvt` intorno | resto del limiter | single | proposta (dopo #4) |
+
+### 10.4 CPU non audio [analisi; nessuna riscrittura in U25 oltre al modo FPCR]
+
+GJK (`8294E390`, ~13 % di un core nei task worker: bound con vertici int16, ciclo spigoli): nativo esatto di `8290CEA8`
+(funzione supporto, stima 2,2 % di un core, 1-2 giorni) primo passo; il GJK intero 6-8 % (1-2 settimane). `CaptureDelta`
+(~4,5 % di un core sul RenderThread del gioco): spostare il confronto su renut render (core 3) con `DeltasVerifyOn`.
+`823E61F0` (budget dei pesi d'animazione): nativo float esatto ~1 %. Gli altri (82954120, 82950DC0, 828D9E50,
+8285D2A0) sono piatti o legati a cache miss.
+
+### 10.5 Sistema anti-regressione [implementato e provato]
+
+`docs/switch-port/regression.md`. `tools/regress/run_all.py`: test host, `diff_bench` (kernel esatti e con limite, con
+canary contro gli sconfinamenti), `config_check` (default effettivi a qualunque revisione, chiavi richieste, preset),
+`renderer_log_check` (righe del renderer contro un log di riferimento), `bench_compare` (CSV della console, appaiati),
+`bisect_host.py` (bisect in un worktree separato). Provato sui casi reali: `config_check --rev 7208d94` e la bisezione
+trovano il commit U23 della regressione; `renderer_log_check` boccia U23 contro U22 e U24 e promuove U24. Ha già trovato
+un problema in U25: il limite della catena veloce del filtro voce (mezzo passo a 16 bit contro l'originale) non valeva
+con un passa-alto a 96 Hz (8,3e-5); contro la doppia precisione le due forme hanno lo stesso errore (96 Hz: 2,27e-5
+entrambe), quindi il contratto è ora "non peggiore dell'originale" (`TestVoiceFastAccuracy`) e il limite contro
+l'originale 2,5e-4. Esito su U25: **PASS 9/9**.
+
+### 10.6 Base e altri progetti
+
+Porte 236-241 (`bb677227`) integrate (merge pulito, 10 file): censimenti compilati via nella build Switch, una lettura per
+draw, `noclone`, chiave NaN letta fuori dai cicli, compilazioni urgenti senza pausa. Run PC: 8 ripristini della
+profondità come U24, nessun nuovo tipo di errore. Porte 242-249 (`478e99ed`, uscite il 21/11 notte) integrate anche
+loro (merge pulito, 12 file): statiche senza guardia di thread, la parola A/B come int semplice, i conteggi per draw del
+rapporto spenti solo con il log spento (`banjo_renut_draw_counts`, acceso), le risposte di `On()` come byte, i salti di
+`FillTextures` (A/B 170) e di `PrefetchShaderBehind` (A/B 171), `TextureFetch::FromGuest` in NEON, `banjo_renut_ring_spin_us`
+(esperimento, 0). `config_check`: nessun default cambiato, due cvar nuove. Il render thread di Renut sta sul core 1, uno
+dei tre saturi. blur-nx, Liberty, LibertyFlux: nessun commit nuovo; LibertyRecompAndroid: nessuno dopo il 27/10.
+
+### 10.7 Pacchetto U25 e prova
+
+`out/console-runs/u25` (`tools/ultimate/run_packages/u25/`): `COPY_TO_SD` (una sola NRO), `TAPPA-1-strada`,
+`TAPPA-2-profilo`, `LEGGIMI-U25.txt`, ELF e mappa. NRO `319bf9c154f7+u25`, 69.953.733 byte, SHA-256
+`d15de966c93669da4f7593aabc7d8e0d724ebd9ec2b48940297c255b7cac995b`, NACP `0.7.0-u25`; manifesto
+`ultimate-manifests/switch-u25.json`. Controllato nell'ELF: `sasrt_renut_depth_restore = true`, `gta4_anx_voice_fast = true`,
+`gta4_fpcr_one_mode = 2`, `gta4_hand_rage_slots`, i preset U24base/U25all. `config_check` sui toml delle tappe: PASS.
+Prima della build: `run_all` PASS 9/9; run PC (180 s) con le verifiche del nativo RAGE e del limiter accese; run PC di
+riferimento con `renderer_log_check` contro U24: PASS.
+
+Tappa 1 (strada, stesso punto di U24): U24base / U25audio / U25cpu / U25all due volte. Si leggono: U25audio contro
+U24base (i due default nuovi, compilati in tutti i preset: porte 236-249, spinlock, contatori, resampler, limiter, nativo
+RAGE, quindi U24base NON è la build U24: misura solo le due chiavi), U25cpu e U25all (il modo FPCR in tutti i thread, non
+esatto per i denormali scalari: guardare la fisica). Il guadagno di ciò che è compilato si legge contro U24 (stessa strada,
+14,1-14,2 fps, mixer 3,07 ms). Tappa 2: profilo a 2 ms e GPU per tipo di lavoro (`renut_gpu_profile = 10`).

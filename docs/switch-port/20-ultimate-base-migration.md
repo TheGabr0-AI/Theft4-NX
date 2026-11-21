@@ -2307,3 +2307,7 @@ Verifica: build PC e Switch, avvio PC e gioco con le prove di doc 22 §8.6.
   renderer di GTA IV sulla console: le chiavi che la base spegne "per regola" vanno riaccese nel toml del gioco se il gioco
   le usa. Il controllo: le righe dei percorsi del renderer nel log PC prima e dopo il merge. Porte 236-241 (`bb677227`,
   render thread): categoria 2, rimandate a U25 per non mescolarle alla correzione del renderer.
+- **U25 (2026-11-21, doc 22 §10.6).** Porte 236-241 (`bb677227`) e 242-249 (`478e99ed`) integrate con
+  `ult_port_sync.py`, entrambe senza conflitti; controllate con `tools/regress` (config_check: nessun default cambiato;
+  renderer_log_check sul PC contro U24: PASS). Da ora ogni merge passa da `config_check.py diff` e da una run PC con
+  `renderer_log_check.py` prima della build Switch.

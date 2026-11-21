@@ -275,3 +275,7 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Prima di consegnare una NRO dopo un merge della base**: confrontare con la build precedente le righe del renderer che
   dicono quali percorsi lavorano (`EDRAM depth restore`, `depth hand-over`, `colour hand-over`) anche sul log PC. In U23
   il PC mostrava già 0 ripristini contro 12 di U22.
+- **Dalla U25: prima di ogni build Switch, `D:\Python\python.exe tools\regress\run_all.py` deve dare PASS**, e dopo
+  ogni merge della base `tools\regress\config_check.py diff --from <prima> --to WORKTREE` va letto (ogni default
+  cambiato). Dopo ogni prova sulla console: `bench_compare.py` sui CSV (deltas appaiati: gli fps scendono nella sessione)
+  e `renderer_log_check.py` contro l'ultima run buona. Il campionatore a 2 ms non ha un costo misurabile (U24 tappa 2).
