@@ -466,3 +466,13 @@ thread di Renut (62 %, falsato dal renderer rotto). Candidate audio con la quota
 
 U25 (doc 22 §10): misurato U24 sulla console, strada: CPU 70 ms a fotogramma, GPU 48 ms. Dopo la CPU la GPU: con la CPU a
 48 ms si arriverebbe a ~21 fps. Le 30 opportunità audio con lo stato sono in doc 22 §10.3; la CPU non audio in §10.4.
+
+## 15. U27-U28 (2026-11-21 / 23): priorità dei worker respinte, LTO in prova
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| Worker task e animazioni alla priorità del main (0x3A) | `t4_prio_task_workers`, `t4_prio_anim_workers` (preset U27jobs, U27anim) | **respinta** (default −1 = 0x3B) | SW U27 appaiato: +0,81 ms di frame, p95 +2,31; attesa del main sui worker 18,0 → 13,5 ms ma tempo perso in attesa di un core | doc 22 §13.2 |
+| LTO di gioco, app, renderer, SDK | `build_switch.bat lto` (`BANJO_SWITCH_LTO=ON`, 1 job LTRANS) | **in prova** U28 (NRO B) | da misurare: A/B di due NRO dello stesso commit, avvii A, B, A | doc 22 §13.4 |
+| PGO dalla console | `BANJO_PGO=generate` / `use`, `pgo-inplace/` | dopo la LTO (U29) | — | sessione con NRO strumentata |
+| Salto delle resolve invariate (flickering?) | `banjo_renut_resolve_skip` (preset U28resolve = spento) | diagnosi U28 | costo GPU e flickering nel segmento centrale | doc 22 §13.5 |
+| Voci sul DSP (audren) | `tools/dsp_probe` | prototipo separato | in tempo reale fino a 128 voci (PCM16 ricampionato + biquad), 192-256 no | XAudio (riverbero, submix) non va sull'ADSP |

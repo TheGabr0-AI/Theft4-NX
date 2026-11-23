@@ -4724,3 +4724,9 @@ is under ~50 ms. U27 changes no renderer default. GPU candidates for then, by ex
 2,066 draws at ~3.7 us: front-end bound, the per-draw constant and state updates first), the resolves (6.0 + 1.9 ms),
 the two full-screen passes (4.7 ms). Flicker: A/B 170's texture-slot shortcut is equivalent to the full check
 (every bucket write bumps `g_texture_bind_gen`) and changed nothing measurable in U26 stage 3; not the cause shown.
+
+**U28 (2026-11-23, doc 22 §13).** U27 on the console: GPU 48.1-48.6 ms a frame against a 65-70 ms frame; no renderer
+change in U28's performance path. The CPU is the limit as a sum (cores 0-2 at 90-96 %, ~3.2 cores of thread time),
+so U28 builds the same commit with LTO (`build_switch.bat lto`, `app/out/switch-lto`) for an A/B of two NROs. The
+flicker candidate `banjo_renut_resolve_skip` gets its own segment (preset U28resolve, off alone) in the same test,
+between two U25audio segments of each launch; its GPU cost and the user's notes decide whether it stays on.

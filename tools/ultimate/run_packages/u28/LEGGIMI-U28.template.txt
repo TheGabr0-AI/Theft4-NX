@@ -1,0 +1,60 @@
+Theft4-NX U28 - prova sulla console (3 avvii da circa 5 minuti, circa 17 minuti in tutto). Nessun menu, nessun grafico.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 13 (U28).
+
+Cosa misura: (1) se la stessa versione del gioco compilata con l'ottimizzazione al link (LTO) fa piu' fps. Le due NRO
+sono dello STESSO commit e differiscono solo per la compilazione; si avviano nell'ordine A, B, A cosi' la deriva della
+sessione si vede e si toglie. (2) Il flickering: in ogni avvio il secondo segmento (vedi orari sotto) spegne da solo
+il salto delle resolve invariate (banjo_renut_resolve_skip), l'unica cosa che cambia in quel segmento.
+Le priorita' dei worker di U27 restano spente: sulla console non hanno dato guadagno.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u28
+NRO A:  theft4-ultimate.nro      versione 0.7.0-u28     {BYTES_U28} byte, SHA-256 {SHA_U28}
+        build {STAMP_U28} (everyday, -O3)
+NRO B:  theft4-ultimate-lto.nro  versione 0.7.0-u28lto  {BYTES_U28LTO} byte, SHA-256 {SHA_U28LTO}
+        build {STAMP_U28LTO} (LTO)
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Stessa modalita' (dock o portatile) di U27.
+La console NON va piu' in sospensione da sola durante la prova (U28 la blocca finche' la prova gira).
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, se c'e' una cartella  logs  rinominala in  logs-U27-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ ogni NRO di Theft4 che non sia in theft4-ultimate.
+ 3. Copia TUTTO il contenuto di  ...\u28\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    sovrascrivendo (sostituisce la NRO U27 e il gta4.toml). NON copiare e NON cancellare deko3d_shaders.bin,
+    pipeline_list.bin o la cartella renut (i salvataggi).
+    In theft4-ultimate devono esserci ora DUE NRO: theft4-ultimate.nro e theft4-ultimate-lto.nro.
+ 4. In hbmenu compaiono due "Theft4 Ultimate". Selezionali (senza avviarli) e guarda la VERSIONE in basso:
+    A = 0.7.0-u28   B = 0.7.0-u28lto .
+
+Durante la prova NON aprire il menu del gioco. Cronometro: "da quando premi A su Theft4 Ultimate in hbmenu".
+
+===================================================================================================================
+OGNI AVVIO (uguale per i tre)
+===================================================================================================================
+ 1. Avvia la NRO dell'avvio, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella STESSA strada di U24-U27
+    entro 2:30.
+ 2. Da 2:30 a 5:10 resta fermo sul marciapiede, telecamera ferma, stessa inquadratura delle altre volte.
+    Flickering (finestre, insegne, auto, ombre): guarda se CAMBIA tra
+        2:40-3:25 (normale)   3:30-4:15 (resolve sempre rifatte)   4:20-5:05 (normale)
+    e annota cosa vedi in ciascuno dei tre tratti. Se l'audio gracchia o si interrompe, annota il minuto.
+ 3. A 5:20 chiudi (HOME, X). Non serve togliere la SD tra un avvio e l'altro: i log si accumulano e ogni riga
+    dice da quale NRO viene.
+
+    AVVIO 1:  NRO A (0.7.0-u28)
+    AVVIO 2:  NRO B (0.7.0-u28lto)
+    AVVIO 3:  NRO A (0.7.0-u28)
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u28\ .
+ - Per giocare: copia  ...\u28\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml  (impostazioni di
+   sempre, log a "warn"). Per giocare usa la NRO A finche' non ti dico che B e' migliore.
+ - Scrivimi le note: fps percepiti nei tre avvii, flickering nei tre tratti di ogni avvio, audio. I log li leggo io.
+
+SE QUALCOSA VA STORTO
+ - La NRO B si chiude o si blocca: chiudi (HOME, X), annota il minuto, fai comunque l'avvio 3 con la NRO A, poi
+   copia i log come sopra.
+ - Grafica rotta (scena trasparente, nera, a pezzi): copia i log, fermati e scrivimi.
+ - Per tornare a U27: out\console-runs\u27\COPY_TO_SD\switch\theft4-ultimate\ (stesso comportamento, priorita' spente).

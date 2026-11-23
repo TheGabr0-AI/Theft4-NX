@@ -1104,3 +1104,178 @@ cambiato. I numeri U27 arriveranno dalla tappa 1 U27.
 - Prova (~18 minuti): tappa 1 A/B appaiato nella strada di riferimento, nessuno strumento acceso (U25audio ×3,
   U27jobs ×2, U27anim ×1, 45 s ciascuno da 180 s); tappa 2 censimento; tappa 3 sonda DSP. Criterio: U27jobs almeno
   −10 % di ms/frame contro i segmenti U25audio adiacenti, audio 100 %, p95 non peggiore; altrimenti resta spento.
+
+## 13. U28 (2026-11-23): U27 letta, le priorità dei worker respinte, il frame limitato dalla somma della CPU, la LTO
+
+### 13.1 La prova U27 sulla console [SW, tre tappe lette per intero]
+
+**Tappa 1 (A/B delle priorità), sequenza ricostruita dal log** (`[bench] plan step`, colonna `options`, righe
+`layout at the end ... applied`: le priorità sono state davvero applicate, 0x3A sui worker nei segmenti U27):
+
+| seg | preset | inizio | durata | frame | fps | ms/frame | p95 | p99 | audio | mixer ms/blocco | CPU main / RAGE |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | U25audio (= U26) | 09:16:41 | 45,2 s | 696 | 15,41 | 64,89 | 72,10 | 76,07 | 100 % | 2,73 | 56,2 / 35,9 |
+| 2 | U27jobs | 09:17:32 | 45,2 s | 675 | 14,94 | 66,94 | 75,17 | 80,06 | 100 % | 2,87 | 57,9 / 41,7 |
+| 3 | U25audio | 09:18:24 | 45,2 s | 654 | 14,47 | 69,12 | 75,58 | 79,90 | 100 % | 2,78 | 57,3 / 36,1 |
+| 4 | U27jobs | 09:19:15 | 45,2 s | 658 | 14,56 | 68,70 | 77,12 | 82,20 | 100 % | 2,87 | 58,7 / 42,2 |
+| 5 | U27anim | 09:20:06 | 237,8 s (sospeso) | 499 | 14,32 | 69,81 | 76,68 | 81,39 | 100 % | 2,81 | (diluita) |
+| 6 | U25audio | — | non eseguito | | | | | | | | |
+
+- **La sospensione**: l'ultimo rapporto a 10 s prima del vuoto è delle 09:20:37, il successivo delle 09:24:04 (204 s
+  senza righe; nessuna riga `Switch: ...` di focus: sospensione automatica per inattività, non HOME). I 499 frame del
+  segmento 5 sono tutti prima (499 × 69,81 ms = 34,8 s dall'inizio alle 09:20:06 = 09:20:41) e nessun intervallo
+  contiene il vuoto (max 84,3 ms; il gioco non aveva ancora fatto un frame dopo il risveglio quando il segmento si è
+  chiuso, 0,1 s dopo): **i tempi di frame del segmento 5 valgono**, le percentuali di CPU e core no (medie su 237,8 s;
+  `bench_compare.py` ora le scarta da solo). Blocchi audio 6.536 = 34,9 s a 187,5 al secondo: anche l'audio contava
+  solo da sveglio, 100 % consegnato. Il segmento 6 non è mai partito (il log finisce alle 09:24:06). Segmenti 1-4
+  completi, transizioni corrette (5 s di riscaldamento ciascuna).
+- **Deriva**: U25audio 64,89 → 69,12 ms in due cicli (+6,5 %): solo il confronto appaiato vale.
+- **Confronto appaiato** (`bench_compare.py --baseline U25audio`): U27jobs **+0,81 ms** di frame (−0,42 / +2,05),
+  p95 **+2,31 ms**, p99 +3,15 ms, CPU di RAGE Audio **+5,95 punti**, mixer +0,12 ms a blocco, core 0-2 +1,5-3 punti.
+  U27anim contro il seg 3: +0,69 ms, p95 +1,10 (un solo segmento, nessun U25audio dopo: indicativo).
+- **Audio**: 100 % consegnato in ogni segmento (0 richieste senza dati), anche con i worker a 0x3A. Il costo c'è
+  ma non si sente: RAGE Audio (0x3B, ora dietro ai worker) gira più a lungo.
+
+**Tappa 2 (censimento, strumenti accesi; non è un benchmark)**: U27jobs 67,88 ms, U25audio 71,30 (ordine fisso, la
+deriva della tappa 1 è dello stesso ordine: non è un guadagno). `wait_chains.py`, id 4 = main, finestre dei segmenti:
+
+| attesa del main (ms a frame) | U25audio | U27jobs | chi sveglia |
+|---|---|---|---|
+| join delle animazioni `sub_82729A08` (via `822836C0`) | **8,5** (9,38 ms ad attesa) | **4,2** (6,07) | id 17/18/19 a `827DAD40` |
+| job `8222B800` (`sub_8218C388`) | 5,1 | 4,4 | id 7/8/9 a `827EE5C0` |
+| job `828E4790` (`sub_828E4288`) | 3,0 + 0,9 | 3,2 + 1,3 | id 7/8/9 |
+| totale nelle catene stampate | **18,0** | **13,5** | |
+| RenderThread (id 10) aspetta il main (`82193104`) | 36,1 | 29,9 | id 4 |
+
+- **L'ipotesi meccanica era giusta**: a 0x3A i worker delle animazioni partono subito e il main li aspetta la metà.
+- **Il frame non si accorcia**: CPU del main a frame 38,2 → 37,5 ms, attese −4,5 ms, ma il resto (pronto senza core
+  + attese non stampate) 15,1 → 16,9 ms. Con i worker alla sua priorità il main divide i core 0-2 con loro a turni:
+  il tempo tolto alle attese diventa attesa di un core. Il RenderThread riceve il frame prima (29,9 contro 36,1 ms di
+  attesa) ma il frame dopo parte allo stesso momento.
+
+**Tappa 3 (sonda DSP)**, `dsp_probe.log`:
+
+| voci | update in 10 s | campioni suonati | voci scartate | `audrvUpdate` (media / max µs) | riferimento CPU (µs a frame) | in tempo reale |
+|---|---|---|---|---|---|---|
+| 16 | 2.000 | 0,9988 | 0 | 160 / 652 | 142 | sì |
+| 32 | 2.001 | 0,9990 | 0 | 174 / 667 | 284 | sì |
+| 64 | 2.001 | 0,9992 | 0 | 193 / 697 | 567 | sì |
+| 96 | 2.000 | 0,9988 | 0 | 213 / 821 | 851 | sì |
+| 128 | 2.000 | 0,9990 | 0 | 233 / 909 | 1.135 | sì |
+| 192 | **1.001** | **0,4994** | 0 | 317 / 1.003 | 1.706 | **no** |
+| 256 | **1.001** | **0,4993** | 0 | 345 / 812 | 2.278 | **no** |
+
+- **I rumori**: la sonda suona apposta un tono a 220 Hz (ogni voce a 0,5/N, intonata tra 0,75 e 1,25): le voci
+  partono tutte in fase dal campione 0 subito dopo ogni riga del log (la riga del livello precedente), quindi un
+  breve colpo forte che poi si sparpaglia in un ronzio basso. Il "piccolo rumore a ogni riga" è l'attacco del livello
+  nuovo, voluto (nessuna dissolvenza). Nessun errore: 0 update falliti, 0 voci scartate.
+- **Il beep prolungato** sono i livelli 192 e 256 (gli ultimi 20 s): 1.001 update invece di 2.000 e metà dei campioni,
+  con 0 voci scartate. L'ADSP non finisce un frame di 5 ms con quelle voci (PCM16 a 32 kHz ricampionato + biquad,
+  tutto nel mix finale): ogni `audrenWaitFrame` aspetta due frame, l'uscita è a metà velocità e si sente un ronzio a
+  ~100 Hz. È il **limite di capacità** dell'ADSP per questo tipo di voce, non un guasto, e il contatore `dropped`
+  non lo mostra. Corretto in U28 (circoscritto, solo la sonda): ogni livello dice se è rimasto in tempo reale e
+  i risparmi dei livelli fuori tempo non contano.
+- **Cosa resta valido**: fino a 128 voci l'ADSP fa tutto, al costo di 0,16-0,23 ms di CPU a frame di 5 ms (3,2-4,7 %
+  di un core) contro 0,14-1,14 ms del riferimento CPU della sonda; a 128 voci il risparmio stimato è il 18 % di un
+  core. [stima: il riferimento è il mix semplice della sonda, non il mixer di GTA IV] Il mixer di GTA IV costa 51 %
+  di un core, ma con riverbero, submix e filtri di XAudio che l'ADSP non esegue: resta un prototipo separato, nessuna
+  modifica al percorso audio.
+
+### 13.2 Decisione sulle priorità dei worker [SW: misurato]
+
+**Respinte.** Criterio (−10 % di ms/frame appaiato, audio 100 %, p95 non peggiore): U27jobs +1,2 % di ms/frame, p95
++3,1 %; U27anim +1,0 %, p95 +1,5 %. Nessuno dei due casi 1-2 del piano si avvera; l'audio non peggiora (caso 3 non
+serve). Le chiavi restano nel codice con il default −1 (0x3B, il comportamento di sempre: nessun effetto), come
+strumento di diagnosi; i preset U27jobs / U27anim restano per riprodurre la prova. Nessun default cambiato.
+
+### 13.3 Il collo di bottiglia: la somma della CPU, non una catena [SW: U27 tappa 1, segmento 1]
+
+CPU per thread (% di un core) a 15,4 fps, 64,9 ms a frame:
+
+| gruppo | thread | % di un core | ms a frame |
+|---|---|---|---|
+| frame | main 56,2, Render (guest) 39,3, render di Renut 49,4, task worker 3 × 15 = 45,6, anim worker 13,7 | **204** | 132 |
+| audio (a tempo, non a frame) | mixer 51,2, RAGE Audio 35,9, XMA 9,8, AudioUpd 5,2, Audio Worker 1,6 | **104** | |
+| altro | particelle, path, streamer, guest misc, UI, timer | ~10 | |
+| totale dei thread | | **~320** | |
+| core occupati (sistema incluso) | 0: 94,7, 1: 90,6, 2: 89,7, 3: 80,5 | **355** | |
+
+- Quattro core quasi pieni, i core 0-2 al 90-96 %: il frame è limitato dalla **somma** del lavoro, distribuito su
+  cinque thread di frame che si aspettano a vicenda. Spostare l'attesa (priorità) non toglie lavoro: U27 lo
+  dimostra. U24/U25 (mixer −8 % di un core) ha dato +1 % (nel rumore): il core liberato va in parte a RAGE Audio, che
+  aspetta il mixer cedendo il core (§8.1).
+- **Risposta alle domande del piano**: non è la priorità (U27), non sono i task troppo piccoli (ogni task worker aspetta lavoro ~597
+  volte al secondo, 1,3 ms ad attesa, il 76 % del tempo; il main fa solo ~28 join di job al secondo, 3,5-5 ms l'uno), non è una dipendenza seriale evitabile senza
+  toccare il codice del gioco (il main aspetta il risultato dei job che lancia; farlo lavorare durante l'attesa
+  cambierebbe l'ordine delle sincronizzazioni del gioco: escluso senza una prova di correttezza). È **la CPU totale**:
+  ogni thread di frame deve costare meno.
+- **Leva con il guadagno più largo e senza toccare il comportamento**: il codice ricompilato è compilato a `-O3`
+  **senza LTO e senza PGO** (`BANJO_PGO` vuoto, `BANJO_SWITCH_LTO=OFF` in `app/out/switch/CMakeCache.txt`): mai fatte
+  per Theft4 (doc 19 §8-9: rinviate per la memoria del link). Il profilo piatto (funzione prima al 4,2 %) è proprio
+  il caso in cui conta una compilazione migliore di tutto: sa2-nx ~15 % (LTO+PGO), la guida della base +9,2 % fps su
+  SASRT. [stime di altri progetti]
+
+### 13.4 Intervento U28: la stessa NRO con la LTO [implementato; PC: compilata; Switch: da misurare]
+
+- `tools/ultimate/build_switch.bat lto`: i sorgenti e le opzioni di everyday, cartella `app/out/switch-lto`,
+  `BANJO_SWITCH_LTO=ON` (gioco ricompilato, app, renderer di Renut, plume, runtime dell'SDK e FFmpeg in GIMPLE,
+  ottimizzati insieme al link), un job LTRANS per la memoria del PC (16 GB). Le salvaguardie della base restano
+  (`-ffp-contract=off` e `-fno-strict-aliasing` al link, xxHash senza accessi non allineati, i quattro file SDK fuori
+  LTO, `-mearly-ra=none`). Nessuna differenza di comportamento attesa: stesse opzioni del compilatore sul codice,
+  solo l'ottimizzazione tra file.
+- Build [PC]: commit `8a63529`, compilazione 16 min (856 passi, `-j3`), link 51 min (WPA, poi 502 partizioni
+  LTRANS una alla volta); picco dei compilatori 3,5 GB, minimo 4,0 GB di commit liberi: nessun problema di memoria.
+  Avvisi del link: solo `-Wodr` su quattro enum Vulkan (`VkFormat`, `VkStructureType`, `VkObjectType`, `VkQueryType`:
+  gli header dell'SDK e quelli di plume sono di due versioni). Vulkan non è linkato in questa build deko3d e
+  `-fno-strict-aliasing` è attivo: nessun effetto atteso, da ricordare se un giorno si linka NVK.
+- NRO A `8a635295a6ee+u28` (everyday, -O3): 69.978.309 byte, SHA-256
+  `79f4dd32085ae26bd47a83be8a2d961bfc9a091f5c430e7724283611537d4632`. NRO B `8a635295a6ee+u28lto`: 73.689.285 byte
+  (+5,3 %: più inlining), SHA-256 `d45bd4c20a6b2e873e64698dc991173a3e8387112eda205cf48811aacaf4343b`. Manifesti
+  `ultimate-manifests/switch-u28.json`, `switch-u28lto.json`. `package_switch.py` conosce ora il flavour `lto` e due
+  effetti della LTO: `plume::Deko3DInvalidateZcull` inlinato nei due chiamanti (nessun simbolo proprio) e gli shader
+  statici dell'overlay come `g_overlay_*_deko3d.lto_priv.N` (33 shader host in entrambe; un primo pacchetto ne contava
+  31 per la regex, tenuto in `out/console-runs/u28lto-base-conteggio31`). Il confronto dello stamp accetta l'etichetta
+  (`<commit>+u28`): non serve più `--allow-dirty` per le build etichettate.
+- Atteso [stima]: qualche punto percentuale di CPU su tutti i thread di frame; se arriva al 5-10 % del frame è il
+  primo guadagno reale da U24. Criterio per farne la build di default: −5 % di ms/frame contro la media dei due avvii
+  A (lo stesso segmento dei due), audio 100 %, p95 non peggiore, nessuna differenza visiva. Altrimenti resta un
+  flavour di prova.
+- Il PGO è il passo dopo (U29): serve una NRO strumentata e una sessione sulla console; si fa sulla base che vince
+  questa prova.
+
+### 13.5 Flickering [diagnosi separata nella stessa prova]
+
+`U28resolve` (preset 18) = U25audio con `banjo_renut_resolve_skip` spento, una variabile sola. In ogni avvio della
+prova è il segmento centrale (3:30-4:15 dal lancio), tra due U25audio: l'utente annota il flickering nei tre tratti;
+il log dà il costo (GPU, fps) appaiato. Il percorso prestazionale non cambia (il confronto LTO usa gli stessi segmenti
+nelle due NRO).
+
+### 13.6 Altro implementato in U28 [PC: provato]
+
+- Niente sospensione automatica durante un piano di benchmark (`appletSetMediaPlaybackState(true)` fino a "plan done";
+  riga `[bench] auto-sleep off during the plan`).
+- Due NRO nella stessa cartella: i segmenti si numerano dopo le righe già nel CSV (prima un secondo avvio scriveva
+  sopra `seg_*_001.txt`), ogni riga del CSV ha la colonna `build` (lo stamp), `bench_compare.py` separa le build e
+  confronta le medie per preset.
+- `bench_compare.py`: i segmenti interrotti (tempo reale molto più lungo dei frame) tengono i tempi di frame e
+  perdono CPU e core.
+- PC (clang-cl, build incrementale): due avvii con un piano di un segmento da 10 s nella stessa cartella di log
+  (`out/u28/pc_bench_check.ps1`, `out/u28/pc-bench`): righe 1 e 2 nel CSV, `seg_U28pc_001.txt` e `_002.txt` entrambi
+  presenti, colonna `build` presente (vuota sul PC: solo la build Switch riceve lo stamp; nell'ELF delle due NRO la
+  stringa `8a635295a6ee+u28` / `+u28lto` c'è). Nessun tempo del PC usato come guadagno.
+- `run_all.py`: PASS 8/8. `config_check`: PASS sui due toml U28, 19 nomi di preset coerenti, **0 default effettivi
+  cambiati da U27**; `sasrt_renut_depth_restore` resta attivo.
+
+### 13.7 Tabella di consegna (strada di riferimento, 720p, clock standard)
+
+| run | fps | ms/frame | p95 | p99 | CPU main / core 0-2 | attesa del main sui worker | audio | regressioni |
+|---|---|---|---|---|---|---|---|---|
+| U24 (CPU+audio, default U24) [SW] | 13,46 / 14,13 | 70,8 / 74,3 (da fps) | — | — | core 0-2 92-96 % | — | 100 % | — |
+| U26 (U25audio, tappa 2 a `warn`) [SW] | 13,43 / 13,85 | 72,2 / 74,5 | 77,8-83,0 (tappa) | — | — | 20,5 ms (tappa 1) [SW+diag] | 100 % | — |
+| U27 U25audio [SW] | 14,47-15,41 | 64,9-69,1 | 72,1-75,6 | 76,1-79,9 | 56,2-57,3 % / 89-95 % | 18,0 ms [SW+diag] | 100 % | — |
+| U27 U27jobs [SW] | 14,56-14,94 | +0,81 appaiato | +2,31 | +3,15 | +1,55 punti / +1,5-3 punti | 13,5 ms [SW+diag] | 100 % (RAGE +6 punti) | p95/p99 peggio |
+| U27 U27anim [SW] | 14,32 | +0,69 (1 seg) | +1,10 | +1,49 | (sospeso) | — | 100 % | — |
+| U28 LTO | da misurare | | | | | | | |
+
+U24, U26 e U27 sono sessioni diverse (deriva ±0,4 fps nella stessa sessione, scene di inizio diverse): solo i
+confronti dentro una sessione sono misure.

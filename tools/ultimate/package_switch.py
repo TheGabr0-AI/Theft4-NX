@@ -164,7 +164,7 @@ def main():
     if not stamp:
         fail('the build folder has no THEFT4_BUILD_COMMIT (not configured by tools/ultimate/build_switch.bat)')
     if not a.allow_dirty:
-        if stamp != head:
+        if stamp.split('+')[0] != head:  # U28: "<commit>+<label>" (THEFT4_BUILD_LABEL) is that commit
             fail(f'the build is {stamp}, HEAD is {head}: build again (tools/ultimate/build_switch.bat)')
         if dirty_now:
             fail('ultimate/ or tools/ultimate/ have uncommitted changes: commit, build again, then package')
@@ -174,6 +174,8 @@ def main():
         expect.update({'SASRT_HOT_GUARD_FORMS': 'ON', 'SASRT_HOT_IN_PLACE': 'OFF'})
     elif flavour == 'everyday':
         expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON'})
+    elif flavour == 'lto':  # U28: everyday's options with the link-time optimisation
+        expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON', 'BANJO_SWITCH_LTO': 'ON'})
     else:
         fail(f'unknown flavour {flavour!r}')
     for k, v in expect.items():
@@ -215,7 +217,7 @@ def main():
     if not table:
         fail('no g_shaderCacheEntries (the shader table) in the ELF')
     # static const arrays: internal linkage, so C++ names them _ZL<length>g_<stem>_deko3d (one per including file)
-    host = sorted({m.group(1) for s in syms for m in [re.fullmatch(r'(?:_ZL\d+)?(g_\w+_deko3d)', s)] if m})
+    host = sorted({m.group(1) for s in syms for m in [re.fullmatch(r'(?:_ZL\d+)?(g_\w+_deko3d)(?:\.lto_priv\.\d+)?', s)] if m})
     if 'g_depth_restore_ps_deko3d' not in host:
         fail(f'no deko3d host shader g_depth_restore_ps_deko3d in the ELF ({len(host)} host shaders)')
     # No Vulkan driver: no libvulkan.a object in the link map, and the ICD entry points are the SDK's "not available"
@@ -237,8 +239,10 @@ def main():
         fail('the ELF lacks the build line of the log')
     zcull = 'plume::Deko3DInvalidateZcull' in subprocess.run([nm, '-C', '--defined-only', elf], check=True,
                                                              capture_output=True, text=True).stdout
-    if not zcull:
+    if not zcull and flavour != 'lto':
         fail('plume::Deko3DInvalidateZcull is not in the ELF')
+    if not zcull:  # U28: the LTO inlines it into its two callers (draw.cpp); the sources are everyday's
+        print('  note: plume::Deko3DInvalidateZcull inlined by the LTO (no symbol of its own)')
     gcc_version = subprocess.run([gcc, '--version'], check=True, capture_output=True, text=True).stdout.splitlines()[0]
 
     # --- the cache
