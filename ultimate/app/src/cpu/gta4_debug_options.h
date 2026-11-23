@@ -18,8 +18,9 @@ namespace theft4::debug {
 // stack sampler on (switch_profile_stacks, live since U24): its cost against CPU+audio in the same session.
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
-  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kPresetCount
+  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kPresetCount
 };
+// U28: U28resolve = U25audio with banjo_renut_resolve_skip off (the flicker candidate of doc 22 section 12.6, alone).
 // U27: U27jobs = U25audio (the U26 NRO's defaults) with the task and animation workers at the main thread's 0x3A
 // (t4_prio_task_workers, t4_prio_anim_workers); U27anim = U25audio with the animation workers alone at 0x3A.
 // U25: U24base = CPU+audio as U24 shipped (FPCR mode off, the exact voice chain); U25audio = the NRO's defaults (FPCR

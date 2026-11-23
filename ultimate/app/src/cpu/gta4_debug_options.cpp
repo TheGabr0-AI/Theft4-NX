@@ -22,7 +22,7 @@ const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
-                                       "U27jobs",   "U27anim"};
+                                       "U27jobs",   "U27anim", "U28resolve"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -219,8 +219,9 @@ std::vector<Option> Make() {
   }
   // U27: U25audio plus the joined workers at 0x3A (one variable against U25audio in each).
   for (Option& x : o) {
-    x.preset[kU27Jobs] = x.preset[kU27Anim] = x.preset[kU25Audio];
+    x.preset[kU27Jobs] = x.preset[kU27Anim] = x.preset[kU28Resolve] = x.preset[kU25Audio];
     const std::string_view key = x.key;
+    if (key == "banjo_renut_resolve_skip") x.preset[kU28Resolve] = "false";
     if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers") x.preset[kU27Jobs] = "58";
     if (key == "t4_prio_anim_workers") x.preset[kU27Anim] = "58";
   }

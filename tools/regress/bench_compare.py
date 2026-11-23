@@ -33,7 +33,8 @@ def load(path):
     rows = []
     with open(path, newline="", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
-            row = {"seg": int(r["seg"]), "scene": r["scene"], "preset": r["preset"], "file": str(path)}
+            row = {"seg": int(r["seg"]), "scene": r["scene"], "preset": r["preset"], "file": str(path),
+                   "build": r.get("build") or ""}  # U28: two NROs may share one logs folder
             for m in METRICS:
                 try:
                     row[m] = float(r[m])
@@ -57,7 +58,7 @@ def load(path):
 def sessions(rows):
     out = {}
     for r in rows:
-        out.setdefault((r["file"], r["scene"]), []).append(r)
+        out.setdefault((r["file"], r["scene"], r["build"]), []).append(r)
     return out
 
 
@@ -94,8 +95,8 @@ def report(paths, baseline, ref_path, metrics):
     lines.append("# Benchmark comparison: SWITCH data (console t4_bench.csv)\n")
     lines.append(f"Baseline preset: **{baseline}**. Paired delta: each segment minus the baseline segment of its own "
                  "cycle (the fps drifts down over a session; read the paired column).\n")
-    for (path, scene), rows in sessions(all_rows).items():
-        lines.append(f"## {scene}: {path} ({len(rows)} segments)\n")
+    for (path, scene, build), rows in sessions(all_rows).items():
+        lines.append(f"## {scene}{' [' + build + ']' if build else ''}: {path} ({len(rows)} segments)\n")
         by = {}
         for r in rows:
             by.setdefault(r["preset"], []).append(r)
@@ -130,6 +131,25 @@ def report(paths, baseline, ref_path, metrics):
             if r["audio_pct"] is not None and r["audio_pct"] < AUDIO_MIN:
                 fails.append(f"{scene} segment {r['seg']} ({r['preset']}): audio_pct {r['audio_pct']:.2f} < {AUDIO_MIN}"
                              " (the mixer missed blocks: audible gaps)")
+    # U28: two NROs in one logs folder (A, B, A): each build's preset means against the first build's (launch order).
+    by_scene = {}
+    for r in all_rows:
+        by_scene.setdefault((r["file"], r["scene"]), {}).setdefault(r["build"], []).append(r)
+    for (path, scene), builds in by_scene.items():
+        if len(builds) < 2:
+            continue
+        names = list(builds)
+        lines.append(f"## {scene}: the builds against {names[0]} (preset means; launches differ, so drift is not paired)\n")
+        lines.append("| preset | metric | " + " | ".join(names) + " | " + " | ".join(f"{n} Δ" for n in names[1:]) + " |")
+        lines.append("|---" * (2 + 2 * len(names) - 1) + "|")
+        for p in dict.fromkeys(r["preset"] for r in all_rows if (r["file"], r["scene"]) == (path, scene)):
+            for m in metrics:
+                s = [stats(r[m] for r in builds[n] if r["preset"] == p) for n in names]
+                if not s[0]:
+                    continue
+                lines.append(f"| {p} | {m} | " + " | ".join(fmt(x[0], m) if x else "-" for x in s) + " | "
+                             + " | ".join(signed(x[0] - s[0][0], m) if x else "-" for x in s[1:]) + " |")
+        lines.append("")
     if ref_path:
         ref = load(ref_path)
         lines.append(f"## Against the reference run {ref_path}\n")

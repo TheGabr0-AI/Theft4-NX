@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -29,6 +30,10 @@
 #include "bench_plan.h"
 #include "gta4_debug_options.h"
 #include "gta4_threads.h"
+
+namespace theft4 {
+const char* BuildStamp();  // main.cpp
+}
 
 #if REX_PLATFORM_SWITCH
 #include <switch.h>
@@ -242,22 +247,27 @@ void WriteSegment(const Segment& seg, const Totals& end) {
   std::error_code ec;
   const std::filesystem::path dir = rex::filesystem::GetExecutableFolder() / "logs" / "bench";
   std::filesystem::create_directories(dir, ec);
-  const int index = ++g_written;
   const std::filesystem::path csv = dir / "t4_bench.csv";
   const bool fresh = !std::filesystem::exists(csv, ec);
+  // U28: the numbering goes on from the rows already in the CSV, so a later launch (another NRO in the same folder)
+  // adds its segments instead of writing over seg_*_001.txt.
+  if (g_written == 0 && !fresh)
+    if (std::ifstream in(csv); in)
+      for (std::string line; std::getline(in, line);) g_written += !line.empty() && std::isdigit(static_cast<unsigned char>(line[0]));
+  const int index = ++g_written;
   if (std::ofstream o(csv, std::ios::app); o) {
     if (fresh)
       o << "seg,scene,preset,seconds,frames,fps,ft_mean_ms,ft_p50_ms,ft_p95_ms,ft_p99_ms,ft_max_ms,over50,over100,"
            "low1_fps,gpu_ms,render_ms,draws,core0,core1,core2,core3,audio_pct,mixer_ms_block,cpu_main,cpu_render,"
-           "cpu_mixer,cpu_rage_audio,cpu_streamer,cpu_task_worker,cpu_host_render,cpu_uam,cpu_renut_bg,options\n";
+           "cpu_mixer,cpu_rage_audio,cpu_streamer,cpu_task_worker,cpu_host_render,cpu_uam,cpu_renut_bg,options,build\n";
     o << fmt::format("{},{},{},{:.1f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{:.2f},{},{},{},{},{},{},{},{},{},{},{},{},{},"
-                     "{},{},{},{},{},\"{}\"\n",
+                     "{},{},{},{},{},\"{}\",{}\n",
                      index, seg.scene, seg.preset, secs, f.frames, f.fps, f.mean_ms, f.p50_ms, f.p95_ms, f.p99_ms,
                      f.max_ms, f.over_50ms, f.over_100ms, f.low1_fps, Fmt(gpu, 2), Fmt(render, 2), Fmt(draws, 0),
                      Fmt(core[0]), Fmt(core[1]), Fmt(core[2]), Fmt(core[3]), Fmt(audio, 2), Fmt(mixer_ms, 2),
                      Fmt(role("main")), Fmt(role("render")), Fmt(role("mixer")), Fmt(role("rage_audio")),
                      Fmt(role("streamer")), Fmt(role("task_worker")), Fmt(role("host_render")), Fmt(role("uam")),
-                     Fmt(role("renut_bg")), seg.options);
+                     Fmt(role("renut_bg")), seg.options, theft4::BuildStamp());
   }
   const std::string tag = SceneTag();
   const std::filesystem::path txt = dir / fmt::format("seg_{}{:03d}.txt", tag, index);
