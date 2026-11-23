@@ -190,14 +190,19 @@ int main(void) {
     }
     const double ref_us = TicksToUs(armGetSystemTick() - r0) / frames;
     const double upd_us = calls ? TicksToUs(upd_ticks) / (double)calls : 0.0;
+    // U28: the console's U27 run: at 192 and 256 voices 1001 updates in 10 s and half the samples, 0 drops: the ADSP took
+    // two 5 ms frames for each (audrenWaitFrame waited 10 ms), heard as a buzz. 'dropped' alone does not show it.
+    const double realtime = (double)calls / (secs * 200.0);
     Log("tier %3d voices: %.1f s, %" PRIu64 " updates (%" PRIu64 " failed); audrvUpdate %.1f us mean, %.1f max "
         "(%.2f %% of a core at one a 5 ms frame); DSP dropped %" PRIu64 " voice-frames; played %.4f of the expected "
-        "samples, %d voices > 0.1 s short | CPU reference %.1f us a frame (%.2f %% of a core) -> saved %.2f %% of a core",
+        "samples, %d voices > 0.1 s short | CPU reference %.1f us a frame (%.2f %% of a core) -> saved %.2f %% of a core"
+        " | %s (frames at %.2f of real time)",
         n, secs, calls, fails, upd_us, TicksToUs(upd_max), upd_us / 50.0, drops,
         expected ? (double)played / (double)expected : 0.0, short_voices, ref_us, ref_us / 50.0,
-        (ref_us - upd_us) / 50.0);
+        (ref_us - upd_us) / 50.0, realtime < 0.95 ? "OVER the DSP's 5 ms budget: the saving does not count" : "in time",
+        realtime);
   }
-  Log("done%s. The verdict per tier: the DSP did the work if 'dropped' is 0 and 'played' ~1.0000.",
+  Log("done%s. The verdict per tier: the DSP did the work if 'dropped' is 0, 'played' ~1.0000 and the tier is in time.",
       quit ? " (stopped by +)" : "");
 close:
   audrvClose(&drv);

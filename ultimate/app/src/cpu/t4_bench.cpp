@@ -330,9 +330,16 @@ void PlanTick(uint64_t now) {
       if (!bad.empty())
         REXLOG_WARN("[bench] t4_bench_plan: \"{}\" is not a preset (Baseline, CPU, CPUaudio, GPU, Full): no plan", bad);
       p.phase = p.steps.empty() ? Plan::kDone : Plan::kWaitStart;
-      if (!p.steps.empty())
+      if (!p.steps.empty()) {
         REXLOG_INFO("[bench] plan: {} segments of {} s from {} s after the first frame", p.steps.size(),
                     REXCVAR_GET(t4_bench_auto_seconds), REXCVAR_GET(t4_bench_auto_after_s) > 0 ? REXCVAR_GET(t4_bench_auto_after_s) : 60);
+#if REX_PLATFORM_SWITCH
+        // U28: U27's stage 1 lost its last segments to the console's auto-sleep (an untouched pad). "Media playing"
+        // turns auto-sleep and dimming off until the plan is done.
+        const Result rc = appletSetMediaPlaybackState(true);
+        REXLOG_INFO("[bench] auto-sleep off during the plan: {}", R_SUCCEEDED(rc) ? "yes" : fmt::format("no (0x{:08X})", rc));
+#endif
+      }
       return;
     }
     case Plan::kWaitStart: {
@@ -361,6 +368,9 @@ void PlanTick(uint64_t now) {
       theft4::debug::ApplyPresetLive(StartupPreset());
       REXLOG_INFO("[bench] plan done: {} segments in logs/bench/t4_bench.csv; the keys back to t4_preset's ({})",
                   p.steps.size(), StartupPreset() >= 0 ? theft4::debug::PresetName(StartupPreset()) : "defaults");
+#if REX_PLATFORM_SWITCH
+      appletSetMediaPlaybackState(false);
+#endif
       p.phase = Plan::kDone;
       return;
     case Plan::kDone:

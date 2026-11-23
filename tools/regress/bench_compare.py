@@ -39,6 +39,17 @@ def load(path):
                     row[m] = float(r[m])
                 except (KeyError, ValueError, TypeError):
                     row[m] = None
+            # U28: a segment the console slept through (U27 stage 1 seg 5: 237.8 s, 499 frames = 34.8 s): its frame
+            # times are whole frames, but the CPU and core shares are over the whole wall time: dropped.
+            try:
+                played = float(r["frames"]) * float(r["ft_mean_ms"]) / 1000.0
+                row["interrupted"] = float(r["seconds"]) > 1.15 * played + 2.0
+            except (KeyError, ValueError, TypeError):
+                row["interrupted"] = False
+            if row["interrupted"]:
+                for m in METRICS:
+                    if m.startswith(("cpu_", "core")):
+                        row[m] = None
             rows.append(row)
     return sorted(rows, key=lambda r: r["seg"])
 
@@ -113,6 +124,9 @@ def report(paths, baseline, ref_path, metrics):
         lines.append("Pairs (segment ← its baseline): " + ", ".join(f"{a['seg']} {a['preset']} ← {b['seg']}"
                                                               for a, b in pairs) + "\n")
         for r in rows:
+            if r["interrupted"]:
+                lines.append(f"Segment {r['seg']} ({r['preset']}) was interrupted (the wall time is far longer than its "
+                             "frames: the console slept): its frame times count, its CPU and core shares are left out.\n")
             if r["audio_pct"] is not None and r["audio_pct"] < AUDIO_MIN:
                 fails.append(f"{scene} segment {r['seg']} ({r['preset']}): audio_pct {r['audio_pct']:.2f} < {AUDIO_MIN}"
                              " (the mixer missed blocks: audible gaps)")

@@ -2,8 +2,10 @@
 rem Theft4-NX: the Ultimate Base's Switch NRO for GTA IV (ultimate\tools\build_switch.bat with this project's paths;
 rem docs/switch-port/20, U7). deko3d only: no Vulkan driver linked (REXGLUE_SWITCH_NVK off, the SDK's default), so no
 rem NVK SDK is needed. Usage:
-rem   tools\ultimate\build_switch.bat [everyday|guard] [extra cmake --build args]
+rem   tools\ultimate\build_switch.bat [everyday|guard|lto] [extra cmake --build args]
 rem     everyday  ultimate\app\out\switch: the localized copies in place, no guard forms (the base's Switch default)
+rem     lto       ultimate\app\out\switch-lto: everyday's sources and options with BANJO_SWITCH_LTO (U28; one LTRANS job:
+rem               the link's memory on a 16 GB PC)
 rem     guard     ultimate\app\out\switch-guard: the copies hooked with their guard forms (a guard or verify run,
 rem               ultimate\tools\build_switch_guard.bat's options)
 rem Environment, besides tools\ultimate\env.bat's THEFT4_VS_ROOT / THEFT4_PYTHON (CMake, Ninja and Python from there; the
@@ -27,6 +29,8 @@ if "%FLAVOUR%"=="" set "FLAVOUR=everyday"
 if /i "%FLAVOUR%"=="everyday" (
   shift
 ) else if /i "%FLAVOUR%"=="guard" (
+  shift
+) else if /i "%FLAVOUR%"=="lto" (
   shift
 ) else (
   set "FLAVOUR=everyday"
@@ -66,6 +70,9 @@ for %%F in (
 if /i "%FLAVOUR%"=="guard" (
   set "BUILD_DIR=%ULT%\app\out\switch-guard"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=ON -DSASRT_HOT_IN_PLACE=OFF"
+) else if /i "%FLAVOUR%"=="lto" (
+  set "BUILD_DIR=%ULT%\app\out\switch-lto"
+  set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=1"
 ) else (
   set "BUILD_DIR=%ULT%\app\out\switch"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON"
