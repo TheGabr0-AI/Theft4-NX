@@ -1082,3 +1082,25 @@ cambiato. I numeri U27 arriveranno dalla tappa 1 U27.
   `t4_prio_anim_workers = -1`, 0 default effettivi cambiati; `sasrt_renut_depth_restore` effettivo `true`. I tre toml
   U27: PASS.
 - Build PC (clang-cl) e run: vedi §12.10. Nessun tempo PC usato come guadagno.
+
+### 12.10 Pacchetto U27 e prova
+
+- Build PC (clang-cl) ok. Run PC 180 s con `t4_wait_census`: nessun crash, 17 blocchi `[waits]` con `woken by` (§12.2).
+  Due run precedenti si erano chiusi con 0xC0000005: `current_ppc_context()` su un thread host che segnala un evento,
+  poi il cammino dello stack oltre la cima dello stack del thread (lettura di guest `0x70320000`); entrambi corretti.
+  La stessa build senza censimento: 60 s senza errori. Nessun tempo PC usato come guadagno.
+- Build Switch (gcc, `-j3`, incrementale: 12 passi, `xboxkrnl_threading.cpp`, `gta4_threads.cpp`,
+  `gta4_debug_options.cpp`, `t4_bench.cpp`, `game_menu.cpp` ricompilati): exit 0. Dal commit `7c192dc` senza modifiche
+  (`git diff HEAD` vuoto); `package_switch.py --allow-dirty` solo perché il controllo confronta lo stamp con l'etichetta
+  `+u27` contro HEAD nudo.
+- `out/console-runs/u27` (`tools/ultimate/run_packages/u27/`): NRO `7c192dc2e812+u27`, **69.974.213 byte**, SHA-256
+  `71a55948882521451052161d095b90cb9fa1e8717eb5a477853130cfb78d17b4`, NACP `0.7.0-u27`; manifesto
+  `ultimate-manifests/switch-u27.json`; sonda DSP SHA-256 `01717dd1d5df92eec42e72ef256e151181732576f590d8212ba2ea99631adc92`
+  (252.101 byte). `COPY_TO_SD` (NRO + `gta4.toml` per giocare: default U26, `log_level = "warn"`), `TAPPA-1-ab`,
+  `TAPPA-2-attese`, `TAPPA-3-dsp`, `LEGGIMI-U27.txt`, ELF e mappa, `SHA256SUMS.txt`, `package.json`.
+- Configurazione attiva nella build: tutti i default U26 (nessun default cambiato). Modifiche attive solo nei preset
+  della tappa 1: `U27jobs` = `t4_prio_task_workers = 58`, `t4_prio_anim_workers = 58`; `U27anim` =
+  `t4_prio_anim_workers = 58`. Il censimento con chi sveglia chi solo nella tappa 2.
+- Prova (~18 minuti): tappa 1 A/B appaiato nella strada di riferimento, nessuno strumento acceso (U25audio ×3,
+  U27jobs ×2, U27anim ×1, 45 s ciascuno da 180 s); tappa 2 censimento; tappa 3 sonda DSP. Criterio: U27jobs almeno
+  −10 % di ms/frame contro i segmenti U25audio adiacenti, audio 100 %, p95 non peggiore; altrimenti resta spento.
