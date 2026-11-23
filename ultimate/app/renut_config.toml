@@ -9,6 +9,7 @@ includes = [
 "config/gta4_eu_base_gaps_bulk.toml",
 "config/renut_hooks.toml",
 "overrides.toml",
+"config/register_diet.toml",
 ]
 
 # The base's codegen keys that need no per-game audit (banjo-nx: they change how the C++ is written, not what the
@@ -45,11 +46,9 @@ spin_hint_yield = true
 # this generator before the console: the base's tools/read_before_write.py on code generated with the option.
 non_volatile_as_local = true
 non_volatile_as_local_keep = ["v64-v127"]
-# Not yet: elide_lr_stores and non_argument_as_local need the per-game audits Katamari did (tools/non_argument_audit.py,
-# the setjmp / longjmp addresses by shape, the C runtime's exception helpers). Our 0.9 notes: non_argument_as_local
-# breaks the r12 convention of __savevmx unless the save / restore helpers and the unwind funclets are kept.
-elide_lr_stores = false
-non_argument_as_local = false
+# elide_lr_stores and non_argument_as_local (U29): config/register_diet.toml, with GTA IV's audit and its keep list
+# (dropping its include gives back U28's generated code). Not set here: this table's own keys would win over the
+# include (the includes are read first).
 
 [analysis]
 max_jump_extension = 65536

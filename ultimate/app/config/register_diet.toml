@@ -1,0 +1,40 @@
+# Theft4-NX (U29, 2026-11-23): the register diet's last two codegen keys (docs/switch-port/22-u21-report.md section 14).
+# Included last by renut_config.toml; dropping the include gives back U28's generated code (both keys default off).
+#
+# elide_lr_stores: no `ctx.lr = <return address>;` before each bl / bctrl (164,863 in U28's generated code). Nothing
+#   but a guest stack slot reads the guest LR here: the prologues save it and the epilogues put it back (the C++ return
+#   is the real return), setjmp / longjmp are handled at their call sites, the runtime never runs the guest's exception
+#   dispatch. Host readers of ctx.lr (2026-11-23 grep of app/src and sdk/src): logs, the stack sampler, the stall
+#   watchdog and the wait census's "woken by ... at" caller (diagnostics: with the diet they name a stale caller), the
+#   hand natives that store it where the original stores it (they read the same stale value the original would). The
+#   one hook that compares it (townsfolk.cpp, Banjo's) is not in this build. No lr_keep_returns needed.
+# non_argument_as_local: r0, r2, r11, r12, f0, v32-v63 as C++ locals (U28: ctx.r11 779,799 uses, ctx.f0 115,559,
+#   ctx.r12 82,336, ctx.r0 6,970). tools/non_argument_audit.py on the raw generator output WITHOUT the option
+#   (out/u29/gen_raw, not app/generated: the post-codegen passes respell registers): ENTRY 342 lines (the save /
+#   restore helpers, kept by name in the generator, and 124 functions that read a caller's r11 / r12 / r0 / f0, split
+#   pieces and MSVC funclets), RET 2 (r11 out of sub_8299A290 and sub_8299E918), HANDOVER 0. tools/diet_keep_list.py:
+#   124 ENTRY and 4 RET functions keep those registers in ctx (the list below); the generator hands them over at calls.
+#   Host code that reads these registers (gta4_job_poll.cpp's copy, banjo_xaudio_native.cpp) writes them first.
+# Measured elsewhere on this base (refs/masseffect-nx/docs/optimization-paths.md, console): non_argument_as_local main
+#   thread -2 %; the "diet" (elide_lr_stores with the D-form split and inline fctiwz, which GTA IV already has) -10 %.
+elide_lr_stores = true
+non_argument_as_local = true
+# 124 ENTRY and 4 RET functions (tools/diet_keep_list.py, from tools/non_argument_audit.py).
+non_argument_as_local_keep = [
+    0x8213B688, 0x8213B80C, 0x8213E798, 0x82141C7C, 0x82142934, 0x82197B64, 0x821B8F7C, 0x821CCA50,
+    0x821D1144, 0x821D1D94, 0x821D400C, 0x821D7F68, 0x821D9DBC, 0x821EE938, 0x821FFC4C, 0x821FFCC8,
+    0x8221D824, 0x8222C4EC, 0x822372F8, 0x82241A38, 0x8224F2AC, 0x82260E54, 0x82265BFC, 0x82266EEC,
+    0x82266F74, 0x82272B9C, 0x8229EB8C, 0x822B46BC, 0x822DC6C0, 0x822EFD64, 0x82329A38, 0x82330CA4,
+    0x82345F34, 0x82359A10, 0x82385B18, 0x8238B0C0, 0x823A2078, 0x823C2A00, 0x823D150C, 0x823D4E58,
+    0x823F2D20, 0x82412808, 0x8241E6FC, 0x8246D050, 0x8248FCB4, 0x82490A2C, 0x8249C05C, 0x8249C228,
+    0x824D91E4, 0x824EE2E4, 0x82510510, 0x825123C4, 0x82578414, 0x825929FC, 0x825C4964, 0x825C7A24,
+    0x825E4A54, 0x825EFFDC, 0x825F20E8, 0x826254E0, 0x82658F44, 0x8265A61C, 0x8266C9F0, 0x82675BF4,
+    0x826ABBFC, 0x826ACFE4, 0x826AED88, 0x826B7B08, 0x826CA1A4, 0x826D3068, 0x826D5F1C, 0x826D6EEC,
+    0x826DA024, 0x826E4E90, 0x826E93C8, 0x826E9460, 0x826E9610, 0x826E97D0, 0x826F7C64, 0x82718340,
+    0x827A48DC, 0x82853274, 0x8289EE0C, 0x828A6CE8, 0x828B3910, 0x828CA7F0, 0x828CA930, 0x828CE548,
+    0x828CEE28, 0x828D49B4, 0x829172AC, 0x82937AC8, 0x82937C54, 0x82937DA0, 0x82937E70, 0x8294EFF4,
+    0x82978EF0, 0x82991244, 0x829925A0, 0x829925C0, 0x82992FFC, 0x8299301C, 0x82994168, 0x82999FA8,
+    0x82999FC8, 0x8299A118, 0x8299A264, 0x8299A290, 0x8299A4FC, 0x8299A51C, 0x8299B634, 0x8299B654,
+    0x8299C464, 0x8299C484, 0x8299E858, 0x8299E918, 0x8299EAAC, 0x8299EACC, 0x829A0208, 0x829A0228,
+    0x829A6CDC, 0x829A6D04, 0x829A6FC4, 0x829A6FEC, 0x829A785C, 0x829A787C, 0x82A13384,
+]
