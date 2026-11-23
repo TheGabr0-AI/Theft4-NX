@@ -1279,3 +1279,226 @@ nelle due NRO).
 
 U24, U26 e U27 sono sessioni diverse (deriva ±0,4 fps nella stessa sessione, scene di inizio diverse): solo i
 confronti dentro una sessione sono misure.
+
+## 14. U29 (2026-11-23): U28 letta, la LTO non adottata, la dieta dei registri per tutto il gioco, il nome nel forwarder
+
+Legenda come in §12: **[SW]**, **[SW+diag]**, **[PC]**, **[statico]** (letto negli ELF ARM compilati: dimensioni del
+codice, simboli; un indicatore, non un tempo), **[stima]**, **[codice]**.
+
+### 14.1 La prova U28 sulla console [SW, `out/console-runs/u28`, tre avvii letti per intero]
+
+| avvio | NRO | seg | preset (effettivo) | fps | ms/frame | p50 | p95 | p99 | max | GPU ms | audio | note |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | A `+u28` (-O3) | 1 | U25audio | 13,81 | 72,39 | 72,35 | 77,89 | 82,18 | 88,8 | 49,73 | 100 % | |
+| 1 | A | 2 | U28resolve (= U25audio) | 13,81 | 72,41 | 72,11 | 80,16 | 85,16 | 88,6 | 49,77 | 100 % | resolve skip **non** cambiato |
+| 1 | A | 3 | U25audio | 13,31 | 75,11 | 74,67 | 81,76 | 85,15 | 101,4 | 49,53 | 100 % | deriva +2,7 ms nell'avvio |
+| 2 | B `+u28lto` (LTO) | 4 | U25audio | 14,02 | 71,33 | 71,30 | 77,64 | 81,76 | 86,7 | 49,27 | 100 % | |
+| 2 | B | 5 | U28resolve (= U25audio) | 14,28 | 70,02 | 69,81 | 76,20 | 80,18 | 87,2 | 48,80 | 100 % | |
+| 2 | B | 6 | U25audio | 14,06 | 71,15 | 71,03 | 78,96 | 82,76 | 93,1 | 48,40 | 100 % | |
+| 3 | A | 7 | U25audio | 23,63 | 42,31 | 49,76 | 77,27 | 84,26 | **552,6** | 27,86 | 100 % | **morte e ospedale**: caricamento |
+| 3 | A | 8 | U28resolve (= U25audio) | 15,15 | 65,99 | 65,73 | 74,43 | 81,18 | 89,7 | **42,00** | 100 % | altro luogo |
+| 3 | A | 9 | U25audio | 15,77 | 63,40 | 63,63 | 68,99 | 72,11 | 77,4 | **42,50** | 100 % | altro luogo |
+
+- Mixer 2,52-2,81 ms a blocco, 0 richieste senza dati in tutti i segmenti. Core (sistema incluso) avvii 1-2:
+  0 93,8-95,2 %, 1 89,6-90,9 %, 2 89,5-90,7 %, 3 79,7-81,0 %. CPU per thread (avvio 1 / avvio 2, media): main 53,2 /
+  53,7 %, RenderThread 38,4 / 38,9, renut render 48,5 / 49,6, mixer 51,6 / 49,8, RAGE Audio 37,0 / 34,3, task worker
+  48,6 / 49,8 (somma di tre).
+- **L'avvio 3 non è confrontabile**: nel segmento 7 il giocatore è morto (massimo 552 ms, frame di caricamento e menu,
+  "23,6 fps"); nei segmenti 8-9 il gioco riparte dall'ospedale: GPU 42 contro 49,6 ms, RAGE Audio 21-28 % contro
+  34-38 %, draw ~3.030 contro ~3.200. È un'altra scena: le sue cifre non dicono niente sulla build.
+- **U28resolve non ha mai spento il resolve skip**: `banjo_renut_resolve_skip` è letto una volta all'avvio
+  (`LatchTuning`, chiave `restart` nella tabella delle opzioni), e `ApplyPresetLive` salta le chiavi `restart` senza dirlo.
+  Nei tre avvii la riga delle opzioni di ogni segmento U28resolve dice `banjo_renut_resolve_skip=true*`. I segmenti
+  U28resolve sono quindi U25audio a tutti gli effetti (stessa forbice: 72,41 contro 72,39 ms nell'avvio 1).
+- **Flickering alle ~3:25**: nei log tra 3:20 e 3:35 dal lancio c'è solo la fine del segmento 1 e il layout dei
+  thread riapplicato con gli stessi valori; nessuna opzione del renderer cambia. Il calo del flickering di insegne e
+  finestre non viene dalla prova (§14.4).
+
+### 14.2 La LTO: non adottata [SW]
+
+- Confronto possibile: solo l'avvio 1 (A) contro l'avvio 2 (B), tre segmenti ciascuno (i segmenti U28resolve sono
+  U25audio): A 73,30 ms medi, B 70,83: **−3,4 %**; p95 A 77,9-81,8, B 76,2-79,0 (non peggiore); audio 100 % in entrambe.
+  Per posizione nell'avvio: −1,5 %, −3,3 %, −5,3 %.
+- Criterio fissato in U28: −5 % contro la media dei due avvii A, audio 100 %, p95 non peggiore, nessuna differenza
+  visiva. **Non raggiunto**: −3,4 % contro un solo A, la parentesi A-B-A è rotta (avvio 3 in un altro luogo), la
+  deriva dentro un avvio (+2,7 ms in A) è della stessa grandezza. La percezione dell'utente (B "peggiore") non è
+  confermata dai numeri, che danno B leggermente più veloce: non decide nessuna delle due.
+- Decisione: **-O3 resta il riferimento**; la LTO resta un flavour (`build_switch.bat lto`) e non entra nella prova
+  U29. Il PGO non si fa finché una base LTO non vince sulla console.
+- Perché la LTO dà poco qui [codice]: ~99 % del codice è il gioco generato, 159 unità di traduzione grandi;
+  `post_codegen.py` (`inline_leaves`) copia già le foglie piccole nei file che le chiamano (21.252 chiamate tra file
+  vanno a 8.293 copie inline), cioè il guadagno tipico della LTO (inlining tra file) è già preso; le 502 partizioni
+  LTRANS limitano l'inlining tra partizioni per il resto. È un limite di architettura, non una configurazione
+  sbagliata: la LTO c'era davvero (+5,3 % di dimensione, `Deko3DInvalidateZcull` inlinata, `.lto_priv`).
+- `bench_compare.py` [verificato]: l'esclusione dei contatori CPU per i segmenti interrotti (U28) **non** è scattata su
+  nessun segmento U28 (nessuno ha tempo reale > 1,15 × i frame): nessuna distorsione da lì. La distorsione c'era
+  altrove: la tabella "per build" raggruppava per stringa di build, quindi i due avvii A finivano in una media sola,
+  segmento della morte compreso. Corretto (§14.6).
+
+### 14.3 Il forwarder con lo stesso nome [risolto nel packaging; verificato sul NACP, non su una console]
+
+- Causa [codice]: `CMakeLists.txt` passava sempre `NAME "Theft4 Ultimate"` a `nacptool --create`; la versione
+  (`0.7.0-u28` / `0.7.0-u28lto`) era l'unica differenza. hbmenu mostra la versione, ma un forwarder (e la Home) prende
+  il **titolo** del NACP nella lingua della console: per entrambe "Theft4 Ultimate".
+- Ora: `THEFT4_NRO_NAME` (CMake) per build; `build_switch.bat` lo prende da `THEFT4_NRO_NAME` o, con un'etichetta, da
+  "Theft4-NX <etichetta>". `package_switch.py` legge **tutte e 16** le voci di lingua del NACP e fallisce se: il nome
+  non comincia con "Theft4", le lingue non hanno tutte lo stesso nome, il nome differisce da quello chiesto alla build
+  (NRO vecchia), una build etichettata ha il nome semplice. `assemble_u29.py` fallisce se le due NRO hanno lo stesso
+  nome o la stessa versione. U29: A **"Theft4-NX U29 - O3"** (`0.7.0-u29o3`, file `theft4-ultimate-u29-o3.nro`), B
+  **"Theft4-NX U29 - Diet"** (`0.7.0-u29diet`, `theft4-ultimate-u29-diet.nro`). Nessuna LTO in U29, quindi nessuna
+  "Theft4-NX U29 - LTO". Gli altri campi (autore "Theft4-NX", cartella `sdmc:/switch/theft4-ultimate/`, ID dei
+  salvataggi) non cambiano: il gioco non legge il nome del NACP.
+- Non verificato: un forwarder generato sulla console (non ho lo strumento qui). Il LEGGIMI chiede di rifare i
+  forwarder e, se lo strumento chiede un Title ID, di usarne due.
+
+### 14.4 Flickering: ipotesi e prova [analisi; prova facoltativa nel pacchetto]
+
+- Dati [SW, note dell'utente]: in tutti e tre gli avvii U28, dopo ~3:25 insegne e finestre smettono di flickerare;
+  restano luci intermittenti e rumore. Anche nell'avvio 3, dove a ~3:00 la scena era cambiata (ospedale). In U26 il
+  calo era a ~5:00.
+- Nessuna opzione del renderer cambia a quell'ora (§14.1); le chiavi `banjo_renut_resolve_skip` e
+  `gta4_renut_clamp_7e3_skip_additive` sono le stesse dall'avvio. Lettura più probabile: le luci emissive notturne
+  (finestre, insegne) si spengono con l'ora del giorno del gioco; il difetto sta nel modo in cui si disegnano
+  luci ed emissivi, e quando si spengono non si vede più. Le luci che restano intermittenti sono dello stesso tipo.
+- **Ipotesi circoscritta** (una, da confermare o smentire): `banjo_deko3d_copy_run_barriers` (porta 161, attiva da
+  noi). La base l'ha spenta di default (porta 250, 2026-11-21) dopo che sulla console di Blur produceva ghosting,
+  frange di colore e **grana** in 4 corse su 4, e niente in 3 su 3 senza. È l'unica differenza nota tra la nostra
+  configurazione e quella della base che abbia una prova di artefatti visivi su deko3d; "rumore nell'immagine" e luci
+  intermittenti sono compatibili con una copia di buffer letta prima che finisca (nessuna barriera tra copie
+  consecutive). Seconda candidata, solo se la prima non cambia niente: `banjo_renut_resolve_skip` (mai provata davvero).
+- **Prova** (facoltativa, ~4 minuti ciascuna, `out/console-runs/u29/FLICKER-1`, `FLICKER-2`): NRO A, un avvio con
+  `banjo_deko3d_copy_run_barriers = false` dall'avvio, poi (se serve) uno con `banjo_renut_resolve_skip = false`; una
+  chiave sola per avvio, letta all'avvio; l'utente guarda 2:40-3:25 (il tratto in cui il flickering si vede di più);
+  un segmento del piano dà il costo GPU. Esiti: meno flickering/rumore con la prima → la chiave va spenta di
+  default (come la base); nessuna differenza → si passa alla seconda; nessuna delle due → il problema è altrove
+  (vertex shader che leggono la depth, hand-over della depth: le prossime, una per volta).
+- Port 263 (`sasrt_gpu_seed_cpu_direct` spento dalla base per esplosioni di vertici in banjo-nx): da noi 0 usi nel
+  log U28 (GTA IV non ha memexport con semi in questa strada): non è un candidato.
+
+### 14.5 La dieta dei registri: l'intervento U29 [implementato; statico e PC: verificato; Switch: da misurare]
+
+Perché questa leva: il frame è limitato dalla somma della CPU (§13.3); il main è piatto (prima funzione 4,2 %); la
+LTO non ha trovato margine perché l'inlining tra file era già fatto. Restava il costo che ogni funzione generata paga
+per il modo in cui il codice C++ è scritto: due chiavi del generatore che la base usa in tutti i port con la
+"dieta" (Katamari, Blur, Mass Effect) e che GTA IV aveva lasciato spente in attesa delle verifiche.
+
+- `non_argument_as_local`: r0, r2, r11, r12, f0, v32-v63 come variabili C++ locali invece che campi di `ctx`
+  (memoria, perché `ctx` esce verso ogni chiamata: ogni scrittura è una store, ogni lettura dopo una chiamata una load).
+- `elide_lr_stores`: niente `ctx.lr = <indirizzo di ritorno>` prima di ogni chiamata.
+- Verifiche [codice + statico], sull'uscita grezza del generatore (le passate di `post_codegen` cambiano la grafia dei
+  registri, gli strumenti sono scritti per l'uscita grezza):
+  - senza l'opzione (`out/u29/gen_raw`): `tools/non_argument_audit.py`: ENTRY 342 (gli helper di salvataggio, tenuti
+    per nome dal generatore, e 124 funzioni che leggono r11/r12/r0/f0 del chiamante: pezzi divisi, funclet MSVC),
+    RET 2 (r11 da `sub_8299A290`, `sub_8299E918`), HANDOVER 0 → `tools/diet_keep_list.py`: **128 funzioni** tengono
+    quei registri in `ctx` (`app/config/register_diet.toml`);
+  - con l'opzione (`out/u29/gen_diet_raw`): 34.049 funzioni li localizzano, HANDOVER 0; `read_before_write.py
+    --volatile` 0; il rapporto dei non volatili identico a prima (le stesse 3 righe note);
+  - sul codice finale (`app/generated`, dopo `post_codegen`): `read_before_write.py --volatile` 0;
+    `non_argument_audit.py --with-option` dà invece migliaia di "HANDOVER": controllato a campione (`sub_82120FB8`: tiene
+    r12 locale e lo scrive da `ctx.lr` prima di leggerlo), è la grafia delle passate che lo strumento non conosce;
+  - lettori host di `ctx.lr` (grep di `app/src`, `sdk/src`): log, campionatore di stack, watchdog, il chiamante nel
+    censimento delle attese (diagnostica: con la dieta nomina un chiamante vecchio), nativi che lo salvano dove lo
+    salva l'originale; l'unico hook che lo confronta (`townsfolk.cpp`, di Banjo) non è compilato per GTA IV. Lettori
+    host di r11/f0 (`gta4_job_poll.cpp`, `banjo_xaudio_native.cpp`): li scrivono prima di leggerli.
+- Codice generato [statico]: `ctx.lr =` 164.863 → 2 dopo `post_codegen` (14.960 nell'uscita grezza), `ctx.r11`
+  779.799 → 9.870, `ctx.r12` 82.336 → ~5.000, `ctx.f0` 115.559 → 26.
+- I tre nativi audio generati (`gen_{biquad,reverb,limiter}_native.py`) cercavano `l_r11` / `ll_f0` nella copia; con la
+  dieta r11 e f0 sono locali della copia (`r11`, `f0`). Gli script riconoscono ora le due forme e controllano che il
+  registro abbia lo stesso ruolo (letto come base delle tabelle, mai scritto nel ciclo; il picco del limiter letto
+  come `f0` dopo `loc_828C5CC0`); sulla copia senza dieta danno lo stesso file di prima (verificato), sulla copia con
+  la dieta lo stesso numero di slot portati in locale (biquad 144 letture, 64 scritture).
+- Riproducibilità [verificato]: due esecuzioni indipendenti di codegen + `post_codegen` con la dieta (la mia e quella
+  rilanciata dalla build PC) danno gli stessi 921 file (differiscono solo i 4 stamp). La rigenerazione **senza** dieta
+  dallo stesso commit invece **non** ridà l'albero U28: 686 righe diverse su 48 file `.cpp` (annotazioni
+  `REX_R1_KEEP` / `REX_R1_ASSUMED`, una copia inline) e una copia hot in più (`n_8274EEB0`), il limiter senza
+  `REX_VSEL`: l'albero U28 era stato prodotto da versioni precedenti degli strumenti, con passate rifatte il 19 e il 21/11.
+  Per questo la NRO A di U29 non è la U28: è ricompilata dalla rigenerazione di questo commit senza dieta (A e B
+  differiscono solo per le due chiavi). La prima A, dall'albero U28, è tenuta in `out/console-runs/u29o3-base-u28tree`.
+- Test PC [PC, `out/u29/pc-test`]: build clang-cl con la dieta; avvio 1 (piano di due segmenti da 20 s) 110 s,
+  avvio 2 con `banjo_cpu_verify`, `gta4_hand_limiter_verify`, `gta4_hand_rage_slots_verify`, `gta4_anx_voice_verify`
+  150 s: nessun crash, nessun errore; nell'avvio di verifica 0 differenze (mirror di r1 su 506 milioni di chiamate, 0
+  write-back del LR dimostrati ridondanti, stack forward 935.768 controlli, 48,9 milioni di chiamate di copie hot
+  confrontate con l'originale). Nell'avvio 1 il confronto delle copie sul PC ha spento tre copie audio
+  (`828C7848`, `828C2D28`, `828C6740`) per differenze di registri d'uscita: **le stesse** comparivano nel PC di U28
+  senza dieta (`out` PC del 23/11 10:09: `sub_828C6740 r4 copy=0xdc2faf24 original=0x7031fb80`, valori identici),
+  quindi non vengono dalla dieta. Il PC non dà tempi per la console: le sue cifre non sono usate.
+- **Previsione [statico + stima]** (`diet_weight.py` sui due profili U26 della console con lo stack sampler, 37
+  intervalli ciascuno, ELF A e B di U29): codice delle funzioni campionate, B/A pesato con i campioni:
+
+  | thread (% di un core in U26) | B/A, profilo tappa 1 | B/A, tappa 2 |
+  |---|---|---|
+  | main (54) | 0,929 | 0,927 |
+  | task worker (49, somma) | 0,916 | 0,922 |
+  | anim worker (15) | 0,947 | 0,955 |
+  | RenderThread del gioco (41) | 0,961 | 0,960 |
+  | mixer (54) | 0,970 | 0,971 |
+  | RAGE Audio (41) | 0,966 | 0,962 |
+  | renut render (52, codice host) | 1,000 | 1,000 |
+  | pesato sulla CPU | **0,958** | **0,958** |
+
+  `.text` dell'ELF 65.802.847 → 62.372.479 byte (−5,2 %), NRO −4,9 %. Rapporti fuori da 0,5-1,5 (simboli diversi
+  nelle due build) esclusi; 86-100 % dei campioni confrontati per thread. Dimensione ≠ tempo: le store e load
+  tolte sono nei cammini caldi (in Mass Effect −4,8 % di istruzioni e −15 % di store per `non_argument_as_local`), quindi
+  il tempo dovrebbe scendere almeno quanto la dimensione [stima].
+  Dal profilo al frame [stima, modello "somma della CPU" di §13.3]: CPU tolta ai thread di frame ≈ main 3,8 + task
+  3,9 + anim 0,7 + RenderThread 1,6 = 10 punti di un core su ~204 (−4,9 %), più ~3 punti liberati dall'audio sui
+  core 0-2. **Previsione: ms/frame −4 % ... −7 %** (U28 avvio 2: 70,8 → 66-68 ms, 14,1 → 14,7-15,2 fps); oltre il −7 %
+  solo se le istruzioni scendono più della dimensione, come in Mass Effect (main −10 %).
+  **Criterio per adottarla** (la dieta è esatta: nessun comportamento cambia, quindi la soglia è la misura, non il
+  rischio): B almeno **−4 %** di ms/frame contro la media dei due avvii A dello stesso segmento, p95 e p99 non
+  peggiori, audio 100 %, nessuna differenza visiva o crash. Tra 0 e −4 %: inconcludente, resta A; peggio di A:
+  respinta, e si cerca perché (lo strumento è `bench_compare.py`, con le sezioni per avvio).
+
+### 14.6 Altro implementato in U29 [PC: provato]
+
+- `bench_compare.py`: una sezione per **avvio** (righe consecutive della stessa build), non per stringa di build; un
+  segmento con un frame massimo oltre 3 volte il suo p99 (caricamento, morte, cambio di scena) è escluso da medie e
+  coppie e nominato; un avvio con la GPU a più dell'8 % dal primo è segnalato come un altro luogo (WARN).
+  `selftest_bench_compare.py` (in `run_all.py`, `bench_selftest`) lo prova su un CSV sintetico con la forma di U28.
+- `ApplyPresetLive` avvisa (`[bench] preset ...: <chiave> = <valore> needs a restart ...: not applied`) quando un preset
+  chiede un altro valore a una chiave letta all'avvio, invece di saltarla in silenzio.
+- `build_switch.bat diet` (cartella `app/out/switch-diet`) per la B; `package_switch.py` conosce il flavour.
+- Strumento [statico] `tools/ultimate/run_analysis/diet_weight.py`: dimensione di ogni funzione campionata in due ELF,
+  pesata con i campioni di un profilo della console.
+- Errori miei durante U29, corretti: (1) una generazione in una cartella a parte riscrive comunque
+  `app/generated/rexglue.cmake`; la prima build A compilava il codice grezzo e si è fermata (ripristinato, la copia
+  sbagliata in `out/u29/rexglue.cmake.pointing-to-gen_diet_raw`); (2) `regenerate.ps1` svuota `ultimate/out/regen`
+  prima di partire: i log della rigenerazione del 18/11 sono andati persi (i successivi sono in
+  `out/u29/regen-logs-nodiet-check` e `ultimate/out/regen`); (3) la build PC lanciata insieme alla B ha rigenerato
+  `app/generated` mentre la B compilava; la B è stata rifatta da zero in una cartella nuova (la vecchia in
+  `app/out/switch-diet-try-stale-pch`).
+
+### 14.7 Pacchetto e prova U29
+
+- Commit: `06fae4e` (nome NACP per build, `bench_compare` per avvio, avviso chiavi da riavvio), `525bc87` (la dieta,
+  `config/register_diet.toml`), più il commit di questa documentazione con gli script dei nativi adattati. Le due
+  build portano lo stamp `525bc87094f1-dirty`: la A con l'include della dieta tolto da `renut_config.toml` (l'unica
+  differenza dal commit, voluta: A = la rigenerazione di questo commit senza dieta), la B con le modifiche a
+  `gen_{biquad,reverb,limiter}_native.py` non ancora nel commit mentre compilava (committate subito dopo; sulla copia
+  senza dieta danno gli stessi file).
+- NRO A `525bc87094f1-dirty+u29o3`, "Theft4-NX U29 - O3", `0.7.0-u29o3`: **69.814.469 byte**, SHA-256
+  `2cd1ccaf7bd86a05cf58fcb470042f658b4609cd87e69d0b500ef7fc75a586a2`. NRO B `525bc87094f1-dirty+u29diet`,
+  "Theft4-NX U29 - Diet", `0.7.0-u29diet`: **66.382.021 byte**, SHA-256
+  `3cedbd4fb1dad500fb8b52711bad89fd876e6c6e334127a85205b6c685e25431`. Manifesti `ultimate-manifests/switch-u29o3.json`,
+  `switch-u29diet.json`, `gen-u29-diet.json` (generazione con la dieta); la prima A dall'albero U28
+  (`06fae4e28303+u29o3`, 69.978.309 byte, `3c6f98bf…`) in `switch-u29o3-u28tree.json`, non nella prova.
+- Pacchetto `out/console-runs/u29` (script `tools/ultimate/run_packages/u29/`): `COPY_TO_SD` (le due NRO con nomi di
+  file diversi, `gta4.toml` della prova), `GIOCARE`, `FLICKER-1` (copy-run barriers spente), `FLICKER-2` (resolve skip
+  spento), `elf-A`, `elf-B`, `LEGGIMI-U29.txt`, `SHA256SUMS.txt`, `package.json`. Clock standard, nessun overclock.
+- Prova (~13 minuti): tre avvii A, B, A; da 2:30 fermi nella strada di riferimento; piano U25audio × 2, 45 s ciascuno
+  da 150 s; nessuno strumento acceso; la sospensione automatica è bloccata durante il piano; morire o cambiare zona
+  invalida l'avvio (va rifatto). Facoltativo: F1 e F2 (~4 minuti ciascuna, §14.4).
+
+### 14.8 Tabella di consegna (strada di riferimento, 720p, clock standard)
+
+| run | fps | ms/frame | p95 | p99 | CPU main / core 0-2 | audio | regressioni |
+|---|---|---|---|---|---|---|---|
+| U24 (CPU+audio) [SW] | 13,46 / 14,13 | 70,8 / 74,3 (da fps) | — | — | core 0-2 92-96 % | 100 % | — |
+| U26 (U25audio, `warn`) [SW] | 13,43 / 13,85 | 72,2 / 74,5 | 77,8-83,0 | — | — | 100 % | — |
+| U27 U25audio [SW] | 14,47-15,41 | 64,9-69,1 | 72,1-75,6 | 76,1-79,9 | 56,2-57,3 % / 89-95 % | 100 % | — |
+| U28 A -O3, avvio 1 [SW] | 13,31-13,81 | 72,39-75,11 (73,30) | 77,9-81,8 | 82,2-85,2 | 52,9-53,4 % / 89,9-95,2 % | 100 % | — |
+| U28 B LTO, avvio 2 [SW] | 14,02-14,28 | 70,02-71,33 (70,83, −3,4 %) | 76,2-79,0 | 80,2-82,8 | 53,2-54,5 % / 89,5-94,6 % | 100 % | nessuna misurata |
+| U28 A, avvio 3 [SW] | (15,2-15,8) | (63,4-66,0) | | | | 100 % | altro luogo: escluso |
+| U29 B dieta | da misurare | previsione −4 ... −7 % [stima] | | | | | |
+
+Le sessioni sono diverse: valgono solo i confronti dentro una sessione. Nessun dato PC in questa tabella.

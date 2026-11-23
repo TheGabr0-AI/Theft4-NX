@@ -4730,3 +4730,13 @@ change in U28's performance path. The CPU is the limit as a sum (cores 0-2 at 90
 so U28 builds the same commit with LTO (`build_switch.bat lto`, `app/out/switch-lto`) for an A/B of two NROs. The
 flicker candidate `banjo_renut_resolve_skip` gets its own segment (preset U28resolve, off alone) in the same test,
 between two U25audio segments of each launch; its GPU cost and the user's notes decide whether it stays on.
+
+**U29 (2026-11-23, doc 22 §14).** U28 on the console: GPU 48.4-49.8 ms a frame against a 70-75 ms frame in the
+reference street; no renderer change in U29's performance path. The LTO NRO measured −3.4 % against the one valid -O3
+launch (the third launch died and respawned elsewhere: GPU 42 ms there, another scene), under the 5 % bar: -O3 stays.
+U28's flicker segment never changed `banjo_renut_resolve_skip` (latched at start by `LatchTuning`; the preset skipped
+the restart key silently, now it warns). U29 tests flicker with one key per launch from the toml: first
+`banjo_deko3d_copy_run_barriers = false` (the base's port 250 turned it off after Blur's ghosting, fringes and grain on
+deko3d; GTA IV still had it on), then `banjo_renut_resolve_skip = false`. Port 263's `sasrt_gpu_seed_cpu_direct` has
+0 uses in GTA IV's street: not a candidate. The CPU change of U29 is the register diet in the generated game code
+(`elide_lr_stores`, `non_argument_as_local`); it touches no deko3d code.

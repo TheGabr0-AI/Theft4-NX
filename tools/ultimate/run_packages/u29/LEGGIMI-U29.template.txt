@@ -1,0 +1,75 @@
+Theft4-NX U29 - prova sulla console (3 avvii da circa 4 minuti, circa 13 minuti in tutto). Nessun menu, nessun grafico.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 14 (U29).
+
+Cosa misura: se la NRO B, con il codice del gioco rigenerato con la "dieta dei registri" (meno letture e scritture in
+memoria in ogni funzione ricompilata: r0/r11/r12/f0 come variabili locali, nessuna scrittura del registro di ritorno
+prima di ogni chiamata), fa meno ms per frame della NRO A. Le due NRO sono dello stesso codice host; cambia solo il
+codice generato del gioco. Si avviano A, B, A cosi' la deriva della sessione si vede.
+La LTO di U28 NON e' in questa prova: misurata -3,4 % contro un solo avvio A valido, sotto la soglia del -5 %.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u29
+NRO A:  theft4-ultimate-u29-o3.nro    nome "Theft4-NX U29 - O3"    versione 0.7.0-u29o3
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A} (codice generato come U28)
+NRO B:  theft4-ultimate-u29-diet.nro  nome "Theft4-NX U29 - Diet"  versione 0.7.0-u29diet
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B} (codice generato con la dieta dei registri)
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Stessa modalita' (dock o portatile) di U28.
+La console non va in sospensione da sola durante la prova.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U28-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ le NRO U28 (theft4-ultimate.nro e theft4-ultimate-lto.nro).
+ 3. Copia TUTTO il contenuto di  ...\u29\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (aggiunge le due NRO U29 e sostituisce gta4.toml). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la
+    cartella renut (i salvataggi).
+ 4. FORWARDER: i forwarder di U28 avevano lo stesso nome perche' le NRO avevano lo stesso nome interno (NACP).
+    Ora ogni NRO ha il suo nome. Crea un forwarder NUOVO per ciascuna NRO U29 (non riusare quelli di U28) e
+    controlla che sulla Home compaiano  "Theft4-NX U29 - O3"  e  "Theft4-NX U29 - Diet" . In hbmenu gli stessi nomi.
+    Se il tuo programma per i forwarder chiede un Title ID, usane due diversi.
+
+Durante la prova NON aprire il menu del gioco e cerca di NON morire (U28: l'avvio 3 e' finito all'ospedale e non e'
+confrontabile). Cronometro: "da quando avvii la NRO".
+
+===================================================================================================================
+OGNI AVVIO (uguale per i tre)
+===================================================================================================================
+ 1. Avvia la NRO dell'avvio, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella STESSA strada di U24-U28
+    entro 2:30.
+ 2. Da 2:30 a 4:20 resta fermo sul marciapiede, telecamera ferma, stessa inquadratura delle altre volte.
+ 3. A 4:30 chiudi (HOME, X). Non serve togliere la SD tra un avvio e l'altro: ogni riga dei log dice da quale NRO
+    viene.
+
+    AVVIO 1:  NRO A ("Theft4-NX U29 - O3")
+    AVVIO 2:  NRO B ("Theft4-NX U29 - Diet")
+    AVVIO 3:  NRO A ("Theft4-NX U29 - O3")
+
+ Se in un avvio muori, cambi zona o si apre un menu: annota il minuto e rifai quell'avvio alla fine.
+ Se la NRO B si chiude o si blocca: annota il minuto, chiudi, fai comunque l'avvio 3 con la NRO A.
+
+===================================================================================================================
+FACOLTATIVO (2 avvii da 4 minuti): IL FLICKERING, UNA CHIAVE PER VOLTA
+===================================================================================================================
+ In U28 il segmento "resolve sempre rifatte" in realta' NON ha cambiato niente: quell'opzione si legge solo
+ all'avvio. Qui ogni prova cambia UNA sola opzione, dall'avvio, per tutto l'avvio.
+ PROVA F1 (la piu' probabile): le barriere tra copie di buffer. La base l'ha spenta perche' in Blur dava immagini
+ fantasma, frange di colore e grana.
+ 1. Copia  ...\u29\FLICKER-1\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+ 2. Avvia la NRO A, stessa strada, fermo da 2:30. Guarda insegne, finestre, luci e la grana dell'immagine tra 2:40
+    e 3:25 (il tratto in cui finora il flickering si vedeva di piu') e annota: uguale, meno, piu', o diverso.
+ 3. A 3:40 chiudi.
+ PROVA F2 (solo se F1 non cambia niente): il salto delle resolve invariate.
+ 4. Copia  ...\u29\FLICKER-2\gta4.toml  sopra il gta4.toml, ripeti 2 e 3.
+ 5. Alla fine rimetti il gta4.toml di  GIOCARE .
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u29\ .
+ - Per giocare: copia  ...\u29\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Usa la NRO A
+   finche' non ti dico che B e' migliore.
+ - Scrivimi le note: fps percepiti nei tre avvii, audio, se B ha qualcosa di diverso nella grafica o nel gioco,
+   e (se fatta) la prova del flickering. I log li leggo io.
+ - Per tornare a U28: out\console-runs\u28\COPY_TO_SD\switch\theft4-ultimate\theft4-ultimate.nro .

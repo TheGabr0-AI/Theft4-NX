@@ -476,3 +476,15 @@ U25 (doc 22 §10): misurato U24 sulla console, strada: CPU 70 ms a fotogramma, G
 | PGO dalla console | `BANJO_PGO=generate` / `use`, `pgo-inplace/` | dopo la LTO (U29) | — | sessione con NRO strumentata |
 | Salto delle resolve invariate (flickering?) | `banjo_renut_resolve_skip` (preset U28resolve = spento) | diagnosi U28 | costo GPU e flickering nel segmento centrale | doc 22 §13.5 |
 | Voci sul DSP (audren) | `tools/dsp_probe` | prototipo separato | in tempo reale fino a 128 voci (PCM16 ricampionato + biquad), 192-256 no | XAudio (riverbero, submix) non va sull'ADSP |
+
+## 16. U29 (2026-11-23): la dieta dei registri, la LTO non adottata
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| LTO di gioco, app, renderer, SDK | `build_switch.bat lto` | **non adottata** | SW U28: −3,4 % contro un solo avvio A valido (soglia −5 %) | l'inlining tra file è già fatto da `inline_leaves`; doc 22 §14.2 |
+| `non_argument_as_local` (r0, r2, r11, r12, f0, v32-v63 locali) | `app/config/register_diet.toml` (128 funzioni tenute in ctx) | **in prova** U29 (NRO B) | statico: `ctx.r11` 779.799 → 9.870 usi; codice delle funzioni campionate −4,2 % pesato sulla CPU (main −7,2 %) | verifiche `non_argument_audit.py`, `read_before_write.py --volatile`; doc 22 §14.5 |
+| `elide_lr_stores` | idem | **in prova** U29 (stessa NRO B) | statico: `ctx.lr =` 164.863 → 2 | nessun hook di GTA IV confronta ctx.lr |
+| PGO dalla console | `BANJO_PGO` | rinviato | — | solo su una base che vince sulla console (prima la dieta) |
+| Copy-run barriers (flickering?) | `banjo_deko3d_copy_run_barriers` (porta 161; la base: spenta, porta 250) | diagnosi U29, prova F1 | — | Blur: ghosting, frange, grana con la chiave accesa |
+| Salto delle resolve invariate (flickering?) | `banjo_renut_resolve_skip` (letta all'avvio) | diagnosi U29, prova F2 | U28: mai applicata dal preset | doc 22 §14.4 |
+| Porte della base 242-249 (render thread snello) e 251-254 (fase dei comandi sul core 3) | `refs/renut_nx_ultimate_base` 478e99ed, 83b7e242 | **da portare** (U30) | — | il core 3 ha ~20 % libero; renut render ~50 % del core 1 |

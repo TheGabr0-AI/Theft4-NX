@@ -174,18 +174,28 @@ def main():
     cc = find(r'^loc_828C5CC0:', sel)
     # The statements the inserts rely on.
     chunk = '\n'.join(lines[ch:l0])
-    for need in ('r30.u64 = r27.u64 + l_r11.u64;', 'l_r6.u64 = r30.u64;', 'l_r4.u64 = r26.u64 - r30.u64;'):
+    # U29: with the register diet r11 is a local of the copy (`r11`, not the loop's `l_r11`); the inserts do not read it.
+    r11 = 'r11' if 'r30.u64 = r27.u64 + r11.u64;' in chunk else 'l_r11'
+    for need in ('r30.u64 = r27.u64 + %s.u64;' % r11, 'l_r6.u64 = r30.u64;', 'l_r4.u64 = r26.u64 - r30.u64;'):
         if need not in chunk:
             sys.exit('gen_limiter_native: the channel start has no %r' % need)
     chunk = '\n'.join(lines[s0:sel + 1])
-    for need in ('ll_f0.f64 = REX_LOAD_D_F64ANY(ll_r6.u32, 0);', 'REX_FABS(ll_f0, ll_f0);', 'ctx.fpscr.disableFlushMode();'):
+    # U29: with the register diet f0 is a local of the copy (`f0`), not the loop's `ll_f0`; the fast path writes the
+    # peak into whichever the copy reads after loc_828C5CC0.
+    f0 = 'f0' if '\tf0.f64 = REX_LOAD_D_F64ANY(ll_r6.u32, 0);' in chunk else 'll_f0'
+    for need in ('%s.f64 = REX_LOAD_D_F64ANY(ll_r6.u32, 0);' % f0, 'REX_FABS(%s, %s);' % (f0, f0),
+                 'ctx.fpscr.disableFlushMode();'):
         if need not in chunk:
             sys.exit('gen_limiter_native: the sample start has no %r' % need)
+    after = '\n'.join(lines[cc:cc + 40])
+    if not re.search(r'\b%s\.f64\b' % f0, after) or (f0 == 'f0' and re.search(r'\bll_f0\b', after)):
+        sys.exit('gen_limiter_native: after loc_828C5CC0 the copy does not read the peak as %s' % f0)
+    fast = FAST.replace('ll_f0.', f0 + '.')
     window = '\n'.join(lines[sel + 1:cc])
     if 'BANJO_HOT_STORE' in window or 'STORE' in window:
         sys.exit('gen_limiter_native: the window loops store something: the native does not cover that')
     out = (['\tbool nb_peak_ok = false;', '\tuint32_t nb_peak[276];'] + lines[:l0] + PREP.strip('\n').split('\n') +
-           lines[l0:sel + 1] + FAST.strip('\n').split('\n') + lines[sel + 1:])
+           lines[l0:sel + 1] + fast.strip('\n').split('\n') + lines[sel + 1:])
     native = '\n'.join(out)
     native = re.sub(r'\breturn;', 'return true;', native)
     # U25: the gain's divide through limiter::DivS (same bits, a single divide when it can).

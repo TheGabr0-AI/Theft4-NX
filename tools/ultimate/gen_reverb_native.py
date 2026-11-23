@@ -318,8 +318,16 @@ def main():
                  'l_r7.s64 = l_r7.s64 + -1;'):
         if need not in allp:
             sys.exit('gen_reverb_native: the allpass loop has no %r' % need)
-    out = (lines[:c0] + COMB_FAST.strip('\n').split('\n') + lines[c0:c1 + 1] + ['nb_comb_done:;'] +
-           lines[c1 + 1:p0] + ALLPASS_FAST.strip('\n').split('\n') + lines[p0:p1 + 1] + ['nb_allpass_done:;'] +
+    # U29: with the register diet r11 (the tables' base the inserts read) is a C++ local of the copy, `r11`, not the
+    # loops' `l_r11`. Whichever it is, the comb loop reads its tables through it and neither loop writes it.
+    r11 = 'r11' if 'REX_LOAD_U32(r11.u32 + l_r8.u32)' in comb else 'l_r11'
+    if 'REX_LOAD_U32(%s.u32 + l_r8.u32)' % r11 not in comb:
+        sys.exit('gen_reverb_native: the comb loop does not read its tables through r11')
+    if re.search(r'^\t%s\.\w+\s*=' % r11, comb + '\n' + allp, re.M):
+        sys.exit('gen_reverb_native: a loop writes %s' % r11)
+    comb_fast, allpass_fast = (t.replace('l_r11.', r11 + '.') for t in (COMB_FAST, ALLPASS_FAST))
+    out = (lines[:c0] + comb_fast.strip('\n').split('\n') + lines[c0:c1 + 1] + ['nb_comb_done:;'] +
+           lines[c1 + 1:p0] + allpass_fast.strip('\n').split('\n') + lines[p0:p1 + 1] + ['nb_allpass_done:;'] +
            lines[p1 + 1:])
     native = '\n'.join(out)
     native = re.sub(r'\breturn;', 'return true;', native)

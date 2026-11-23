@@ -75,8 +75,16 @@ def main():
         if re.search(bad, src):
             sys.exit('gen_biquad_native: the loop has %r' % bad)
     entry = '\n'.join(lines[e0:e1 + 1])
-    if 'REX_LOOP_IN(ll_r1, l_r1);' not in entry or 'REX_LOOP_IN(ll_r11, l_r11);' not in entry:
-        sys.exit('gen_biquad_native: the entry block does not set ll_r1 / ll_r11')
+    # U29: with the register diet (non_argument_as_local) r11 is a C++ local of the copy (`PPCRegister r11{};`), so the
+    # loop reads it as `r11`, not through a loop local ll_r11 set from l_r11.
+    if 'REX_LOOP_IN(ll_r11, l_r11);' in entry:
+        r11 = 'l_r11'
+    elif '\tPPCRegister r11{};' in body and re.search(r'\br11\.u32\b', src) and not re.search(r'\bl_r11\b', src):
+        r11 = 'r11'
+    else:
+        sys.exit('gen_biquad_native: the entry block does not set ll_r11 and r11 is not a local of the copy')
+    if 'REX_LOOP_IN(ll_r1, l_r1);' not in entry:
+        sys.exit('gen_biquad_native: the entry block does not set ll_r1')
     if 'l_r10.s64 = 32;' not in '\n'.join(lines[e0 - 30:e0]):
         sys.exit('gen_biquad_native: the pass count (32) is not set before the loop')
     fast = []
@@ -111,7 +119,8 @@ def main():
     block = ([
         '\t// ---- Theft4-NX native (tools/ultimate/gen_biquad_native.py): the loop with the stack slots 96-176(r1) in locals ----',
         '\tif (::banjo::hand::On(::banjo::hand::kRageBiquad) &&',
-        '\t    !(uint64_t(l_r11.u32) - 8u < uint64_t(l_r1.u32) + 180u && uint64_t(l_r1.u32) + 96u < uint64_t(l_r11.u32) + 1016u)) {',
+        '\t    !(uint64_t(%s.u32) - 8u < uint64_t(l_r1.u32) + 180u && uint64_t(l_r1.u32) + 96u < uint64_t(%s.u32) + 1016u)) {'
+        % (r11, r11),
         decl,
         # banjo_hot_count only (a no-op in the real and the guard's forms): the fast path's calls, by which filters
         # are on (1 = A, 2 = B, 3 = both), so a PC run shows that the block runs and not the original loop.
