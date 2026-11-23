@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 
 #include <rex/cvar.h>
+#include <rex/logging.h>
 
 #include "gta4_threads.h"
 
@@ -238,9 +239,17 @@ const std::vector<Option>& Options() {
 int ApplyPresetLive(int preset) {
   int set = 0;
   for (const Option& o : Options()) {
-    if (!*o.key || o.restart || o.choices.empty()) continue;
+    if (!*o.key || o.choices.empty()) continue;
     if (std::string_view(o.key) == "t4_bench_sampler") continue;  // the measurement's own switch: the toml's
     const char* raw = preset >= 0 && preset < kPresetCount ? o.preset[preset] : nullptr;
+    if (o.restart) {
+      // U29: U28's U28resolve changed banjo_renut_resolve_skip, latched at start: it never applied, silently.
+      if (raw && rex::cvar::GetFlagByName(o.key) != raw)
+        REXLOG_WARN("[bench] preset {}: {} = {} needs a restart (latched at start): not applied, still {}",
+                    PresetName(preset), o.key, raw,
+                    rex::cvar::GetFlagByName(o.key));
+      continue;
+    }
     if (!raw) raw = o.choices[size_t(o.default_choice)].raw;
     set += rex::cvar::SetFlagByName(o.key, raw) ? 1 : 0;
   }

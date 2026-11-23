@@ -2,11 +2,13 @@
 rem Theft4-NX: the Ultimate Base's Switch NRO for GTA IV (ultimate\tools\build_switch.bat with this project's paths;
 rem docs/switch-port/20, U7). deko3d only: no Vulkan driver linked (REXGLUE_SWITCH_NVK off, the SDK's default), so no
 rem NVK SDK is needed. Usage:
-rem   tools\ultimate\build_switch.bat [everyday|guard|lto] [extra cmake --build args]
+rem   tools\ultimate\build_switch.bat [everyday|guard|lto|diet] [extra cmake --build args]
 rem     everyday  ultimate\app\out\switch: the localized copies in place, no guard forms (the base's Switch default)
 rem     lto       ultimate\app\out\switch-lto: everyday's sources and options with BANJO_SWITCH_LTO (U28; one LTRANS job:
 rem               the link's memory on a 16 GB PC)
-rem     guard     ultimate\app\out\switch-guard: the copies hooked with their guard forms (a guard or verify run,
+rem     diet      ultimate\app\out\switch-diet: everyday's options, a folder of its own for the game code generated with
+rem               the register diet (U29), so the everyday folder keeps the reference build
+rem     guard    ultimate\app\out\switch-guard: the copies hooked with their guard forms (a guard or verify run,
 rem               ultimate\tools\build_switch_guard.bat's options)
 rem Environment, besides tools\ultimate\env.bat's THEFT4_VS_ROOT / THEFT4_PYTHON (CMake, Ninja and Python from there; the
 rem Switch compiler is devkitA64's GCC through ultimate\tools\switch\cmake\switch-devkitA64.cmake):
@@ -31,6 +33,8 @@ if /i "%FLAVOUR%"=="everyday" (
 ) else if /i "%FLAVOUR%"=="guard" (
   shift
 ) else if /i "%FLAVOUR%"=="lto" (
+  shift
+) else if /i "%FLAVOUR%"=="diet" (
   shift
 ) else (
   set "FLAVOUR=everyday"
@@ -73,6 +77,10 @@ if /i "%FLAVOUR%"=="guard" (
 ) else if /i "%FLAVOUR%"=="lto" (
   set "BUILD_DIR=%ULT%\app\out\switch-lto"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=1"
+) else if /i "%FLAVOUR%"=="diet" (
+  rem U29: everyday's options in a folder of its own, for app\generated made with the register diet (renut_config.toml)
+  set "BUILD_DIR=%ULT%\app\out\switch-diet"
+  set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON"
 ) else (
   set "BUILD_DIR=%ULT%\app\out\switch"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON"
@@ -90,6 +98,11 @@ if not "%THEFT4_BUILD_LABEL%"=="" set "COMMIT=%COMMIT%+%THEFT4_BUILD_LABEL%"
 rem U22: the label is the NRO's NACP version too (hbmenu shows it next to the title: which NRO starts).
 set "NRO_VERSION=0.7.0"
 if not "%THEFT4_BUILD_LABEL%"=="" set "NRO_VERSION=0.7.0-%THEFT4_BUILD_LABEL%"
+rem U29: the NACP name too, which a forwarder shows on the Home Menu (U28: two NROs, one name). THEFT4_NRO_NAME wins;
+rem otherwise "Theft4-NX <label>"; an unlabelled build keeps "Theft4 Ultimate".
+set "NRO_NAME=Theft4 Ultimate"
+if not "%THEFT4_BUILD_LABEL%"=="" set "NRO_NAME=Theft4-NX %THEFT4_BUILD_LABEL%"
+if not "%THEFT4_NRO_NAME%"=="" set "NRO_NAME=%THEFT4_NRO_NAME%"
 rem The SDK's version.h holds the configure's time (sdk/CMakeLists.txt, string(TIMESTAMP)), and this script configures
 rem at every build: with SOURCE_DATE_EPOCH, which CMake's TIMESTAMP honours, that time is the commit's, so two builds of
 rem one commit give the same NRO byte for byte (U7: the minute changed it before).
@@ -99,7 +112,7 @@ cmake -S "%ULT%\app" -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   "-DCMAKE_TOOLCHAIN_FILE=%ULT%\tools\switch\cmake\switch-devkitA64.cmake" "-DDEVKITPRO=%DEVKITPRO%" ^
   "-DREXSDK_DIR=%ULT%\sdk" -DREXGLUE_SWITCH_NVK=OFF "-DREXGLUE_SWITCH_NVK_SDK=%THEFT4_NVK_SDK%" ^
   "-DPYTHON_EXECUTABLE=%THEFT4_PYTHON_FWD%" "-DPython3_EXECUTABLE=%THEFT4_PYTHON_FWD%" ^
-  %FLAVOUR_ARGS% "-DTHEFT4_BUILD_COMMIT=%COMMIT%" "-DTHEFT4_BUILD_NAME=%FLAVOUR%" "-DTHEFT4_NRO_VERSION=%NRO_VERSION%" || exit /b 1
+  %FLAVOUR_ARGS% "-DTHEFT4_BUILD_COMMIT=%COMMIT%" "-DTHEFT4_BUILD_NAME=%FLAVOUR%" "-DTHEFT4_NRO_VERSION=%NRO_VERSION%" "-DTHEFT4_NRO_NAME=%NRO_NAME%" || exit /b 1
 cmake --build "%BUILD_DIR%" -j %THEFT4_SWITCH_JOBS% %1 %2 %3 %4 %5 %6 %7 %8 %9 || exit /b 1
 if not exist "%BUILD_DIR%\renut.nro" (
   echo build_switch.bat: no renut.nro in %BUILD_DIR%

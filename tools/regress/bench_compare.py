@@ -51,14 +51,30 @@ def load(path):
                 for m in METRICS:
                     if m.startswith(("cpu_", "core")):
                         row[m] = None
+            # U29: a segment with a loading stall (U28 seg 7: the player died, the hospital respawn: max 552 ms against
+            # a p99 of 84, 23.6 "fps" of menu and loading frames) is another scene: left out of every mean and pair.
+            try:
+                row["ft_max"] = float(r["ft_max_ms"])
+                row["event"] = row["ft_max"] > 3.0 * float(r["ft_p99_ms"])
+            except (KeyError, ValueError, TypeError):
+                row["ft_max"], row["event"] = None, False
             rows.append(row)
-    return sorted(rows, key=lambda r: r["seg"])
+    rows.sort(key=lambda r: r["seg"])
+    # U29: one launch = a run of consecutive segments of one build (U28: A, B, A in one CSV; keyed by the build alone,
+    # the two A launches merged into one mean, the death segment included).
+    launch = 0
+    for i, r in enumerate(rows):
+        if i and r["build"] != rows[i - 1]["build"]:
+            launch += 1
+        r["launch"] = launch
+    return rows
 
 
 def sessions(rows):
     out = {}
     for r in rows:
-        out.setdefault((r["file"], r["scene"], r["build"]), []).append(r)
+        if not r["event"]:
+            out.setdefault((r["file"], r["scene"], r["build"], r["launch"]), []).append(r)
     return out
 
 
@@ -95,8 +111,14 @@ def report(paths, baseline, ref_path, metrics):
     lines.append("# Benchmark comparison: SWITCH data (console t4_bench.csv)\n")
     lines.append(f"Baseline preset: **{baseline}**. Paired delta: each segment minus the baseline segment of its own "
                  "cycle (the fps drifts down over a session; read the paired column).\n")
-    for (path, scene, build), rows in sessions(all_rows).items():
-        lines.append(f"## {scene}{' [' + build + ']' if build else ''}: {path} ({len(rows)} segments)\n")
+    for r in all_rows:
+        if r["event"]:
+            lines.append(f"Segment {r['seg']} ({r['preset']}, launch {r['launch'] + 1}) left out: a stall of "
+                         f"{r['ft_max']:.0f} ms against a p99 of {r['ft_p99_ms']:.0f} (loading, a death, a "
+                         "scene change: not the same scene).\n")
+    for (path, scene, build, launch), rows in sessions(all_rows).items():
+        lines.append(f"## {scene}{' [' + build + ']' if build else ''}, launch {launch + 1}: {path} "
+                     f"({len(rows)} segments)\n")
         by = {}
         for r in rows:
             by.setdefault(r["preset"], []).append(r)
@@ -131,15 +153,18 @@ def report(paths, baseline, ref_path, metrics):
             if r["audio_pct"] is not None and r["audio_pct"] < AUDIO_MIN:
                 fails.append(f"{scene} segment {r['seg']} ({r['preset']}): audio_pct {r['audio_pct']:.2f} < {AUDIO_MIN}"
                              " (the mixer missed blocks: audible gaps)")
-    # U28: two NROs in one logs folder (A, B, A): each build's preset means against the first build's (launch order).
+    # U28: two NROs in one logs folder (A, B, A): each launch's preset means against the first launch's. U29: by launch,
+    # not by build (the two A launches are two columns), the stalled segments left out.
     by_scene = {}
     for r in all_rows:
-        by_scene.setdefault((r["file"], r["scene"]), {}).setdefault(r["build"], []).append(r)
+        if not r["event"]:
+            by_scene.setdefault((r["file"], r["scene"]), {}).setdefault(f"{r['launch'] + 1}:{r['build']}", []).append(r)
     for (path, scene), builds in by_scene.items():
         if len(builds) < 2:
             continue
         names = list(builds)
-        lines.append(f"## {scene}: the builds against {names[0]} (preset means; launches differ, so drift is not paired)\n")
+        lines.append(f"## {scene}: each launch against launch {names[0]} (preset means; launches differ, so drift is not "
+                     "paired)\n")
         lines.append("| preset | metric | " + " | ".join(names) + " | " + " | ".join(f"{n} Δ" for n in names[1:]) + " |")
         lines.append("|---" * (2 + 2 * len(names) - 1) + "|")
         for p in dict.fromkeys(r["preset"] for r in all_rows if (r["file"], r["scene"]) == (path, scene)):
@@ -150,6 +175,15 @@ def report(paths, baseline, ref_path, metrics):
                 lines.append(f"| {p} | {m} | " + " | ".join(fmt(x[0], m) if x else "-" for x in s) + " | "
                              + " | ".join(signed(x[0] - s[0][0], m) if x else "-" for x in s[1:]) + " |")
         lines.append("")
+        # U29: the GPU's time a frame follows the place, not the CPU build (U28 launch 3, the hospital: 42.5 ms against
+        # 49.6): a launch more than 8 % off the first is another scene, its deltas no comparison.
+        g0 = stats(r["gpu_ms"] for r in builds[names[0]])
+        for n in names[1:]:
+            g = stats(r["gpu_ms"] for r in builds[n])
+            if g0 and g and abs(g[0] - g0[0]) > 0.08 * g0[0]:
+                lines.append(f"Launch {n}: GPU {g[0]:.1f} ms a frame against {g0[0]:.1f}: another place (not the "
+                             "reference scene), its deltas are not a comparison of builds.\n")
+                warns.append(f"{scene} launch {n}: GPU {g[0]:.1f} vs {g0[0]:.1f} ms, another scene")
     if ref_path:
         ref = load(ref_path)
         lines.append(f"## Against the reference run {ref_path}\n")

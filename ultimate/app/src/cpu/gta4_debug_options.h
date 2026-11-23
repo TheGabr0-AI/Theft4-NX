@@ -21,6 +21,8 @@ enum Preset {
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kPresetCount
 };
 // U28: U28resolve = U25audio with banjo_renut_resolve_skip off (the flicker candidate of doc 22 section 12.6, alone).
+// U29: that key is latched at start, so in a bench plan U28resolve ran as U25audio (U28's console run); it is tested
+// from the toml instead (doc 22 section 14), and ApplyPresetLive now warns about a restart key it cannot set.
 // U27: U27jobs = U25audio (the U26 NRO's defaults) with the task and animation workers at the main thread's 0x3A
 // (t4_prio_task_workers, t4_prio_anim_workers); U27anim = U25audio with the animation workers alone at 0x3A.
 // U25: U24base = CPU+audio as U24 shipped (FPCR mode off, the exact voice chain); U25audio = the NRO's defaults (FPCR

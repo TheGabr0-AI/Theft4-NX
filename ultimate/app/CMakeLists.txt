@@ -999,8 +999,11 @@ if(REXGLUE_PLATFORM_SWITCH)
     # theft4-nx (U22): the NACP version carries the build's label (tools/ultimate/build_switch.bat: THEFT4_BUILD_LABEL),
     # so hbmenu shows which NRO it starts: U21's console session ran U20's NRO (its renamed copy) in all five runs.
     set(THEFT4_NRO_VERSION "0.7.0" CACHE STRING "The NRO's NACP version (hbmenu shows it)")
+    # theft4-nx (U29): the NACP name per build (build_switch.bat: THEFT4_NRO_NAME, or "Theft4-NX <label>"). A forwarder
+    # takes its Home Menu title from it: U28's two NROs were both "Theft4 Ultimate" and their forwarders looked the same.
+    set(THEFT4_NRO_NAME "Theft4 Ultimate" CACHE STRING "The NRO's NACP name (hbmenu and a forwarder show it)")
     rexglue_switch_add_nro(renut
-        NAME "Theft4 Ultimate"
+        NAME "${THEFT4_NRO_NAME}"
         AUTHOR "Theft4-NX"
         VERSION "${THEFT4_NRO_VERSION}"
         ${RENUT_ICON_ARG})

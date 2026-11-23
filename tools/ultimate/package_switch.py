@@ -117,6 +117,10 @@ def read_nro(path):
             info['name'] = nacp[0:0x200].split(b'\0', 1)[0].decode('utf-8', 'replace')
             info['author'] = nacp[0x200:0x300].split(b'\0', 1)[0].decode('utf-8', 'replace')
             info['version'] = nacp[0x3060:0x3070].split(b'\0', 1)[0].decode('utf-8', 'replace')
+            # U29: the Home Menu (and a forwarder made from the NRO) shows the entry of the console's language: all 16
+            # language entries must carry the same name, not only the first.
+            info['names_by_language'] = sorted({nacp[i * 0x300:i * 0x300 + 0x200].split(b'\0', 1)[0].decode(
+                'utf-8', 'replace') for i in range(16)} - {''})
         icon_off, icon_size = struct.unpack_from('<QQ', data, size + 0x08)
         info['icon_bytes'] = icon_size
     else:
@@ -176,6 +180,8 @@ def main():
         expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON'})
     elif flavour == 'lto':  # U28: everyday's options with the link-time optimisation
         expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON', 'BANJO_SWITCH_LTO': 'ON'})
+    elif flavour == 'diet':  # U29: everyday's options, its own folder (the game code generated with the register diet)
+        expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON'})
     else:
         fail(f'unknown flavour {flavour!r}')
     for k, v in expect.items():
@@ -197,8 +203,15 @@ def main():
     if os.path.getmtime(nro) < os.path.getmtime(elf):
         fail('the NRO is older than the ELF: the packaging step did not run after the last link')
     nro_info = read_nro(nro)
-    if nro_info.get('name') != 'Theft4 Ultimate':
-        fail(f'NACP name {nro_info.get("name")!r}: not GTA IV\'s NRO')
+    name = nro_info.get('name', '')
+    if not name.startswith('Theft4'):
+        fail(f'NACP name {name!r}: not GTA IV\'s NRO')
+    if nro_info.get('names_by_language') != [name]:
+        fail(f'NACP names differ between languages: {nro_info.get("names_by_language")}')
+    if name != cache.get('THEFT4_NRO_NAME', name):
+        fail(f'NACP name {name!r}, the build asked for {cache.get("THEFT4_NRO_NAME")!r}: the NRO is stale')
+    if '+' in stamp and name == 'Theft4 Ultimate':  # U29: a labelled build must read apart on the Home Menu
+        fail(f'labelled build {stamp} with the plain NACP name {name!r}: a forwarder would show it like any other')
     devkitpro = cache.get('DEVKITPRO', 'C:/devkitPro')
     nm = os.path.join(devkitpro, 'devkitA64', 'bin', 'aarch64-none-elf-nm.exe')
     gcc = os.path.join(devkitpro, 'devkitA64', 'bin', 'aarch64-none-elf-g++.exe')
