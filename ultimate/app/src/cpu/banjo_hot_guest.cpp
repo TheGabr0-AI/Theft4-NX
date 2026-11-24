@@ -312,6 +312,29 @@ REXCVAR_DEFINE_BOOL(gta4_hand_limiter_verify, false, "Theft4/Enhancements",
                     "and the fsel test in the original's order). A difference logs \"[hot] DIFFERENCE sub_828C5A58\", "
                     "keeps the reference value and switches the native's fast path off. A PC verification key")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Theft4-NX (U31): tools/localize_native.py's merged unaligned vector loads (banjo_hand_natives.h, MergedLoadCheck).
+REXCVAR_DEFINE_BOOL(theft4_merged_loads_verify, false, "Theft4/Enhancements",
+                    "Test (PC): every merged lvlx / lvrx / vor load of the copies also runs the original's two loads at "
+                    "the same addresses and compares the three vectors (the guard cannot compare a copy that reaches a "
+                    "call outside it, as sub_8294E390). A difference logs \"[hot] DIFFERENCE merged load\"; a count "
+                    "line at each power of two and every 2^22 checks. Compiled out on the Switch")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace banjo::hand::detail {
+bool MergedLoadsVerifyKey() {
+  static const bool on = REXCVAR_GET(theft4_merged_loads_verify);
+  return on;
+}
+void MergedLoadsChecked(bool same, uint32_t e1) {
+  static std::atomic<uint64_t> checked{0}, differ{0};
+  const uint64_t n = checked.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (!same && differ.fetch_add(1, std::memory_order_relaxed) < 16)
+    REXLOG_WARN("[hot] DIFFERENCE merged load at {:08X} (lvlx / lvrx / vor against the merged load)", e1);
+  if ((n & (n - 1)) == 0 || (n & ((1ull << 22) - 1)) == 0)  // at 1, 2, 4, ... and every 2^22
+    REXLOG_INFO("[hot] merged loads (theft4_merged_loads_verify): {} checked, {} differ", n,
+                differ.load(std::memory_order_relaxed));
+}
+}  // namespace banjo::hand::detail
 
 namespace banjo::hand {
 

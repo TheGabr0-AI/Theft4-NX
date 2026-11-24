@@ -112,8 +112,10 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_command_stage_verify, false, "Banjo/Diagnostics
 REXCVAR_DECLARE(bool, banjo_cpu_verify);
 
 #if REX_PLATFORM_SWITCH
+#include <switch.h>  // threadGetCurHandle
 extern "C" int RexSwitchSystemCore(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
+extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char *name);
 #endif
 
 namespace banjo::renut_gpu::record {
@@ -184,11 +186,22 @@ bool On() {
   static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(banjo_renut_record_worker));
   return on && RecordWorkerAbOn();
 }
+// Theft4-NX (U31): the stage's core. GTA IV runs banjo_system_core 0 (its t4_core_* layout places its own threads on
+// core 3), so the base's system core is -1 and in U30 the stage never started (renut_002.log: "system core -1"). With
+// the four cores granted, core 3 is the stage's here too.
+#if REX_PLATFORM_SWITCH
+int StageCore() {
+  const int sys = RexSwitchSystemCore();
+  if (sys >= 0)
+    return sys;
+  return (RexSwitchProcessCoreMask() & 0x8u) ? 3 : -1;
+}
+#endif
 // banjo-nx (2026-11-21): the deko3d command stage, in 4-core mode only (on the game's cores it would take their time).
 bool StageOn() {
 #if defined(PLUME_DEKO3D) && REX_PLATFORM_SWITCH
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) &&
-                         (RexSwitchSystemCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));
+                         (StageCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));
   return on && g_ab_off.load(std::memory_order_relaxed) != 182;
 #elif defined(PLUME_DEKO3D)
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) && REXCVAR_GET(banjo_deko3d_command_stage_any_core);
@@ -220,9 +233,15 @@ void Worker() {
 #if REX_PLATFORM_SWITCH
   if (g_deko3d_stage) {
     const int priority = REXCVAR_GET(banjo_deko3d_command_stage_priority);
-    const bool moved = RexSwitchMoveCurrentThreadToSystemCore(priority);
-    REXLOG_INFO("[renut] deko3d command stage: thread on the system core {}{} at priority 0x{:X}", RexSwitchSystemCore(),
-                moved ? "" : " (NOT accepted)", priority);
+    // Theft4-NX (U31): without the base's system core, pinned to StageCore() (core 3) at the same priority (the real
+    // svc: the wrapped one takes core 3 out of a mask when banjo_system_core is 0).
+    const bool system = RexSwitchSystemCore() >= 0;
+    const bool moved = system ? RexSwitchMoveCurrentThreadToSystemCore(priority)
+                              : RexSwitchSetCurrentThreadCoresWithSystem(StageCore(), 1u << StageCore()) &&
+                                    RexSwitchSetCurrentThreadPriorityOk(priority);
+    RexSwitchPerfSetThreadName(threadGetCurHandle(), "renut stage");  // the benchmark's thread list
+    REXLOG_INFO("[renut] deko3d command stage: thread on {} core {}{} at priority 0x{:X}", system ? "the system" : "the",
+                StageCore(), moved ? "" : " (NOT accepted)", priority);
   } else {
   const int core = REXCVAR_GET(banjo_renut_record_worker_core);
   const bool priority_ok = RexSwitchSetCurrentThreadPriorityOk(kWorkerPriority);

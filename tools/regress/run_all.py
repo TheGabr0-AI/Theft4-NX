@@ -14,6 +14,7 @@ Tests (subsystems in brackets; --since maps the files changed since REV onto the
   config_check        config_check.py check                   [config, renderer, sdk]
   config_selftest      selftest_config_check.py                [tools]
   bench_selftest       selftest_bench_compare.py               [tools]  (U29)
+  merge_loads_selftest selftest_merge_loads.py                 [tools, cpu]  (U31)
   log_rules_selftest   renderer_log_check on the known U23 regression, when out/console-runs has the logs [tools]
   renderer_log:N       renderer_log_check.py --ref --new (each --log-pair)  [renderer, config]
   bench_compare        bench_compare.py (--bench)              [audio natives, cpu, renderer]
@@ -233,6 +234,10 @@ def main():
         t0 = time.time()
         st, summ, logs, _ = py_tool([str(HERE / "selftest_bench_compare.py")], outdir, "bench_selftest")
         add("bench_selftest", ["tools"], st, summ, logs, t0)
+    if want("merge_loads_selftest"):  # U31: localize_native.py's merged unaligned vector loads
+        t0 = time.time()
+        st, summ, logs, _ = py_tool([str(HERE / "selftest_merge_loads.py")], outdir, "merge_loads_selftest")
+        add("merge_loads_selftest", ["tools", "cpu"], st, summ, logs, t0)
     if want("log_rules_selftest"):
         t0 = time.time()
         present = [(r, n, e) for r, n, e in LOG_SELFTEST if (REPO / r).is_file() and (REPO / n).is_file()]

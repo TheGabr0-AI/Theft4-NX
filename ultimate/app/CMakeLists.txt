@@ -425,6 +425,12 @@ option(SASRT_HOT_CARD_RUNS "The bulk copies (shards 0-11): store cards marked pe
 if(NOT SASRT_HOT_MERGED_STORES)
     target_compile_definitions(renut PRIVATE SASRT_HOT_MERGED_STORES_OFF)
 endif()
+# Theft4-NX (U31): an lvlx / lvrx / vor triple as one 16-byte load in the copies' running form when the two addresses
+# are 16 apart at run time (tools/localize_native.py, merge_vector_loads). OFF: the original statements.
+option(THEFT4_HOT_MERGED_LOADS "Localized copies: merged unaligned vector loads (tools/localize_native.py)" ON)
+if(NOT THEFT4_HOT_MERGED_LOADS)
+    target_compile_definitions(renut PRIVATE THEFT4_HOT_MERGED_LOADS_OFF)
+endif()
 if(NOT SASRT_HOT_PREFETCH)
     target_compile_definitions(renut PRIVATE SASRT_HOT_PREFETCH_OFF)
 endif()

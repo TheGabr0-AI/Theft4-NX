@@ -1174,6 +1174,7 @@ F_FUNC = re.compile(r'^[^\n]*\bvoid f_\w+\(PPCContext& __restrict ctx, uint8_t\*
 
 
 MERGED = [0, 0, 0]  # stvlx / stvrx pairs, stvewx quads, headers with either
+MERGED_LOADS = [0, 0]  # Theft4-NX (U31): lvlx / lvrx / vor triples, headers with one
 # blur-nx (2026-11-11): the stvewx lane as tools/vec_lane_index.py writes it, and the indexed form MS_QUAD matches.
 LANE_FORM = re.compile(r'REX_LANE_U32\((\w+), 3 - \(\(ea & 0xF\) >> 2\)\)')
 IDX_FORM = re.compile(r'(?<![\w.])(\w+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
@@ -1220,6 +1221,126 @@ def merge_vector_stores(text):
 
     text = F_FUNC.sub(func, text)
     return text, counts[0], counts[1]
+
+
+# Theft4-NX (U31, 2026-11-24): the game's unaligned vector load, lvlx vA at e1, lvrx vB at e2, vor vC of the two (the
+# 360 idiom; the copy of sub_8294E390, 28.7 % of the task workers' samples in the U26 street profiles, makes one per
+# vertex of its support search). The generated statements make each half from an aligned 16-byte load and a table
+# shuffle, the right half behind a branch. When e2 == e1 + 16 at run time, vA | vB is the 16 bytes at e1, vA those
+# bytes with the last (e1 & 15) guest bytes zeroed and vB the complement; in the copies' running form (f_*) all three
+# come from one 16-byte load at e1 (vA and vB exact, so a later read of either sees what the original made; when they
+# are dead the compiler drops them). The original statements stay in the else branch (e2 != e1 + 16, or a range the
+# PC's physical view splits) and in o_* (the guard compares against them). Only when the three statements sit in one
+# straight run whose other statements are register arithmetic that leaves e1, e2's registers, temp, vA and vB alone
+# (no memory access, call, branch or label between them). Switch back: CMake THEFT4_HOT_MERGED_LOADS=OFF.
+ML_L = re.compile(r'^(?P<i>\t+)temp\.u32 = (?P<e>' + MS_ADDR + r');\n'
+                  r'(?P=i)simde_mm_store_si128\(\(simde__m128i\*\)(?P<v>[\w.]+)\.u8, REX_SHUFFLE_TABLE\(simde_mm_load_si128\('
+                  r'\(simde__m128i\*\)REX_RAW_ADDR\(temp\.u32 & ~0xF\)\), &VectorMaskL\[\(temp\.u32 & 0xF\) \* 16\]\)\);\n')
+ML_R = re.compile(r'^(?P<i>\t+)temp\.u32 = (?P<e>' + MS_ADDR + r');\n'
+                  r'(?P=i)simde_mm_store_si128\(\(simde__m128i\*\)(?P<v>[\w.]+)\.u8, temp\.u32 & 0xF \? REX_SHUFFLE_TABLE\('
+                  r'simde_mm_load_si128\(\(simde__m128i\*\)REX_RAW_ADDR\(temp\.u32 & ~0xF\)\), &VectorMaskR\[\(temp\.u32 & 0xF\) '
+                  r'\* 16\]\) : simde_mm_setzero_si128\(\)\);\n')
+ML_O = re.compile(r'^(?P<i>\t+)simde_mm_store_si128\(\(simde__m128i\*\)(?P<c>[\w.]+)\.u8, simde_mm_or_si128\(simde_mm_load_si128\('
+                  r'\(simde__m128i\*\)(?P<x>[\w.]+)\.u8\), simde_mm_load_si128\(\(simde__m128i\*\)(?P<y>[\w.]+)\.u8\)\)\);\n')
+ML_DEST = re.compile(r'^\t+(?:simde_mm_store_\w+\((?:\((?:simde__m128i|float|double|uint\w*|int\w*)\*\))?)?'
+                     r'((?:ctx\.)?[A-Za-z_]\w*)\.')
+ML_REGS = re.compile(r'((?:ctx\.)?[A-Za-z_]\w*)\.(?:u|s)\d+')
+ML_UNSAFE = ('REX_RAW_ADDR', 'STORE', 'REX_ST', 'Note', 'Stopped', 'sub_', 'return', 'goto', 'if ', '#', '{', '}', 'temp',
+             'ea', 'BANJO', '__builtin', 'Raw(', 'Load')
+ML_GAP = 6  # other statements allowed between two of the three
+
+
+def merge_vector_loads(text):
+    """The header's text with the unaligned load idiom merged inside the f_* functions; (text, count)."""
+    count = [0]
+
+    def safe(line, keep):
+        if any(u in line for u in ML_UNSAFE) or line.rstrip().endswith(':'):
+            return False
+        d = ML_DEST.match(line)
+        return bool(d) and d.group(1) not in keep
+
+    def func(m):
+        lines = m.group(0).splitlines(keepends=True)
+        out, k = [], 0
+        while k < len(lines):
+            two = ''.join(lines[k:k + 2])
+            ml = ML_L.match(two)
+            if not ml:
+                out.append(lines[k])
+                k += 1
+                continue
+            i, e1, va = ml.group('i', 'e', 'v')
+            regs1 = set(ML_REGS.findall(e1))
+            # the lvrx: within ML_GAP safe statements
+            j, gap1 = k + 2, []
+            mr = None
+            while j < len(lines) and len(gap1) <= ML_GAP:
+                mr = ML_R.match(''.join(lines[j:j + 2]))
+                if mr:
+                    break
+                if not safe(lines[j], regs1 | {va}):
+                    break
+                gap1.append(lines[j])
+                j += 1
+            if not mr or mr.group('i') != i:
+                out.append(lines[k])
+                k += 1
+                continue
+            e2, vb = mr.group('e', 'v')
+            regs2 = set(ML_REGS.findall(e2))
+            if vb == va:
+                out.append(lines[k])
+                k += 1
+                continue
+            # the vor: within ML_GAP safe statements after the lvrx
+            q, gap2 = j + 2, []
+            mo = None
+            while q < len(lines) and len(gap2) <= ML_GAP:
+                mo = ML_O.match(lines[q])
+                if mo:
+                    break
+                if not safe(lines[q], regs1 | regs2 | {va, vb}):
+                    break
+                gap2.append(lines[q])
+                q += 1
+            if (not mo or mo.group('i') != i or {mo.group('x'), mo.group('y')} != {va, vb}
+                    or any(not safe(g, regs2) for g in gap1)):
+                out.append(lines[k])
+                k += 1
+                continue
+            n = count[0]
+            count[0] += 1
+            w, ok = f'mlw_{n}', f'mlk_{n}'
+            # e2's registers are not written between the lvlx and the lvrx (checked above), so e2 is read at the lvlx.
+            out.append(f'#if !defined(THEFT4_HOT_MERGED_LOADS_OFF)\n'
+                       f'{i}simde__m128i {w};\n{i}bool {ok};\n'
+                       f'{i}{ok} = uint32_t({e2}) == uint32_t({e1}) + 16u && ::banjo::hand::detail::Straight(uint32_t({e1}), 16u);\n'
+                       f'{i}if ({ok}) [[likely]] {{\n'
+                       f'{i}\t{w} = REX_BSWAP128(simde_mm_loadu_si128((simde__m128i*)REX_RAW_ADDR(uint32_t({e1}))));\n'
+                       f'{i}\t::banjo::hand::detail::MergedLoadCheck(base, uint32_t({e1}), {w});  // PC test key only\n'
+                       f'{i}}}\n'
+                       f'#endif\n')
+            out.append(lines[k])  # temp.u32 = e1;
+            out.append(f'#if !defined(THEFT4_HOT_MERGED_LOADS_OFF)\n'
+                       f'{i}if ({ok}) [[likely]] simde_mm_store_si128((simde__m128i*){va}.u8, simde_mm_andnot_si128('
+                       f'::banjo::hand::detail::RightBytesMask(temp.u32), {w}));\n{i}else\n#endif\n')
+            out.append(lines[k + 1])
+            out.extend(gap1)
+            out.append(lines[j])  # temp.u32 = e2;
+            out.append(f'#if !defined(THEFT4_HOT_MERGED_LOADS_OFF)\n'
+                       f'{i}if ({ok}) [[likely]] simde_mm_store_si128((simde__m128i*){vb}.u8, simde_mm_and_si128('
+                       f'::banjo::hand::detail::RightBytesMask(temp.u32), {w}));\n{i}else\n#endif\n')
+            out.append(lines[j + 1])
+            out.extend(gap2)
+            out.append(f'#if !defined(THEFT4_HOT_MERGED_LOADS_OFF)\n'
+                       f'{i}if ({ok}) [[likely]] simde_mm_store_si128((simde__m128i*){mo.group("c")}.u8, {w});\n{i}else\n#endif\n')
+            out.append(lines[q])
+            k = q + 1
+        return ''.join(out)
+
+    text = F_FUNC.sub(func, text)
+    return text, count[0]
 
 
 def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=None):
@@ -1628,6 +1749,9 @@ inline void NativeCounted(PPCContext& ctx, uint8_t* base) {{
     MERGED[1] += merged_quads
     if merged_pairs or merged_quads:
         MERGED[2] += 1
+    header, merged_loads = merge_vector_loads(header)  # Theft4-NX (U31)
+    MERGED_LOADS[0] += merged_loads
+    MERGED_LOADS[1] += 1 if merged_loads else 0
     path = os.path.join(out_dir, f'n_{rid}.h')
     os.makedirs(out_dir, exist_ok=True)
     try:
@@ -1788,6 +1912,7 @@ def main():
                 f.write(text)
         print(f'localize_native: merged vector stores: {MERGED[0]} stvlx/stvrx pairs and {MERGED[1]} stvewx quads in '
               f'{MERGED[2]} copies')
+        print(f'localize_native: merged vector loads: {MERGED_LOADS[0]} lvlx/lvrx/vor triples in {MERGED_LOADS[1]} copies')
         print(f'localize_native: {len(entries)} copies in {shown(a.out)}'
               + (f'; bulk: {len(made)} copies in {SHARDS} shards' if a.bulk else ''))
         if skipped:

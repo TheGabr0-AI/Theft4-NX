@@ -206,6 +206,41 @@ struct B16 {
   return ::banjo::hot::PhysOff(a) == ::banjo::hot::PhysOff(a + n - 1u);
 }
 
+// Theft4-NX (U31): merge_vector_loads (tools/localize_native.py). In a vector register's host byte order (host byte i
+// is guest byte 15 - i), the bytes an lvrx at a brings: host bytes 0 .. (a & 15) - 1 set, the rest clear (none when a
+// is 16-aligned). The lvlx at a - 16 brings the complement.
+[[gnu::always_inline]] inline simde__m128i RightBytesMask(uint32_t a) {
+  return simde_mm_cmpgt_epi8(simde_mm_set1_epi8(int8_t(a & 0xFu)),
+                             simde_mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
+}
+
+#if !REX_PLATFORM_SWITCH
+bool MergedLoadsVerifyKey();                      // banjo_hot_guest.cpp: theft4_merged_loads_verify (a PC key)
+void MergedLoadsChecked(bool same, uint32_t e1);  // counted, the first differences logged
+#endif
+// Theft4-NX (U31, PC test): the merged load w (the 16 bytes at e1, register order) against the original statements'
+// lvlx at e1 and lvrx at e1 + 16 (the same tables, the same addresses): their OR, and each half from w's masks.
+[[gnu::always_inline]] inline void MergedLoadCheck([[maybe_unused]] uint8_t* base, [[maybe_unused]] uint32_t e1,
+                                                   [[maybe_unused]] simde__m128i w) {
+#if !REX_PLATFORM_SWITCH
+  if (!MergedLoadsVerifyKey()) [[likely]]
+    return;
+  const uint32_t e2 = e1 + 16u;
+  const simde__m128i l = REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(e1 & ~0xFu)),
+                                           &VectorMaskL[(e1 & 0xFu) * 16]);
+  const simde__m128i r = e2 & 0xFu ? REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(e2 & ~0xFu)),
+                                                       &VectorMaskR[(e2 & 0xFu) * 16])
+                                   : simde_mm_setzero_si128();
+  const simde__m128i m = RightBytesMask(e1);
+  auto same = [](simde__m128i a, simde__m128i b) {
+    return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(a, b)) == 0xFFFF;
+  };
+  MergedLoadsChecked(same(simde_mm_or_si128(l, r), w) && same(l, simde_mm_andnot_si128(m, w)) &&
+                         same(r, simde_mm_and_si128(m, w)),
+                     e1);
+#endif
+}
+
 // sasrt-nx (2026-11-11, port 74; its idea 57, sasrt-nx's of 2026-11-08): the four stvewx of one vector at e0, e0 + 4,
 // e0 + 8, e0 + 12 (e0 4-aligned), merged by tools/localize_native.py (merge_vector_stores): word j of [e0, e0 + 16) gets
 // the vector's lane 3 - (((e0 >> 2) + j) & 3) (the generated code's lane-by-address form); with the host's lane order
