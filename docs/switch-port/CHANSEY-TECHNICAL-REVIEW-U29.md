@@ -1,4 +1,4 @@
-# Theft4-NX: technical review for ChanseyIsTheBest (U29, updated for U30, 2026-11-24)
+# Theft4-NX: technical review for ChanseyIsTheBest (U29, updated for U30 and U31, 2026-11-24)
 
 A self-contained summary of the GTA IV port on renut_nx_ultimate_base, written so that it can be read without the
 project's conversation history. Every number carries its source:
@@ -15,9 +15,9 @@ project's conversation history. Every number carries its source:
 **Where the code is.** Repository `https://github.com/TheGabr0-AI/Theft4-NX`, branch `sync-clean`.
 
 - **Public** (on GitHub today): up to `fe59f5d` (U18, 2026-11-18) only.
-- **Local only** (not on GitHub; every push since U18 failed on SSH authentication): every commit from U19 to U30,
+- **Local only** (not on GitHub; every push since U18 failed on SSH authentication): every commit from U19 to U31,
   including all those this review names (U27 `7c192dc`, `e46d0e2`; U28 `e0f7b39`, `8a63529`, `d1d95cf`; U29
-  `06fae4e`, `525bc87`, `f1fa641`; U30 in section 11). File paths below are those of the local tree; at `fe59f5d` many
+  `06fae4e`, `525bc87`, `f1fa641`; U30 and U31 in section 11). File paths below are those of the local tree; at `fe59f5d` many
   of them exist in an earlier form or not at all. Nothing here should be read as "available on GitHub" until the push
   works; on request we can send the files or a patch series directly.
 
@@ -79,7 +79,8 @@ project's conversation history. Every number carries its source:
 | U27 | task/anim workers at the main's priority 0x3A (A/B) | main's waits 18.0 -> 13.5 ms a frame, frame **+0.81 ms** (worse), p95 +2.3 [SW]: rejected |
 | U28 | the same commit built with LTO (A, B, A) | -3.4 % vs the one valid A launch [SW]: under the 5 % bar, not adopted (section 9) |
 | U29 | the register diet's last two codegen keys (section 9) | **-4.9 % ms a frame** vs the one valid -O3 launch [SW]; main 38.9 -> 36.9 ms of CPU a frame; kept as the default |
-| U30 | your ports 250-254 (command stage on core 3), 146 more machine copies (main thread, 16.4 % of its samples), the XMA cache made fail-soft | packaged for the console (A = U29 diet, B = U30, A); forecast 0 to -8 % [est.] |
+| U30 | your ports 250-254, 146 more machine copies (main thread, 16.4 % of its samples), the XMA cache made fail-soft | **+1.7 % ms a frame** vs the mean of two A launches [SW], inside the ±2 % between the two A launches: not shown either way; per draw the renderer is unchanged (B drew 5 % more draws: the scene). **The command stage never started**: the port gates it on the base's system core, and GTA IV runs `banjo_system_core 0` (its own layout puts threads on core 3): log `system core -1`, no stage thread. Our U30 report said otherwise |
+| U31 | the stage really on core 3 (pinned by us when the process has core 3, thread `renut stage`), the 360 unaligned-load idiom (`lvlx`/`lvrx`/`vor`) merged into one load in the machine copies (the GJK support loop of `8294E390` among them), a permanent optimisation register | packaged for the console (A = U29 diet, B = U31, A; optional B without the stage) |
 
 ## 5. CPU profile
 
@@ -261,8 +262,9 @@ in U30).
 | texture-cache shortcut A/B 170 (U26) | no cost, no visible change [SW] | kept |
 | `banjo_renut_resolve_skip` off | never applied (latched at start) | retest in U29 |
 | register diet (U29) | **-4.9 % ms a frame** [SW], main 38.9 -> 36.9 ms of CPU a frame; static -4.2 % CPU-weighted code size | kept, the default |
-| ports 250-254, command stage on core 3 (U30) | plume + libdeko3d were 21.3 % of renut render (~7.7 ms a frame on core 1) [SW+diag U26] | console A/B pending |
-| 146 more bulk machine copies (U30) | PC guard: 0 differences over 32.7 M compared calls; no static forecast (copies inline their callees, size does not drop) | console A/B pending |
+| ports 250-254, command stage on core 3 (U30) | the stage never ran in U30 (no system core with `banjo_system_core 0`); `kick_submit` off: kickoffs 73 -> 29 a second [SW] | U31: stage pinned to core 3 by us; console A/B pending |
+| 146 more bulk machine copies (U30) | PC guard: 0 differences over 32.7 M compared calls; [SW U30] no difference above the noise (task workers -5 % of a core in one launch, not in another) | kept as candidates: exact, no measured cost |
+| merged unaligned vector loads in the copies (U31) | 46 sites in 26 copies, 7 in the GJK support loop (`8294E390`, 28.7 % of the task workers' samples [SW+diag U26]); ~12 of ~35 ARM instructions a vertex were the load [static] | console A/B pending |
 | resolve skip as the flicker cause | 0 skips in every U28/U29 report: it never fires in GTA IV | ruled out |
 
 ## 11. Code and entry points
@@ -284,7 +286,10 @@ Commits (local, see the note at the top): U27 `7c192dc`, `e46d0e2`; U28 `e0f7b39
 `06fae4e` (NACP name per build, `bench_compare` by launch, restart-key warning), `525bc87` (the register diet,
 `ultimate/app/config/register_diet.toml`), `f1fa641` (the U29 documentation, the native generators adapted); U30
 `37bf5bc` (ports 250-254 merged, the 146 copies with 58 `# out:` lines, the XMA cache, the barrier log line) and the U30
-documentation commit. All local: see the note at the top.
+documentation commit `424aa50`; U31: the stage on core 3 (`banjo_renut_record.cpp`, `StageCore`), the merged loads
+(`ultimate/tools/localize_native.py` `merge_vector_loads`, `banjo_hand_natives.h` `RightBytesMask`,
+`tools/regress/selftest_merge_loads.py`), the register `docs/switch-port/23-registro-ottimizzazioni.md`. All local:
+see the note at the top.
 
 ## 12. Open problems, by priority
 
@@ -308,10 +313,12 @@ We would value a technical answer with files, functions and reasons rather than 
 1. **CPU and job system.** Have you seen a GTA-like main thread whose joins on its own sysTaskManager /
    crmtScheduler workers cost more than the work itself (9 ms of join for ~3.4 ms of work per worker) on a
    CPU-full Switch? What did you change (scheduling, worker count, wake-up path, core 3), and in which port?
-2. **Core 3.** U30 takes your ports 250-254 whole (the deko3d command stage on core 3 at 0x2E, the warm helper,
-   stage submit). Our core 3 already holds RAGE Audio (0x3B, prefers core 3, ~34 % of a core), AudioUpd, the
-   streamer and `uam` (we kept `uam` there, against port 254's lesson, to change one thing at a time). Which of these
-   did you move off core 3 for banjo-nx, and did RAGE-like audio threads suffer under the stage?
+2. **Core 3.** U30 took your ports 250-254 whole, but the stage gates itself on the base's system core and GTA IV
+   runs `banjo_system_core 0` (our `t4_core_*` layout places RAGE Audio, AudioUpd, the streamer and `uam` on core 3),
+   so it never started. U31 pins it to core 3 at 0x2E when the process has core 3, and leaves the warm helper off.
+   Our core 3 already holds RAGE Audio (0x3B, prefers core 3, ~34 % of a core), AudioUpd, the streamer and `uam`.
+   Which of these did you move off core 3 for banjo-nx, did RAGE-like audio threads suffer under the stage, and is
+   pinning the stage without the system-core mode a configuration you would expect to work?
 3. **Machine copies on a flat main thread.** Before U30 62.5 % of GTA IV's main-thread samples were plain generated
    code; U30 adds 204 bulk copies at `--min-samples 2` (27.8 % of its samples). Is there a known lower bound of
    function size or call count under which a copy loses on the console (sasrt-nx's 40-instruction rule aside), and
@@ -322,8 +329,10 @@ We would value a technical answer with files, functions and reasons rather than 
 5. **XAudio router** `8216D7E0` (~16 % of a core): is there a native of the XAudio route loop in any port that we
    could adapt (exact, or within your inexact tolerance)?
 6. **Flicker on emissive lights.** Have you seen night lights / signs / glass flicker in a deko3d port? In GTA IV the
-   resolve skip never fires (0 skips in every launch) and the copy-run barriers (port 250) changed nothing visible;
-   U30 tests the depth hand-over off. Was it one of those, or vertex-shader depth reads, in your games?
+   resolve skip never fires (0 skips in every launch), the copy-run barriers (port 250) and the depth hand-over off
+   (U30) changed nothing visible. It seems to fade when the signs switch off. U31 tests our own U19 rule that leaves
+   ONE/ONE additive pipelines on 7e3 targets unclamped (the 360 saturates the blended sum in EDRAM; we let it run
+   past). Did a port see overbright additive sums on 7e3 targets flicker in bloom or exposure?
 8. **GPU at 50 ms a frame.** Our next wall after the CPU: shadows ~7.7 ms (2,066 draws at ~3.7 us), resolves
    6.0 + 1.9 ms, two full-screen passes 4.7 ms. Which GPU-side change paid most in your ports at 720p?
 

@@ -289,3 +289,14 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
   preparare la prova, cercare la riga che ne dice il valore; se non c'è, aggiungerla.
 - **Leggere i contatori della scorciatoia prima di provarla come causa** di un difetto (U28-U29: il salto delle
   resolve non scattava mai; due prove sulla console per una chiave che non faceva niente).
+
+## U31 (2026-11-24): due regole nuove
+
+- **Una funzione nuova va vista partire nel log prima di attribuirle un risultato.** U30 ha misurato "la fase dei comandi
+  sul core 3" che non era mai partita (la porta richiede il system core della base; GTA IV ha `banjo_system_core 0`).
+  Per ogni intervento che crea un thread o accende un percorso: la riga di avvio (`[renut] deko3d command stage: thread
+  on ... core 3`) e il thread nell'elenco del benchmark (`renut stage`) vanno cercati nel primo avvio della prova; il
+  pacchetto U31 lo controlla nella lettura.
+- **Un'ottimizzazione esatta e senza costo misurato non si toglie** (doc 23, la regola permanente): le soglie valgono
+  per la build complessiva. Un confronto di NRO sotto il ±2 % con due avvii A è "non dimostrato", e i draw per frame
+  di ogni avvio vanno letti accanto al tempo del render (cambiano del 5-10 % con la scena).

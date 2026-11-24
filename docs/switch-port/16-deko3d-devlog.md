@@ -4750,3 +4750,15 @@ cache of specialisation answers (`SpecKeep`) got the blend words in its key, bec
 them. Ports 242-249 were already in (U25). Flicker: the resolve skip never fires in GTA IV (0 skips in every U28/U29
 report), so it is ruled out; U30's optional launch turns the depth hand-over off (~135 depth resolves a 10 s not drawn
 in the street, sampled from the target image by later passes).
+
+**U31 (2026-11-24, doc 22 §16).** U30 on the console: B +1.7 % ms a frame against the mean of two A launches, inside
+the ±2 % between the two A; per draw the renderer is unchanged (B drew 5 % more draws: the scene). **The command stage
+never started in U30**: `StageOn()` asks for the base's system core, and GTA IV runs `banjo_system_core 0` (its
+`t4_core_*` layout places its own threads on core 3), so the log says `system core -1` and no stage thread appears. The
+other effects of ports 251-254 were on: kick submit off (kickoffs 73 -> 29 a second, libnx 4.2 -> 1.5 ms a second).
+U31 starts the stage on core 3 when the process has it (`StageCore()` in `banjo_renut_record.cpp`; the real svc, since
+the wrapped one strips core 3 with `banjo_system_core 0`), priority 0x2E as in the base, thread named `renut stage`;
+the warm helper stays off (it still wants the system core). The U30 FLICKER launch had the depth hand-over really off
+(no `depth hand-over` counter line in its log; 141 a 10 s in B) and changed nothing clear: ruled out as the main cause.
+The next flicker test is the U19 rule `gta4_renut_clamp_7e3_skip_additive` (ONE/ONE pipelines on 7e3 targets not
+clamped, while the 360 saturates the blended sum in EDRAM).

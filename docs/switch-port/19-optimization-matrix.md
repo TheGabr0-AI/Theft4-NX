@@ -500,3 +500,16 @@ U25 (doc 22 §10): misurato U24 sulla console, strada: CPU 70 ms a fotogramma, G
 | Salto delle resolve | `banjo_renut_resolve_skip` | **escluso dal flickering** | 0 salti in ogni rapporto U28-U29 | non fa niente in GTA IV |
 | Depth hand-over (flickering?) | `banjo_deko3d_depth_handover` | prova facoltativa U30 | — | ~135 resolve a 10 s in strada |
 | Cache dei frame XMA senza terminate | `sdk/src/audio/xma_context.cpp` | **default U30** | U29: un crash `bad_alloc` in un avvio su sei | il frame non va in cache, una riga di avviso |
+
+## 18. U31 (2026-11-24): U30 letta, la fase dei comandi accesa davvero, i caricamenti fusi
+
+Il registro cumulativo con la regola permanente (non scartare un guadagno piccolo e reale) è `23-registro-ottimizzazioni.md`.
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| 146 copie in più (U30) | `localized_bulk.txt` | **tenute, candidate** | SW U30: +1,7 % ms/frame di B, dentro il ±2 % tra i due A; render per draw uguale | esatte (guard), senza costo misurato; doc 22 §16.1 |
+| Fase dei comandi sul core 3 | `banjo_renut_record.cpp` `StageCore()` | **in prova** U31 (NRO B) | SW U30: mai partita (`system core -1`) | ora fissata al core 3 senza il system core; facoltativa NOSTAGE |
+| Caricamenti `lvlx`/`lvrx`/`vor` fusi nelle copie | `localize_native.py` `merge_vector_loads`; CMake `THEFT4_HOT_MERGED_LOADS` | **in prova** U31 | statico: 46 terne in 26 copie, 7 nel ciclo dei vertici di `8294E390` | guard sul PC; doc 22 §16.3 |
+| Depth hand-over (flickering?) | `banjo_deko3d_depth_handover` | **escluso come causa principale** | SW U30 FLICKER: chiave spenta e verificata, visivo non conclusivo | resta acceso |
+| Clamp 7e3 anche sulle luci additive (flickering?) | `gta4_renut_clamp_7e3_skip_additive` | prova facoltativa U31 | — | la 360 satura la somma; doc 22 §16.5 |
+| LTO | `build_switch.bat lto` | **candidata** (riclassificata) | SW U28 −3,4 % su un avvio | da rimisurare con A/B/A su una base nuova |

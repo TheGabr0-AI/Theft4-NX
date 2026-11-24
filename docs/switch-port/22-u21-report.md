@@ -1683,3 +1683,161 @@ realistico è **~20 fps (50 ms)**, dove la GPU diventa il limite; i 30 fps chied
   prova), `GIOCARE`, `FLICKER` (depth hand-over spento), `elf-A`, `elf-B`, `LEGGIMI-U30.txt`, `SHA256SUMS.txt`.
 - Prova (~12 minuti): A, B, A; da 2:30 fermi nella strada di riferimento; U25audio × 2, 45 s ciascuno da 150 s; nessuno
   strumento acceso. Facoltativa: un avvio di B con il depth hand-over spento (~4 minuti).
+
+## 16. U31 (2026-11-24): U30 letta, la fase dei comandi accesa davvero, i caricamenti non allineati fusi
+
+Etichette come in §15: [SW] misura della console, [SW+diag] console con diagnostica, [PC] misura del PC, [stima],
+[statico] lettura del codice o del binario.
+
+### 16.1 U30 sulla console [SW: `out/console-runs/u30`, `bench_compare.py` per avvio]
+
+Tre avvii A (U29 dieta), B (U30), A, due segmenti di 45 s ciascuno nella strada, più l'avvio facoltativo FLICKER (B,
+depth hand-over spento). Nessun crash, audio 100 % in tutti i segmenti.
+
+| avvio | NRO | fps | ms/frame | p95 | p99 | GPU ms | render ms | draw | core 0/1/2/3 % | main | T4 Render | renut render | worker (somma) | RAGE Audio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 1 | A | 14,72 | 67,94 | 73,50 | 77,36 | 49,44 | 35,02 | 3.051 | 94,7/90,6/89,9/80,9 | 53,9 | 38,9 | 50,8 | 50,0 | 33,9 |
+| 2 | B | 14,32 | 69,83 | 75,62 | 78,77 | 49,63 | 37,59 | 3.209 | 94,3/91,1/90,6/81,5 | 53,4 | 41,0 | 53,5 | 47,6 | 34,4 |
+| 3 | A | 14,43 | 69,32 | 74,55 | 79,14 | 49,83 | 35,55 | 3.078 | 94,8/91,1/89,9/81,1 | 53,6 | 38,2 | 50,6 | 50,4 | 35,5 |
+| F | B, hand-over spento | 14,48 | 69,06 | — | — | 49,37 | 38,21 | 3.354 | — | 52,3 | 40,2 | 54,8 | 50,1 | — |
+
+(thread in % di un core; worker = somma dei task worker.)
+
+- **B contro la media dei due A: +1,7 % ms/frame (69,83 contro 68,63), p95 +1,6 ms, p99 +0,6 ms.** I due A differiscono
+  tra loro di 1,38 ms (2,0 %): la differenza di B è dentro la precisione di due avvii. Non è un guadagno; non è
+  una perdita dimostrata. Coerente con la nota dell'utente ("nessun miglioramento percepibile, forse peggio").
+- **I draw:** B ha disegnato il 5 % di draw in più (3.153-3.354 nei suoi tre avvii, FLICKER compreso, contro
+  3.027-3.125 degli A). È la scena, non il codice: la stessa NRO U29 O3 andava da 3.290 a 3.439 tra avvii. Per draw
+  il render è identico: renut render 16,65 / 16,44 (A) contro 16,67 / 16,34 (B, FLICKER) millesimi di core per draw,
+  T4 Render 12,73 / 12,39 contro 12,78 / 11,99. L'aumento di render thread e renut render di B (+2,5 e +2,8 punti di
+  core) è spiegato dai draw.
+- **A. Port 251-254 e il core 3: la fase dei comandi non è mai partita.** `renut_002.log` (B): `system core: process
+  cores 0xF, system core -1 (banjo_system_core 0; game threads on 0x7)`, e nessuna riga `deko3d command stage`;
+  nell'elenco dei thread non c'è un thread della fase. La porta la accende solo con il "system core" della base
+  (`RexSwitchSystemCore() >= 0`); GTA IV gira con `banjo_system_core = 0` perché il core 3 lo assegna il suo layout
+  (`t4_core_*`). In U30 quindi: lavoro trasferito 0, risparmio del render thread 0, costo sul core 3 0 (core 3 81,5 %
+  contro 80,9-81,1 %). L'affermazione di U30 "la fase dei comandi sul core 3" era sbagliata: corretta qui e nel
+  rapporto per Chansey. Gli altri effetti delle porte erano attivi: `kick_submit` spento (kickoff 73 → 29 al
+  secondo, libnx 4,2 → 1,5 ms/s), copy-run barriers spente (riga `[deko3d] barriers` nel log).
+- **B. Le 146 copie.** La NRO non ha lo stack sampler acceso (benchmark senza diagnostica pesante), quindi quali copie
+  la console raggiunga non si può dire da U30; la scelta veniva dai profili U26 [SW+diag]. Per thread: main −0,5 punti
+  (53,4 contro 53,9 / 53,6), task worker −2,6 punti di core (47,6 contro 50,0 / 50,4: −5 %), ma l'avvio FLICKER della
+  stessa B ha 50,1. Nessun effetto misurabile sopra il rumore. Il codice delle copie è esatto (guard: 0 differenze su
+  32,7 M chiamate) e non costa CPU misurabile: per la regola del registro (doc 23, regole 2-3) **restano come
+  candidate**. Le più costose dei profili U26: `sub_8294E390` (28,7 % dei campioni dei task worker: la ricerca del
+  vertice di supporto della fisica, §16.3), `sub_82221530` (7,1 %, non copiabile), `sub_82954120` (5,8 %); il main
+  è piatto (la prima, `sub_828D9E50`, 3,7 %).
+- **FLICKER:** la chiave era davvero spenta (la riga `depth hand-over` manca nel log del FLICKER; nell'avvio B normale:
+  141 resolve non disegnate ogni 10 s). Visivamente non conclusivo [utente]: il depth hand-over non è la causa
+  principale del flickering. Il costo di tenerlo spento: nessuno misurabile (69,06 ms, dentro il rumore).
+
+### 16.2 Baseline e percorso critico [SW U30]
+
+- **Baseline: A = U29 dieta** (`0.7.0-u29diet`): la migliore misurata e stabile (U29 −4,9 %; in U30 67,9-69,3 ms).
+  U30 non la batte. U31 B parte da U30 (porte e copie tenute: esatte, senza costo misurato) e aggiunge §16.3-16.4.
+- Il frame [SW U30, A]: 68,6 ms; GPU 49,6 ms; main 53,7 % di un core = 36,9 ms di CPU a frame; T4 Render 38,5 % =
+  26,4 ms; renut render 50,7 % = 34,8 ms (core 1, priorità 0x2C sopra il main); task worker 50 % = 34,3 ms su tre
+  thread; mixer 50 % (audio, fuori dal percorso del frame); RAGE Audio 34 % sul core 3. Core 0-2 al 90-95 %.
+- Che cosa impedisce i 33,3 ms: la stessa risposta di §15.3, ora con U30. La GPU a 49,6 ms è il tetto (~20 fps); prima
+  di arrivarci il frame è limitato dalla **somma della CPU sui core 0-2** (main, RenderThread, renut render, worker,
+  mixer: ~2,8 core di lavoro su 3), cioè il main che aspetta un core e i worker. Togliere lavoro dai core 0-2 (o
+  spostarlo sul core 3, che ha ~19 % libero) accorcia il frame; spostarlo tra i core 0-2 no (U27).
+
+### 16.3 Che cosa fa U31 [implementato; PC: guard e test; Switch: da misurare]
+
+1. **La fase dei comandi sul core 3, accesa davvero** (`banjo_renut_record.cpp`): `StageCore()` = il system core della
+   base se c'è, altrimenti il core 3 quando il processo lo ha (maschera 0xF). Il thread si chiama `renut stage`
+   (visibile nell'elenco dei thread del benchmark), fissato al core 3 con la svc reale (quella avvolta toglie il core 3
+   dalle maschere con `banjo_system_core 0`), priorità 0x2E come nella base (sopra RAGE Audio, 0x3B, che ha la
+   maschera 0xF e può passare sui core 0-2; sotto il mixer 0x2D, che sta sui core 0-2). Il cache-warming helper resta
+   spento (vuole ancora il system core): meno carico sul core 3. Chiave di ritorno `banjo_deko3d_command_stage = false`
+   (prova facoltativa NOSTAGE). [stima] plume + libdeko3d = 21,3 % di renut render (~7,4 ms a frame) escono dal core 1;
+   il core 3 passa da ~81 % a ~92 %. Rischi: RAGE Audio spinto sui core 0-2 (parte del guadagno resa), l'audio
+   (misurato: `audio_pct`), la correttezza della fase con il nostro renderer (la base la usa con Banjo; GTA IV non l'ha
+   mai eseguita). Il PC non usa deko3d: niente prova sul PC.
+2. **Caricamenti vettoriali non allineati fusi nelle copie** (`tools/localize_native.py`, `merge_vector_loads`;
+   CMake `THEFT4_HOT_MERGED_LOADS`). L'idioma della 360 `lvlx vA,e1` / `lvrx vB,e2` / `vor vC,vA,vB` è generato come due
+   load allineati con una permutazione da tabella ciascuno (la seconda dietro un ramo). Quando e2 = e1 + 16, vC sono i
+   16 byte a e1, vA quei byte con gli ultimi (e1 & 15) azzerati e vB il complemento: nella forma veloce delle copie
+   (`f_*`) tutti e tre vengono da un solo load a e1 con due maschere esatte (`RightBytesMask`); vA e vB morti
+   spariscono al compilatore. Le istruzioni originali restano nel ramo di riserva e nella forma `o_*` con cui il guard
+   confronta. [statico] 46 terne in 26 copie; 7 in `sub_8294E390`, la ricerca del vertice di supporto (un Duff's device
+   a 4 passi su vertici compressi a 3 × int16): l'ARM64 di U30 fa ~35 istruzioni per vertice, ~12 delle quali per
+   il caricamento. [statico, ELF della U31] il percorso veloce c'è (controllo del giro dei 4 GB, un `ldr q` non
+   allineato, un `tbl` con la maschera d'inversione costante) ma il compilatore l'ha messo **fuori linea** dietro un
+   `cbnz` su r27 (= 16), con due salti presi per vertice; la tabella della metà sinistra e la seconda metà (anch'essa
+   fuori linea nella U30) spariscono. Risparmio reale ~6-8 istruzioni e un caricamento di tabella per vertice:
+   [stima] −15/−20 % per vertice (non −30 %), da 0 a ~−1,5 ms di CPU dei worker a frame. Il layout migliore (uscire dal
+   ciclo una sola volta su r27 == 16) è per la U32.
+3. **Registro delle ottimizzazioni** (doc 23) con la regola permanente del U31 (non scartare un guadagno piccolo e
+   reale; soglie sulla build complessiva).
+4. **Flickering, una prova mirata** (§16.5).
+
+Non fatto in U31: una riscrittura nativa a mano dell'intera `sub_8294E390` (793 istruzioni PPC, 11 chiamate: il ciclo
+dei vertici è la parte vettoriale; il resto è la scelta delle forme e il simplesso), la LTO di nuovo (candidata, doc
+23), altre porte della base (255-263, valutate in §15.4), un nuovo profilo GPU (la GPU resta a 49,4-50,0 ms in ogni
+avvio U30: §15.3 ha già le fasi; diventa la priorità quando la CPU scende sotto).
+
+Stime [non misure]: fase dei comandi da 0 a −5 % ms/frame (dipende da quanto RAGE Audio viene spinto sui core 0-2);
+caricamenti fusi da 0 a −2 %; insieme da 0 a −7 %. Criterio di adozione della build: almeno −3 % contro la media dei
+due avvii A, p95/p99 non peggiori, audio 100 %, nessun crash o difetto visivo nuovo. Se B non passa, la NOSTAGE
+dice quale dei due interventi pesa.
+
+### 16.4 Test [PC]
+
+- **Generazione:** due rigenerazioni da zero (`tools/ultimate/regenerate.ps1`, 1.217 file, 37.067 funzioni, manifest
+  `gen-u31.json`). Confronto file per file con l'albero costruito della U30 (`app/generated-u30-built`): fuori da
+  `hot/` cambiano solo i tre timbri della codegen; in `hot/` le 26 copie con le terne e le 12 liste dei frammenti (solo
+  i commenti con le dimensioni). Tolti i blocchi `THEFT4_HOT_MERGED_LOADS_OFF`, le 26 copie sono byte per byte quelle
+  della U30. Un primo tentativo con `post_codegen.py` sull'albero già elaborato non era idempotente (un
+  `REX_LOOP_BARRIER` in più, l'hoist del flush, l'ordine di una macro del PCH: lo stesso difetto di doc 19 §9):
+  scartato, conservato in `app/generated-u31-reprocessed`.
+- **Guard** (avvio di verifica, 180 s, chiavi di verifica di tutti i nativi): 0 differenze su 57,0 M chiamate
+  confrontate (394-401 copie raggiunte). `sub_8294E390` è raggiunta (2.249-2.412 chiamate per avvio) ma **non
+  confrontabile** dal guard (chiama funzioni fuori dalla copia): per questo la U31 ha un controllo proprio.
+- **`theft4_merged_loads_verify`** (chiave PC, compilata via sulla Switch): a ogni caricamento fuso rifà `lvlx` e
+  `lvrx` con le istruzioni originali agli stessi indirizzi e confronta i tre vettori: **8.388.608 caricamenti
+  controllati, 0 differenze** (avvio di 180 s, ogni copia con una terna).
+- `run_all.py`: PASS 10/10 (nuovo `merge_loads_selftest`: l'idioma con un'istruzione in mezzo si fonde, la forma
+  `o_*` no, uno store, una scrittura del registro d'indirizzo o un'etichetta in mezzo la fermano), `config_check`
+  0 avvisi (`sasrt_renut_depth_restore` acceso), `natives_reproducible` PASS.
+- Avvio benchmark PC: 63-67 fps, nessun crash, audio presente. Non è un guadagno della Switch e non è confrontabile
+  con U30 (allora la build Switch girava in parallelo).
+- La fase dei comandi non si prova sul PC (usa Vulkan, non deko3d).
+
+### 16.5 Flickering [analisi; prova facoltativa U31]
+
+- Escluse con i dati: il salto delle resolve (0 salti, §15.5), le copy-run barriers (spente da U30, nessun cambio),
+  il depth hand-over (U30 FLICKER: chiave spenta e verificata nel log, visivo non conclusivo).
+- L'indizio U30 [utente]: il flickering resta, "forse meno evidente dopo lo spegnimento delle insegne"; U28-U29 avevano
+  già visto il calo dopo ~3:25 quando le luci emissive si spengono (§14.4). Il fenomeno segue le **luci additive**
+  (insegne, lampioni, finestre accese: ONE/ONE).
+- L'unica regola del nostro renderer che tratta a parte proprio quelle è `gta4_renut_clamp_7e3_skip_additive` (U19):
+  le pipeline ONE/ONE/ADD su un target 7e3 non vengono limitate (per togliere il disco della lampada). Sulla 360 la
+  somma in EDRAM si satura al massimo del formato 7e3; da noi, con lo skip, la somma delle luci additive può superarlo
+  e i passaggi che la leggono dopo (bloom, adattamento dell'esposizione) vedono valori più grandi che variano con
+  ogni luce: un candidato coerente con un flickering legato alle insegne.
+- Prova (FLICKER U31, NRO B, una chiave): `gta4_renut_clamp_7e3_skip_additive = false`, ogni target 7e3 limitato.
+  Lettura: flickering di insegne e luci meno o assente → la causa è la somma additiva oltre il 7e3, e la correzione
+  giusta è saturare la somma (non ogni contributo); disco della lampada di nuovo visibile → conferma che la regola
+  U19 è all'origine dei due difetti. Nessun cambio → anche questa regola è esclusa.
+
+### 16.6 Pacchetto U31
+
+Cartella `out/console-runs/u31`, istruzioni `LEGGIMI-U31.txt`, script `tools/ultimate/run_packages/u31/`.
+
+| | nome nel forwarder | file | versione | byte | SHA-256 | build |
+|---|---|---|---|---:|---|---|
+| A | "Theft4-NX U29 - Diet" | `theft4-ultimate-u29-diet.nro` | 0.7.0-u29diet | 66.382.021 | `3cedbd4f…` | `525bc87094f1-dirty+u29diet` (la stessa di U30) |
+| B | "Theft4-NX U31" | `theft4-ultimate-u31.nro` | 0.7.0-u31 | 67.717.317 | `3fac7aa50342a4d7acaca5458656583237350e9a0742e54d68f5d235d5bf677c` | `424aa50b8419-dirty+u31` |
+
+Il timbro di B nomina `424aa50` sporco: le modifiche non committate al momento della configurazione sono esattamente
+quelle del commit `c2a5bf5` (fatto durante la build, nessun file di `ultimate/` cambiato dopo). Flavour `diet`
+(cartella `app/out/switch-diet`: le stesse opzioni di `everyday`, che la U30 B usava; lo stesso `app/generated`).
+L'ELF di B contiene `renut stage` e la riga `deko3d command stage: thread on {} core`.
+
+Prova (~13 minuti): avvii A, B, A, fermi nella strada da 2:30 a 4:20, chiusura a 4:30; il piano U25audio × 2, 45 s
+da 150 s. Facoltative, una chiave ciascuna sulla NRO B: NOSTAGE (`banjo_deko3d_command_stage = false`, 4:30) e
+FLICKER (`gta4_renut_clamp_7e3_skip_additive = false`, 3:40; osservare insegne, luci e l'eventuale disco della
+lampada). Da leggere per primo nel log di B: la riga `[renut] deko3d command stage: thread on the core 3` e il thread
+`renut stage` nell'elenco dei thread dei segmenti; poi `bench_compare.py` per avvio.
