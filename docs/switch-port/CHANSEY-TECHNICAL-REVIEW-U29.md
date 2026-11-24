@@ -1,4 +1,4 @@
-# Theft4-NX: technical review for ChanseyIsTheBest (U29, 2026-11-23)
+# Theft4-NX: technical review for ChanseyIsTheBest (U29, updated for U30, 2026-11-24)
 
 A self-contained summary of the GTA IV port on renut_nx_ultimate_base, written so that it can be read without the
 project's conversation history. Every number carries its source:
@@ -12,11 +12,14 @@ project's conversation history. Every number carries its source:
 | **[est.]** | computed, not measured |
 | **[code]** | read in the source or in the generated code |
 
-**Where the code is.** Repository `https://github.com/TheGabr0-AI/Theft4-NX`, branch `sync-clean`. The public branch
-currently ends at `fe59f5d` (U18, 2026-11-18): the 24 commits since then (U19-U29) exist only in the local clone,
-because every push since U18 has failed on SSH authentication. Paths below are those of the local tree; at `fe59f5d`
-most of them exist in an earlier form. The commits of this review are listed in section 11; they will be on GitHub
-once the push works.
+**Where the code is.** Repository `https://github.com/TheGabr0-AI/Theft4-NX`, branch `sync-clean`.
+
+- **Public** (on GitHub today): up to `fe59f5d` (U18, 2026-11-18) only.
+- **Local only** (not on GitHub; every push since U18 failed on SSH authentication): every commit from U19 to U30,
+  including all those this review names (U27 `7c192dc`, `e46d0e2`; U28 `e0f7b39`, `8a63529`, `d1d95cf`; U29
+  `06fae4e`, `525bc87`, `f1fa641`; U30 in section 11). File paths below are those of the local tree; at `fe59f5d` many
+  of them exist in an earlier form or not at all. Nothing here should be read as "available on GitHub" until the push
+  works; on request we can send the files or a patch series directly.
 
 ---
 
@@ -53,11 +56,13 @@ once the push works.
 | U27 (2026-11-22), defaults | 14.47-15.41 | 64.9-69.1 | 72.1-75.6 | 76.1-79.9 | 48.8-49.7 | 100 % |
 | U28 A, `-O3` (2026-11-23) | 13.31-13.81 | 72.4-75.1 | 77.9-81.8 | 82.2-85.2 | 49.5-49.8 | 100 % |
 | U28 B, LTO (same session) | 14.02-14.28 | 70.0-71.3 | 76.2-79.0 | 80.2-82.8 | 48.4-49.3 | 100 % |
+| U29 A, `-O3` (2026-11-23, launch 3) | 13.71-13.84 | 72.3-72.9 (72.60) | 77.9-78.4 | 80.6-81.3 | 49.7 | 100 % |
+| U29 B, register diet (same session, launch 2) | 14.29-14.68 | 68.1-70.0 (69.06, **-4.9 %**) | 73.0-77.5 | 75.9-81.7 | 50.0-50.1 | 100 % |
 
 - Sessions differ (time of day in the game, start position): only comparisons inside one session are measurements.
   Within one launch the frame drifts by up to +2.7 ms over three segments.
-- Every frame is over 50 ms; 1 % lows 11-12 fps. The GPU is busy ~49 ms of a ~72 ms frame: it is **not** the limit
-  today and will not be until the frame drops under ~50 ms.
+- Every frame is over 50 ms; 1 % lows 11-12 fps. The GPU is busy ~50 ms of a ~69-72 ms frame: not the limit today,
+  but **a ceiling of ~20 fps** at 720p as it is (section 6.1).
 
 ## 4. Technical history U18-U29 (what moved and what did not)
 
@@ -73,7 +78,8 @@ once the push works.
 | U26 | wait census (who waits for whom, per chain) | located the main thread's waits (section 6) |
 | U27 | task/anim workers at the main's priority 0x3A (A/B) | main's waits 18.0 -> 13.5 ms a frame, frame **+0.81 ms** (worse), p95 +2.3 [SW]: rejected |
 | U28 | the same commit built with LTO (A, B, A) | -3.4 % vs the one valid A launch [SW]: under the 5 % bar, not adopted (section 9) |
-| U29 | the register diet's last two codegen keys (section 9) | packaged for the console, not measured yet |
+| U29 | the register diet's last two codegen keys (section 9) | **-4.9 % ms a frame** vs the one valid -O3 launch [SW]; main 38.9 -> 36.9 ms of CPU a frame; kept as the default |
+| U30 | your ports 250-254 (command stage on core 3), 146 more machine copies (main thread, 16.4 % of its samples), the XMA cache made fail-soft | packaged for the console (A = U29 diet, B = U30, A); forecast 0 to -8 % [est.] |
 
 ## 5. CPU profile
 
@@ -133,6 +139,20 @@ GPU      ...busy ~49.7 ms of ~73...
   90-96 % the frame is bounded by the **sum** of CPU work on the four cores, not by one chain or one priority. The
   only levers left are those that remove CPU work from the frame threads, or move it to core 3's ~20 % of idle time.
 
+### 6.1 Why a frame does not finish in 33.3 ms [SW, U29 B, 69.1 ms a frame]
+
+Three stages each exceed 33.3 ms on their own:
+
+| stage | per frame | source | what it means |
+|---|---|---|---|
+| GPU | 50.0 ms busy | [SW] timestamps | a ceiling of ~20 fps even with an infinitely fast CPU; 30 fps needs a third of the GPU work gone |
+| main thread | 36.9 ms of its own CPU + 13.5-18 ms of joins on its workers + ~6 ms ready without a core | [SW] / [SW+diag U26-U27] | the critical path: the frame is ~37 ms of work and ~32 ms of waiting |
+| renut render (host translation to deko3d, core 1, 0x2C) | 36.1 ms of CPU | [SW] | pipelined with the main thread, but a frame cannot leave faster than this thread translates it |
+
+The guest RenderThread (27.6 ms) and the audio threads (mixer 50 %, RAGE Audio 34 % of a core, time-driven) are under
+33 ms but occupy the cores the others need (cores 0-2 at 90-94 %). The realistic next milestone is ~20 fps (50 ms),
+where the GPU becomes the wall.
+
 ## 7. Audio
 
 - Path: GTA's XAudio router and voices (guest code) mixed by the host mixer thread at 48 kHz, 256-sample blocks
@@ -162,9 +182,11 @@ GPU      ...busy ~49.7 ms of ~73...
   U26 saw it stop at ~5:00. Our reading: emissive night lights switching off with the game's clock (time of day), so
   the bug is in how lights and emissives are drawn, not in a timer of the port.
 - U28 meant to test `banjo_renut_resolve_skip` off in the middle segment of each launch, but that key is latched at
-  start (`LatchTuning`), so the preset never changed it: **no evidence yet** for or against the resolve skip. U29
-  tests it from the toml, one launch, and first `banjo_deko3d_copy_run_barriers` off: your port 250 turned that key off
-  after Blur's ghosting, fringes and grain; GTA IV still has it on.
+  start (`LatchTuning`), so the preset never changed it: no evidence then. U29
+  tested both from the toml, one key per launch [SW]: `banjo_deko3d_copy_run_barriers` off and
+  `banjo_renut_resolve_skip` off; neither changed the flicker in the street. The logs then showed that **the resolve
+  skip never fires in GTA IV** (0 skips in every report of every U28/U29 launch): it is ruled out. U30 takes your port
+  250 (copy-run barriers off by default, now logged at start) and tests the depth hand-over off in an optional launch.
 
 ## 9. LTO (U28) and the register diet (U29)
 
@@ -185,9 +207,14 @@ is 159 large translation units in which `post_codegen.py`'s `inline_leaves` alre
 the calling files (21,252 cross-file calls go to 8,293 inline copies), and the 502 LTRANS partitions limit
 cross-partition inlining for the rest. PGO waits until a build wins on the console.
 
-### 9.2 The register diet (U29) [static; console pending]
+### 9.2 The register diet (U29) [static and SW: -4.9 %]
 
-U29's change: the two codegen keys of the base that GTA IV had left off, after this game's audits.
+U29's change: the two codegen keys of the base that GTA IV had left off, after this game's audits. **Console result**
+[SW, U29, A launch 3 against B launch 2, two 45 s segments each]: 72.60 -> 69.06 ms a frame (-4.9 %), p95 and p99 not
+worse, audio 100 %; per thread, CPU a frame: main 38.9 -> 36.9 ms (-5.1 %), task workers 34.9 -> 32.7 (-6.3 %), GTA
+RenderThread 29.0 -> 27.6 (-4.8 %), renut render (host) unchanged. The forecast below said -4 to -7 %. One valid A
+launch only (the first crashed in the XMA frame cache, not in the diet: `std::bad_alloc` in host code, made fail-soft
+in U30).
 
 - `non_argument_as_local` (r0, r2, r11, r12, f0, v32-v63 as C++ locals). `ultimate/tools/non_argument_audit.py` on
   the raw generator output without the option: ENTRY 342 (the save/restore helpers kept by name, 124 functions
@@ -233,7 +260,10 @@ U29's change: the two codegen keys of the base that GTA IV had left off, after t
 | LTO (U28) | -3.4 % vs one valid A [SW] | not adopted (under 5 %) |
 | texture-cache shortcut A/B 170 (U26) | no cost, no visible change [SW] | kept |
 | `banjo_renut_resolve_skip` off | never applied (latched at start) | retest in U29 |
-| register diet (U29) | static -4.2 % CPU-weighted code size, -5.2 % text; PC: correct | console A/B pending |
+| register diet (U29) | **-4.9 % ms a frame** [SW], main 38.9 -> 36.9 ms of CPU a frame; static -4.2 % CPU-weighted code size | kept, the default |
+| ports 250-254, command stage on core 3 (U30) | plume + libdeko3d were 21.3 % of renut render (~7.7 ms a frame on core 1) [SW+diag U26] | console A/B pending |
+| 146 more bulk machine copies (U30) | PC guard: 0 differences over 32.7 M compared calls; no static forecast (copies inline their callees, size does not drop) | console A/B pending |
+| resolve skip as the flicker cause | 0 skips in every U28/U29 report: it never fires in GTA IV | ruled out |
 
 ## 11. Code and entry points
 
@@ -252,15 +282,17 @@ U29's change: the two codegen keys of the base that GTA IV had left off, after t
 
 Commits (local, see the note at the top): U27 `7c192dc`, `e46d0e2`; U28 `e0f7b39`, `8a63529`, `d1d95cf`; U29
 `06fae4e` (NACP name per build, `bench_compare` by launch, restart-key warning), `525bc87` (the register diet,
-`ultimate/app/config/register_diet.toml`) and the U29 documentation commit (the native generators adapted, this
-review, `docs/switch-port/22-u21-report.md` section 14).
+`ultimate/app/config/register_diet.toml`), `f1fa641` (the U29 documentation, the native generators adapted); U30
+`37bf5bc` (ports 250-254 merged, the 146 copies with 58 `# out:` lines, the XMA cache, the barrier log line) and the U30
+documentation commit. All local: see the note at the top.
 
 ## 12. Open problems, by priority
 
-1. **The frame is CPU-sum bound** on cores 0-2 (90-96 %), with core 3 ~20 % idle. Every frame thread must cost
-   less, or work must move to core 3.
-2. **The main thread's ~39 ms of flat guest code**: no function over 4.2 %; only whole-program codegen changes reach
-   it (U29's diet is the first).
+1. **Three stages over 33.3 ms** (section 6.1): GPU 50 ms, main thread 37 ms of CPU plus waits, renut render 36 ms.
+   The frame is CPU-sum bound on cores 0-2 (90-94 %), with core 3 ~19 % idle.
+2. **The main thread's ~37 ms of flat guest code**: no function over 4.2 %; 62.5 % of its samples were still in plain
+   generated code before U30 (only 33.6 % in machine copies), against 74-81 % copies in the workers and RAGE Audio.
+   U30 adds 204 machine copies, 27.8 % of the main thread's samples.
 3. **The joins on the workers** (~18 ms a frame): GJK in the task workers (`8294E390`, ~13 % of a core), animation
    jobs that take ~3.4 ms of work each but ~9 ms to join.
 4. **Audio costs ~1 core** for the whole session (mixer ~50 %, RAGE Audio 20-40 %): the router `8216D7E0` alone is
@@ -276,24 +308,32 @@ We would value a technical answer with files, functions and reasons rather than 
 1. **CPU and job system.** Have you seen a GTA-like main thread whose joins on its own sysTaskManager /
    crmtScheduler workers cost more than the work itself (9 ms of join for ~3.4 ms of work per worker) on a
    CPU-full Switch? What did you change (scheduling, worker count, wake-up path, core 3), and in which port?
-2. **Core 3.** Your ports 251-254 move banjo-nx's deko3d command stage to the system core in four-core mode. For a
-   game whose renut render thread is ~50 % of core 1 at 0x2C, would you expect the command stage on core 3 to free
-   core 1 for the main thread, and which keys of port 251 are safe to take first?
-3. **Lean render thread (ports 242-249).** Which of them measured best on the console in your games, so that we can
-   port those first (`FillTextures` skips, the A/B word as a plain int, `TextureFetch::FromGuest` in NEON)?
+2. **Core 3.** U30 takes your ports 250-254 whole (the deko3d command stage on core 3 at 0x2E, the warm helper,
+   stage submit). Our core 3 already holds RAGE Audio (0x3B, prefers core 3, ~34 % of a core), AudioUpd, the
+   streamer and `uam` (we kept `uam` there, against port 254's lesson, to change one thing at a time). Which of these
+   did you move off core 3 for banjo-nx, and did RAGE-like audio threads suffer under the stage?
+3. **Machine copies on a flat main thread.** Before U30 62.5 % of GTA IV's main-thread samples were plain generated
+   code; U30 adds 204 bulk copies at `--min-samples 2` (27.8 % of its samples). Is there a known lower bound of
+   function size or call count under which a copy loses on the console (sasrt-nx's 40-instruction rule aside), and
+   did a port measure a frame-time gain from copies on its main thread? (Ports 242-249 turned out to be in our tree
+   since U25; our U29 review said otherwise.)
 4. **The register diet.** Any known trap of `elide_lr_stores` / `non_argument_as_local` in an MSVC-compiled 360 game
    with SEH funclets and setjmp beyond what `non_argument_audit.py` and `read_before_write.py` catch?
 5. **XAudio router** `8216D7E0` (~16 % of a core): is there a native of the XAudio route loop in any port that we
    could adapt (exact, or within your inexact tolerance)?
-6. **Flicker on emissive lights.** Have you seen night lights / signs flicker in a deko3d port, and was it the copy-run
-   barriers (port 250), the resolve skip, depth hand-over or vertex-shader depth reads?
+6. **Flicker on emissive lights.** Have you seen night lights / signs / glass flicker in a deko3d port? In GTA IV the
+   resolve skip never fires (0 skips in every launch) and the copy-run barriers (port 250) changed nothing visible;
+   U30 tests the depth hand-over off. Was it one of those, or vertex-shader depth reads, in your games?
+8. **GPU at 50 ms a frame.** Our next wall after the CPU: shadows ~7.7 ms (2,066 draws at ~3.7 us), resolves
+   6.0 + 1.9 ms, two full-screen passes 4.7 ms. Which GPU-side change paid most in your ports at 720p?
 
 | # | question | why we ask | where in our code |
 |---|---|---|---|
 | 1 | best fix for worker joins slower than the work on a full CPU | 18 ms a frame of main-thread waits; priorities made it worse | `gta4_threads.cpp`, `sub_82729A08`, `sub_8218C388`, `sub_828E4288` |
-| 2 | command stage on core 3 (ports 251-254): expected effect and safe subset | core 3 has ~20 % idle; core 1 is full with renut render | `banjo_renut_record.cpp`, `video.cpp` (not yet ported) |
-| 3 | which of ports 242-249 paid off on the console | renut render ~36 ms a frame of CPU | `render/draw.cpp`, `banjo_renut_tuning.cpp` |
+| 2 | what else must leave core 3 with the command stage (ports 251-254, in U30) | core 3 ~19 % idle; RAGE Audio prefers it | `banjo_renut_record.cpp`, `gta4_threads.cpp` |
+| 3 | when a machine copy loses; frame gains from copies on a main thread | main thread 37 ms of flat code | `app/src/cpu/hot/localized_bulk.txt`, `tools/switch_hot_bulk.py` |
 | 4 | traps of the register diet beyond the two audits | U29 enables it for the whole game | `config/register_diet.toml` |
 | 5 | an XAudio router native | the largest single audio function | `banjo_xaudio_native.cpp`, `sub_8216D7E0` |
 | 6 | cause of emissive light flicker in deko3d ports | flicker persists since U19 | `banjo_renut_deko3d.cpp`, `render/draw.cpp` |
 | 7 | is PGO worth it on top of the diet in your experience, and how did you train it | LTO gave only -3.4 % | `app/CMakeLists.txt` (`BANJO_PGO`) |
+| 8 | the GPU-side change that paid most at 720p | GPU 50 ms a frame = a 20 fps ceiling | renderer profile, doc 22 section 12.5 |

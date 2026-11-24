@@ -1502,3 +1502,184 @@ per il modo in cui il codice C++ è scritto: due chiavi del generatore che la ba
 | U29 B dieta | da misurare | previsione −4 ... −7 % [stima] | | | | | |
 
 Le sessioni sono diverse: valgono solo i confronti dentro una sessione. Nessun dato PC in questa tabella.
+
+## 15. U30 (2026-11-24): U29 letta (la dieta adottata), il limite dei 33 ms, i port 250-254, 204 copie native in più
+
+Legenda come in §12 e §14: **[SW]**, **[SW+diag]**, **[PC]**, **[statico]**, **[stima]**, **[codice]**.
+
+### 15.1 La prova U29 sulla console [SW, `out/console-runs/u29`, letta per intero]
+
+Ordine reale degli avvii (dai log, non dal LEGGIMI): `renut_004` A, `renut_005` B, `renut_006` A; poi le due prove del
+flickering (`FLICKER-1`, `FLICKER-2`, NRO A). I log U28 (`renut_001-003`, segmenti 1-9) erano ancora sulla SD.
+
+| avvio | NRO | seg | fps | ms/frame | p50 | p95 | p99 | GPU ms | audio | note |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | A `+u29o3` | — | — | — | — | — | — | — | — | **crash a 56 s** (uscita di casa), nessun segmento |
+| 2 | B `+u29diet` | 10 | 14,68 | 68,12 | 68,10 | 72,98 | 75,88 | 49,98 | 100 % | |
+| 2 | B | 11 | 14,29 | 70,00 | 69,64 | 77,47 | 81,72 | 50,11 | 100 % | |
+| 3 | A | 12 | 13,71 | 72,94 | 72,92 | 78,44 | 80,60 | 49,74 | 100 % | |
+| 3 | A | 13 | 13,84 | 72,26 | 72,08 | 77,89 | 81,25 | 49,66 | 100 % | |
+| F1 | A, copy-run barriers off (dal toml) | 1 | 13,86 | 72,17 | 72,10 | 78,26 | 81,78 | 48,88 | 100 % | non verificabile dal log (§15.5) |
+| F2 | A, resolve skip off | 1 | 13,40 | 74,64 | 74,58 | 80,59 | 84,31 | 50,49 | 100 % | |
+
+- **La dieta dei registri: −4,9 %** (B 69,06 ms contro A 72,60, lo stesso segmento dei due avvii), p95 72,98-77,47
+  contro 77,89-78,44 (non peggiore), p99 75,88-81,72 contro 80,60-81,25, audio 100 % in entrambe, nessun crash di B.
+  CPU per frame [SW]: main 38,9 → **36,9 ms** (−5,1 %), task worker 34,9 → 32,7 (−6,3 %), RenderThread del gioco
+  29,0 → 27,6 (−4,8 %), RAGE Audio 36,8 → 34,0 % di un core (−7,6 %), renut render (codice host) invariato
+  (50,7-52,3 %). È la previsione statica di U29 (−4 ... −7 %; main −7,2 % di codice) confermata thread per thread.
+  Limite: un solo avvio A valido (il primo è crollato), e B veniva prima di A: la deriva tra avvii (U28: ±2-3 ms)
+  è della stessa grandezza. **Decisione: la dieta resta il default** (è esatta e la misura va nel verso previsto);
+  −4,9 % sono 0,7 fps, non percepibili a occhio: la nota dell'utente è coerente con i numeri.
+- Configurazione verificata nei log: B `525bc87094f1-dirty+u29diet (diet)`, A `+u29o3 (everyday)`; i 29 tasti live
+  uguali nei due; il codice generato della B è quello analizzato (stessa generazione, `gen-u29-diet.json`, 921 file
+  identici in due esecuzioni).
+
+### 15.2 Il crash della prima A [SW: `rex_crash.log`; codice]
+
+- `std::terminate: std::bad_alloc` nel thread del decoder XMA: `XmaDecoder::WorkerThreadMain` → `XmaContext::Work` →
+  `Decode` → `DecodeFrame` → `operator new[]` (ELF della A, `addr2line`). L'unico `new[]` di quel percorso è il nodo
+  della cache dei frame XMA (`AddNode`, `banjo_xma_frame_cache`), al massimo 24 MB (`banjo_xma_frame_cache_mb`).
+- Non dipende dalla dieta (la A non ce l'ha), né dal codice ricompilato (codice host dell'SDK). Quattro secondi prima
+  il log diceva "heap 1496 MB free" (deko3d), mentre il gioco caricava l'esterno (`anim.img`, blocchi deko3d da 205 a
+  379 MB in 4 s). Perché l'allocatore abbia rifiutato un blocco ≤ 24 MB con quella memoria libera **non è dimostrato**
+  (un picco transitorio di un altro thread o un limite dell'allocatore). Gli altri cinque avvii U28-U29 hanno
+  attraversato la stessa uscita senza errori.
+- Correzione U30: la cache è facoltativa, quindi un'allocazione rifiutata non deve chiudere il gioco: `new
+  (std::nothrow)`, il frame non viene messo in cache (si decodifica come senza la cache), e una riga
+  `XMA frame cache: N bytes refused by the allocator (...)` dice quanto si chiedeva e quanto era in cache (al massimo 8
+  righe). Se la memoria manca davvero, il prossimo errore avrà un nome invece di un `terminate`.
+
+### 15.3 Che cosa impedisce oggi un frame in 33,3 ms [SW: U29 B; SW+diag: censimento U26-U27; codice]
+
+Tre stadi del frame superano ciascuno, da soli, 33,3 ms:
+
+1. **La GPU: 50,0 ms di lavoro a frame** (timestamp, U29 B). Anche con la CPU infinitamente veloce il gioco non supera
+   ~20 fps a 720p così com'è. Per 30 fps la GPU deve perdere un terzo del suo lavoro.
+2. **Il main thread: 36,9 ms di CPU propria a frame**, più le attese sui suoi worker (join delle animazioni e dei
+   task: 13,5-18 ms a frame nel censimento U26-U27) e il tempo pronto senza core (~6 ms). È il percorso critico
+   (§12.2: il RenderThread aspetta il main, mai il contrario).
+3. **renut render (la traduzione dei comandi in deko3d, codice host): 36,1 ms di CPU a frame** sul core 1, a priorità
+   0x2C (sopra il main). È in pipeline col main, ma un frame non può uscire più spesso di quanto questo thread lo
+   traduca.
+
+Il RenderThread del gioco (27,6 ms) e l'audio (mixer 50 %, RAGE 34 % di un core, a tempo, non a frame) stanno sotto i
+33 ms ma occupano i core che servono agli altri: i core 0-2 sono al 90-94 % [SW]. Il frame (69 ms) è quindi
+`CPU del main (37) + attese sui worker e sui core (~32)`, con la GPU (50) appena sotto: il primo traguardo
+realistico è **~20 fps (50 ms)**, dove la GPU diventa il limite; i 30 fps chiedono −34 % alla GPU e −40 % al main.
+
+| thread / core | lavoro | ms a frame | % di un core | attesa | sul percorso critico | leva U30 |
+|---|---|---:|---:|---|---|---|
+| main (0-2, 0x3A) | update del gioco, piatto | 36,9 [SW] | 53,5 [SW] | 13,5-18 ms sui worker [SW+diag] | **sì** | 204 copie native (27,8 % dei suoi campioni) |
+| task worker × 3 (0-3) | job, GJK `8294E390` | 32,7 (somma) [SW] | 47,3 [SW] | inattivi ~76 % [SW+diag] | sì, tramite i join del main | copie native (16,2 % dei campioni) |
+| anim worker × 3 (0-3) | crmtScheduler | ~9 [SW] | 13,7 [SW] | inattivi ~85 % | sì, tramite il join | — |
+| RenderThread (0-2, 0x3A) | cattura dei draw | 27,6 [SW] | 40,0 [SW] | 36,7 ms sul main [SW+diag] | no (aspetta il main) | copie (4,7 %) |
+| renut render (core 1, 0x2C) | traduzione in deko3d | 36,1 [SW] | 52,3 [SW] | — | stadio in pipeline, ~36 ms | **fase dei comandi sul core 3** (port 251) |
+| GPU | 3.200 draw | 50,0 [SW] | — | — | tetto ~20 fps | nessuna in U30 |
+| mixer (0-2, 0x2D) | XAudio | a tempo | 50,0 [SW] | — | no, ma ruba core 0-2 | — |
+| RAGE Audio (pref. 3) | motore audio | a tempo | 34,0 [SW] | — | no | — |
+| core 3 | sistema + RAGE + helper | — | 80,7 busy [SW] | ~19 % libero | — | riceve la fase dei comandi |
+
+### 15.4 Le porte della base: che cosa c'era e che cosa entra [codice]
+
+- **Correzione di U29**: i port 242-249 (`478e99ed`) erano già integrati dal 21/11 (§10.6); il rapporto U29 per
+  Chansey e la mia analisi li davano per mancanti. Il merge a tre vie di U30 lo conferma: nessuna differenza nei file
+  che toccano solo loro.
+- **Port 250** (`3f93050d`): `banjo_deko3d_copy_run_barriers` spento di default (Blur: ghosting e frange con la
+  chiave accesa). Entra: U29 F1 non ha mostrato peggioramenti spegnendolo; ora il log dice il valore (§15.5).
+- **Port 251-254** (`83b7e242`): la fase dei comandi deko3d su un thread del core 3 (`banjo_deko3d_command_stage`,
+  priorità 0x2E, solo in modo a 4 core: GTA IV gira con la maschera 0xF), il thread che scalda la cache delle
+  copie (`banjo_renut_warm_helper`), l'invio dalla fase (`banjo_deko3d_stage_submit`, `kick_submit` spento su Switch),
+  `uam` sul core 2 nella base (254), la variante generica per pipeline nello strumento offline (253). Merge a tre vie
+  file per file (`git merge-file`, ours = il nostro albero, base = il file prima del port, theirs = dopo): 18 file,
+  1.830 righe; 3 conflitti risolti:
+  - `banjo_renut_tuning.cpp`: tenuta la nostra condizione dei conteggi per draw (spenti anche a `warn`, U26);
+  - `tools/deko3d_variant_cache.py`: tenuta la nostra variante generica sempre (U8), che copre la `--generic` del port;
+  - `render/draw.cpp`: il port tiene in cache le risposte di specializzazione (`SpecKeep`) senza lo stato di blend;
+    GTA IV passa anche il blend (`f.rs[0-3]`) a `SasrtSpecWordsOf` (la nostra modifica): con la cache del port un
+    cambio di solo blend avrebbe riusato parole sbagliate. Le parole di blend entrano nella chiave e nelle due chiamate
+    (`sk.blend`), così la cache è esatta anche per GTA IV.
+- Il core 3 è davvero libero? [SW U29]: 80,7 % occupato (sistema compreso), RAGE Audio (0x3B, preferisce il 3) ~34 %,
+  AudioUpd, streamer, path, log, `uam`, thread di Renut. La fase a 0x2E passa davanti a RAGE Audio sul core 3; RAGE
+  ha la maschera 0xF e può andare sui core 0-2. Non spostato `uam` (resta sul core 3 come nel nostro layout misurato):
+  se la fase lo affama, il log delle compilazioni (`uam: compile`, `BLOCKING`) lo mostrerà. Effetto atteso [stima]: il
+  lavoro di plume/libdeko3d (una parte dei 36 ms di renut render) esce dal core 1, dove a 0x2C toglie tempo al main e ai
+  worker.
+- Port 255-263: 255 risoluzione dinamica per modo (GTA IV a 720p fissi: non serve), 256-260 handoff di sasrt-nx (da
+  leggere: non in U30), 261 (parole di depth dell'alias), 262 (boost GPU in portatile con i clock a 0: i nostri clock
+  si leggono), 263 (`sasrt_gpu_seed_cpu_direct`: 0 usi in GTA IV). Nessuno in U30.
+
+### 15.5 Flickering [SW: log U29; analisi]
+
+- **Il salto delle resolve è escluso con i dati**: `resolves of an unchanged source not done again
+  (banjo_renut_resolve_skip): 0 colour, 0 depth` in ogni rapporto di ogni avvio U28 e U29 (27-32 rapporti per avvio,
+  casa e strada, chiave accesa). Non salta mai niente in GTA IV: spegnerlo non può cambiare l'immagine. I "bicchieri
+  migliori in casa" di F2 non vengono da lì.
+- `banjo_deko3d_copy_run_barriers` (F1): nessun log ne riportava il valore. Spento di default da U30 (port 250) e
+  ora scritto all'avvio (`[deko3d] barriers: ... copy runs without barriers false ...`).
+- Ipotesi successiva, una: il **depth hand-over** (`banjo_deko3d_depth_handover`): ~135 resolve di profondità per 10 s
+  in strada non vengono disegnate e i passaggi dopo campionano l'immagine del target di profondità finché il target
+  non viene riusato. È l'unica scorciatoia attiva in ogni frame che cambia ciò che leggono gli effetti colpiti (ombre,
+  luci, vetri, insegne: tutti leggono la profondità). Prova facoltativa U30 (`FLICKER`, NRO B, una chiave, ~4 minuti).
+  Se non cambia niente, le prossime (una per volta): la lettura della profondità nei vertex shader (barriera già
+  attiva: `banjo_deko3d_vertex_texture_barrier`), `banjo_gpu_depth_words_view`.
+- L'ora del giorno: il calo dopo ~3:25 non coincide con nessun cambio di chiave in U28 né in U29; resta la lettura
+  di §14.4 (le luci emissive si spengono).
+
+### 15.6 Copie native del main thread [implementato; PC: guard; statico; Switch: da misurare]
+
+- Il main è il percorso critico e il suo codice è piatto: nei tre profili U26 con lo stack sampler [SW+diag] il **62,5 %
+  dei suoi campioni era codice generato semplice** e solo il 33,6 % in copie native (contro il 74 % dei task worker e
+  l'81 % di RAGE Audio). Una copia (`tools/localize_native.py`) tiene in variabili locali anche i registri degli
+  argomenti (r3-r10, f1-f13, v0-v13), che la dieta lascia in `ctx`, e porta dentro le funzioni piccole che chiama
+  (inlining, niente passaggio dei registri a ogni chiamata).
+- `tools/switch_hot_bulk.py --merge --min-samples 2` sui tre profili U26: 204 candidate (27,8 % dei campioni del main).
+  **Errore mio, trovato dal guard del PC**: il merge aveva rimesso 16 funzioni che la lista escludeva a mano (U10-U18:
+  NaN diversi in una lane vettoriale, o mai eseguite sul PC), perché l'esclusione era scritta solo in commenti; il
+  guard del PC le ha trovate di nuovo diverse (con altre 2 nuove: `822EBF68`, `827F66A8`). Rimedio: un avvio PC con il
+  guard e `banjo_hot_bulk_lines` (180 s): tenute le **146** raggiunte senza differenze; escluse con righe `# out:`
+  (che lo strumento rispetta) le 16 di prima, le 2 nuove e le 40 mai raggiunte sul PC (non verificabili). Un nuovo
+  `--merge` ora aggiunge 0 funzioni.
+- Copertura delle 146 [SW+diag, profili U26]: main **16,4 %** dei campioni, RenderThread 4,4 %, task worker 1,7 %,
+  RAGE Audio 1,8 %. Le prime del main tra quelle tenute: `822275F0` 0,54 %, `823FDFD8` 0,46 %, `8284F830` 0,46 %,
+  `823F83B8`, `82437110`, `82394818`, `82297DB0`, `827EE478` 0,31 % ciascuna: il main resta piatto, il guadagno è nella somma.
+- Statico [statico, `diet_weight.py`, U29 B contro U30]: la dimensione del codice delle funzioni campionate resta
+  ~uguale (main B/A 1,006-1,010, renut render 1,035-1,039 per il codice dei port 251-254; `.text` 62,4 → 63,7 MB): una
+  copia porta dentro le funzioni che chiama, quindi la dimensione non misura ciò che toglie (i passaggi dei registri e
+  le chiamate). **Per le copie non c'è una previsione statica affidabile**: si vede solo sulla console.
+- Fase dei comandi [stima, profili U26]: plume e libdeko3d sono il 21,3 % dei campioni di renut render, ~7,7 ms di CPU
+  a frame che girano oggi sul core 1 a 0x2C (sopra il main) e passano sul core 3. Con il modello "somma della CPU"
+  (§13.3) sono ~11 punti di un core liberati sui core 0-2, se il core 3 li assorbe senza spingere RAGE Audio sui core
+  0-2.
+- **Previsione U30 contro U29 B [stima]: da 0 a −8 % di ms/frame** (fase dei comandi 0 ... −5 %, copie 0 ... −3 %),
+  un intervallo largo perché nessuna delle due parti ha un indicatore statico. Criterio per adottarla: almeno −3 %
+  contro la media dei due avvii A, p95 e p99 non peggiori, audio 100 %, nessun crash né differenza visiva. La CPU per
+  thread dei segmenti dirà quale parte ha agito: la fase come calo di renut render e aumento del core 3, le copie come
+  calo della CPU del main a frame.
+
+### 15.7 Prove e test [PC; statico]
+
+- `tools/regress/run_all.py`: PASS 8, WARN 1 (`config_check`, i 4 default cambiati dai port, rivisti), poi lo snapshot dei default aggiornato: `config_check` PASS con 0 avvisi. `config_check`: PASS; `config_check diff --from f1fa641`: 4 default effettivi cambiati, tutti dei port: `banjo_deko3d_copy_run_barriers` false (250), `banjo_deko3d_kick_submit` false sulla Switch (251: invia la fase), `banjo_system_core_uam` false (254; il nostro layout tiene comunque `uam` sul core 3), `sasrt_gpu_handover_with_smaa` true sulla Switch (SMAA è spento in GTA IV); 9 chiavi nuove dei port;
+  `sasrt_renut_depth_restore` effettivo `true`. `natives_reproducible`: i tre nativi audio = i loro generatori.
+- Riproducibilità: la rigenerazione U30 rifatta in place dalla build PC (dopo una modifica all'SDK, che ricollega il
+  generatore) dà gli stessi file (differiscono solo i 4 stamp).
+- PC [PC, `out/u30/pc-test`, `pc-hotcount`]: lista finale, due avvii (piano 110 s; verifica dei nativi 150 s): nessun
+  crash; nell'avvio di verifica **0 differenze** (mirror di r1 su 382 milioni di chiamate, 400 copie in massa raggiunte
+  e tutte accese, 32,7 milioni di chiamate confrontate con l'originale); nell'avvio normale solo le tre copie audio
+  note da U28 (`828C7848`, `828C2D28`, `828C6740`, gli stessi valori). La prima lista (204 copie) aveva dato 13
+  copie nuove diverse: è stata corretta prima della build (§15.6). I tempi PC di U30 non valgono: la build Switch
+  compilava in parallelo.
+- Il PC non esegue il renderer deko3d: la fase dei comandi sul core 3 (port 251) è provata solo sulla console. È il
+  default della base (banjo-nx, Katamari): il rischio è nostro (GTA IV, il nostro layout sul core 3).
+
+### 15.8 Pacchetto e prova U30
+
+- Commit U30: `37bf5bc` (codice: port 250-254, 146 copie, cache XMA, log delle barriere) e il commit di questa documentazione. La NRO B porta lo stamp `f1fa641b7ec5-dirty+u30`: compilata dall'albero di lavoro che il
+  commit U30 contiene così com'è (nessun file in `ultimate/` o `tools/ultimate/` modificato dopo l'inizio della build).
+- NRO A = la B di U29, invariata: "Theft4-NX U29 - Diet", `0.7.0-u29diet`, 66.382.021 byte,
+  `3cedbd4fb1dad500fb8b52711bad89fd876e6c6e334127a85205b6c685e25431`. NRO B **"Theft4-NX U30"**, `0.7.0-u30`,
+  **67.713.221 byte**, SHA-256 `b488feba904748e54470ee660e356113e2a2e5db014e67911a8db979b92b2b32`. Manifesti
+  `ultimate-manifests/switch-u30.json`, `gen-u30.json`.
+- Pacchetto `out/console-runs/u30` (`tools/ultimate/run_packages/u30/`): `COPY_TO_SD` (le due NRO, il `gta4.toml` della
+  prova), `GIOCARE`, `FLICKER` (depth hand-over spento), `elf-A`, `elf-B`, `LEGGIMI-U30.txt`, `SHA256SUMS.txt`.
+- Prova (~12 minuti): A, B, A; da 2:30 fermi nella strada di riferimento; U25audio × 2, 45 s ciascuno da 150 s; nessuno
+  strumento acceso. Facoltativa: un avvio di B con il depth hand-over spento (~4 minuti).

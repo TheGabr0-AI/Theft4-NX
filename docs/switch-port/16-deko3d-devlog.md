@@ -4740,3 +4740,13 @@ the restart key silently, now it warns). U29 tests flicker with one key per laun
 deko3d; GTA IV still had it on), then `banjo_renut_resolve_skip = false`. Port 263's `sasrt_gpu_seed_cpu_direct` has
 0 uses in GTA IV's street: not a candidate. The CPU change of U29 is the register diet in the generated game code
 (`elide_lr_stores`, `non_argument_as_local`); it touches no deko3d code.
+
+**U30 (2026-11-24, doc 22 §15).** U29 on the console: GPU 49.7-50.1 ms a frame against a 69-73 ms frame; the
+register diet took the frame from 72.6 to 69.1 ms (CPU only; GPU unchanged). U30 takes the base's ports 250-254: the
+deko3d command stage on a core-3 thread (`banjo_deko3d_command_stage`, 0x2E; plume and libdeko3d were 21.3 % of
+renut render's samples, ~7.7 ms a frame on core 1), the warm helper, stage submit (kick submit off on the Switch),
+copy-run barriers off by default (port 250, now logged at start: `[deko3d] barriers: ...`). In the merge, the port's
+cache of specialisation answers (`SpecKeep`) got the blend words in its key, because GTA IV's `SasrtSpecWordsOf` reads
+them. Ports 242-249 were already in (U25). Flicker: the resolve skip never fires in GTA IV (0 skips in every U28/U29
+report), so it is ruled out; U30's optional launch turns the depth hand-over off (~135 depth resolves a 10 s not drawn
+in the street, sampled from the target image by later passes).

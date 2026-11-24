@@ -279,3 +279,13 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
   ogni merge della base `tools\regress\config_check.py diff --from <prima> --to WORKTREE` va letto (ogni default
   cambiato). Dopo ogni prova sulla console: `bench_compare.py` sui CSV (deltas appaiati: gli fps scendono nella sessione)
   e `renderer_log_check.py` contro l'ultima run buona. Il campionatore a 2 ms non ha un costo misurabile (U24 tappa 2).
+
+## U30 (2026-11-24): tre regole nuove
+
+- **Le esclusioni delle copie native sono righe `# out: XXXXXXXX motivo`** in `app/src/cpu/hot/localized_bulk.txt`, non
+  commenti: `tools/switch_hot_bulk.py --merge` rispetta solo quelle. Dopo ogni merge: un avvio PC con il guard e
+  `banjo_hot_bulk_lines = true`; una copia nuova entra solo se è stata raggiunta e non ha differenze.
+- **Una chiave che una prova cambia deve comparire nel log** dell'avvio (U29 F1 non si poteva verificare): prima di
+  preparare la prova, cercare la riga che ne dice il valore; se non c'è, aggiungerla.
+- **Leggere i contatori della scorciatoia prima di provarla come causa** di un difetto (U28-U29: il salto delle
+  resolve non scattava mai; due prove sulla console per una chiave che non faceva niente).

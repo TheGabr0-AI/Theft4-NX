@@ -1,0 +1,79 @@
+{
+  "what": "Theft4-NX Switch test package, GTA IV on the Ultimate Base (docs/switch-port/20, U7)",
+  "when_utc": "2026-11-24T01:52:15Z",
+  "repository_commit": "f1fa641b7ec5a6345485d312dfec964c335851fb",
+  "build_commit_stamp": "f1fa641b7ec5-dirty+u30",
+  "uncommitted_changes": true,
+  "flavour": "everyday",
+  "compiler": "aarch64-none-elf-g++.exe (devkitA64) 16.1.0",
+  "cmake_options": {
+    "BANJO_GEN_SWITCH_THREAD": "ON",
+    "BANJO_PGO": "",
+    "BANJO_RENUT_RELEASE_SHADERS": "OFF",
+    "BANJO_RENUT_RENDERER": "ON",
+    "BANJO_SWITCH_LTO": "OFF",
+    "BANJO_SWITCH_OMIT_FRAME_POINTER": "ON",
+    "BLUR_FPCR_ONE_MODE": "OFF",
+    "CMAKE_BUILD_TYPE": "Release",
+    "KATAMARI_BUILTIN_CONFIG": "ON",
+    "KATAMARI_RENUT_HOOKS": "ON",
+    "PLUME_DEKO3D": "ON",
+    "PLUME_SWITCH_NVK_LINK": "OFF",
+    "REXGLUE_PLATFORM_SWITCH": "ON",
+    "REXGLUE_SWITCH_NVK": "OFF",
+    "SASRT_HOT_GUARD_FORMS": "OFF",
+    "SASRT_HOT_IN_PLACE": "ON"
+  },
+  "nro": {
+    "bytes": 67713221,
+    "nro_size": 67690496,
+    "name": "Theft4-NX U30",
+    "author": "Theft4-NX",
+    "version": "0.7.0-u30",
+    "names_by_language": [
+      "Theft4-NX U30"
+    ],
+    "icon_bytes": 6285
+  },
+  "elf_checks": {
+    "commit_string": true,
+    "glsl_package_bytes": 2017600,
+    "shader_table_symbol": true,
+    "deko3d_host_shaders": 33,
+    "vulkan_driver_symbols": 0,
+    "zcull_invalidate": true
+  },
+  "dksh_cache": {
+    "tag": "uam110-sw8-bnx4",
+    "sha256": "1d6f7737741daedb1be3ac82e9138ebb35d29d45f7e6b7cb49824f7992aedc4e",
+    "bytes": 23680524,
+    "matches_dksh_manifest": false
+  },
+  "sd_folder": "sdmc:/switch/theft4-ultimate",
+  "files": {
+    "README.txt": {
+      "bytes": 2235,
+      "sha256": "86e675a7b4b4639a26e4dbf0df4bc4bf835bf8aea9f81460c7d75886029925f2"
+    },
+    "renut.map": {
+      "bytes": 44619196,
+      "sha256": "35798505fe17480d74fe459cca9475048c51708def6ec0e74eda440d7aa4d5df"
+    },
+    "theft4-ultimate.elf": {
+      "bytes": 86708520,
+      "sha256": "4e5df0cfa3a83c16ca168d259addf4e88fbdb11f9fb79d66441ab49906328ed6"
+    },
+    "COPY_TO_SD/switch/theft4-ultimate/deko3d_shaders.bin": {
+      "bytes": 23680524,
+      "sha256": "1d6f7737741daedb1be3ac82e9138ebb35d29d45f7e6b7cb49824f7992aedc4e"
+    },
+    "COPY_TO_SD/switch/theft4-ultimate/gta4.toml": {
+      "bytes": 931,
+      "sha256": "458ea1350934bd3976cef9bd2b0d90220fc1b235ba732d134f914255b6ef6e0f"
+    },
+    "COPY_TO_SD/switch/theft4-ultimate/theft4-ultimate.nro": {
+      "bytes": 67713221,
+      "sha256": "b488feba904748e54470ee660e356113e2a2e5db014e67911a8db979b92b2b32"
+    }
+  }
+}

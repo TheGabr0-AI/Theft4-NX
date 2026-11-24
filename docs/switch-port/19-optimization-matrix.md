@@ -488,3 +488,15 @@ U25 (doc 22 §10): misurato U24 sulla console, strada: CPU 70 ms a fotogramma, G
 | Copy-run barriers (flickering?) | `banjo_deko3d_copy_run_barriers` (porta 161; la base: spenta, porta 250) | diagnosi U29, prova F1 | — | Blur: ghosting, frange, grana con la chiave accesa |
 | Salto delle resolve invariate (flickering?) | `banjo_renut_resolve_skip` (letta all'avvio) | diagnosi U29, prova F2 | U28: mai applicata dal preset | doc 22 §14.4 |
 | Porte della base 242-249 (render thread snello) e 251-254 (fase dei comandi sul core 3) | `refs/renut_nx_ultimate_base` 478e99ed, 83b7e242 | **da portare** (U30) | — | il core 3 ha ~20 % libero; renut render ~50 % del core 1 |
+
+## 17. U30 (2026-11-24): la dieta adottata, la fase dei comandi, le copie del main
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| Dieta dei registri | `app/config/register_diet.toml` | **adottata** | SW U29: −4,9 % ms/frame, main 38,9 → 36,9 ms di CPU a frame | un solo avvio A valido; doc 22 §15.1 |
+| Fase dei comandi deko3d sul core 3 (port 251-254) | `banjo_deko3d_command_stage` | **in prova** U30 (NRO B) | stima: ~7,7 ms a frame di plume/libdeko3d fuori dal core 1 | solo Switch (il PC non usa deko3d); doc 22 §15.4 |
+| 146 copie native in più (main, RenderThread) | `app/src/cpu/hot/localized_bulk.txt` | **in prova** U30 (stessa NRO) | PC: guard 0 differenze; copertura 16,4 % dei campioni del main | 58 righe `# out:`; doc 22 §15.6 |
+| Copy-run barriers spente (port 250) | `banjo_deko3d_copy_run_barriers` | default U30 | U29 F1: nessuna differenza visiva | ora scritto nel log |
+| Salto delle resolve | `banjo_renut_resolve_skip` | **escluso dal flickering** | 0 salti in ogni rapporto U28-U29 | non fa niente in GTA IV |
+| Depth hand-over (flickering?) | `banjo_deko3d_depth_handover` | prova facoltativa U30 | — | ~135 resolve a 10 s in strada |
+| Cache dei frame XMA senza terminate | `sdk/src/audio/xma_context.cpp` | **default U30** | U29: un crash `bad_alloc` in un avvio su sei | il frame non va in cache, una riga di avviso |

@@ -1,0 +1,62 @@
+Theft4-NX U30 - prova sulla console (3 avvii da circa 4 minuti, circa 12 minuti in tutto). Nessun menu, nessun grafico.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 15 (U30).
+
+Cosa misura: se la NRO B (U30) fa meno ms per frame della NRO A (la B di U29, con la dieta dei registri: la migliore
+misurata finora). U30 aggiunge: la fase dei comandi del renderer sul core 3 (port 251-254 della base), 204 funzioni del
+gioco in piu' come copie native ottimizzate (soprattutto quelle del thread principale e dei worker), e la cache audio
+XMA che non puo' piu' chiudere il gioco (il crash di U29 all'uscita di casa). Si avviano A, B, A.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u30
+NRO A:  theft4-ultimate-u29-diet.nro  nome "Theft4-NX U29 - Diet"  versione 0.7.0-u29diet
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u30.nro       nome "Theft4-NX U30"         versione 0.7.0-u30
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Stessa modalita' (dock o portatile) di U29.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U29-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ le NRO U29 (theft4-ultimate-u29-o3.nro e theft4-ultimate-u29-diet.nro).
+ 3. Copia TUTTO il contenuto di  ...\u30\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+ 4. Il forwarder "Theft4-NX U29 - Diet" che hai gia' va bene per A. Crea un forwarder nuovo per B: deve chiamarsi
+    "Theft4-NX U30". Se il programma chiede un Title ID, usane uno diverso da quelli di prima.
+
+Durante la prova NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+
+===================================================================================================================
+OGNI AVVIO (uguale per i tre)
+===================================================================================================================
+ 1. Avvia la NRO, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, esci di casa e vai nella STESSA strada di
+    U24-U29 entro 2:30.
+ 2. Da 2:30 a 4:20 resta fermo sul marciapiede, telecamera ferma, stessa inquadratura delle altre volte.
+ 3. A 4:30 chiudi (HOME, X).
+
+    AVVIO 1:  NRO A ("Theft4-NX U29 - Diet")
+    AVVIO 2:  NRO B ("Theft4-NX U30")
+    AVVIO 3:  NRO A ("Theft4-NX U29 - Diet")
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+ Se la NRO B si blocca o la grafica e' rotta: annota il minuto, chiudi, fai comunque l'avvio 3.
+
+===================================================================================================================
+FACOLTATIVO (4 minuti): IL FLICKERING
+===================================================================================================================
+ U29 ha escluso il salto delle resolve: nei log non scatta mai (0 volte in ogni avvio), quindi non puo' essere la causa.
+ Questa prova spegne un'altra scorciatoia, l'unica attiva in ogni frame in strada che cambia cosa leggono ombre,
+ luci, vetri e insegne: il "depth hand-over".
+ 1. Copia  ...\u30\FLICKER\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+ 2. Avvia la NRO B, stessa strada, fermo da 2:30. Guarda insegne, finestre, luci, ombre e la grana tra 2:40 e 3:25 e
+    annota: uguale, meno, piu', o diverso. Se puoi, anche in casa (bicchieri) prima di uscire.
+ 3. A 3:40 chiudi. Rimetti il gta4.toml di  GIOCARE .
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u30\ .
+ - Per giocare: copia  ...\u30\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Usa la NRO A finche'
+   non ti dico che B e' migliore.
+ - Scrivimi le note: fps percepiti, audio, crash, qualunque differenza grafica di B, e (se fatta) il flickering.
