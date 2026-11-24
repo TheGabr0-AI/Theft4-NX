@@ -15,6 +15,7 @@ Tests (subsystems in brackets; --since maps the files changed since REV onto the
   config_selftest      selftest_config_check.py                [tools]
   bench_selftest       selftest_bench_compare.py               [tools]  (U29)
   merge_loads_selftest selftest_merge_loads.py                 [tools, cpu]  (U31)
+  stage_routing        selftest_stage_routing.py               [renderer, threads]  (U32)
   log_rules_selftest   renderer_log_check on the known U23 regression, when out/console-runs has the logs [tools]
   renderer_log:N       renderer_log_check.py --ref --new (each --log-pair)  [renderer, config]
   bench_compare        bench_compare.py (--bench)              [audio natives, cpu, renderer]
@@ -238,6 +239,10 @@ def main():
         t0 = time.time()
         st, summ, logs, _ = py_tool([str(HERE / "selftest_merge_loads.py")], outdir, "merge_loads_selftest")
         add("merge_loads_selftest", ["tools", "cpu"], st, summ, logs, t0)
+    if want("stage_routing"):  # U32: the U31 B crash (a plume list call on the command stage's proxy)
+        t0 = time.time()
+        st, summ, logs, _ = py_tool([str(HERE / "selftest_stage_routing.py")], outdir, "stage_routing")
+        add("stage_routing", ["renderer", "threads"], st, summ, logs, t0)
     if want("log_rules_selftest"):
         t0 = time.time()
         present = [(r, n, e) for r, n, e in LOG_SELFTEST if (REPO / r).is_file() and (REPO / n).is_file()]

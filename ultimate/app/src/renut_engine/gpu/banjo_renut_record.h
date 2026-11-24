@@ -85,6 +85,7 @@ void BindMemExport(const plume::RenderBuffer *buffer);
 void BindFetchData(uint64_t address, uint32_t size);
 void FlushL2();
 void DiscardNextDraw();
+void InvalidateZcull();
 void SetSampleMask(uint32_t mask);
 void SetNextPrimitive(uint32_t primitive);
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait);
@@ -167,6 +168,12 @@ inline void DiscardNextDraw(plume::RenderCommandList *cmd) {
     detail::DiscardNextDraw();
   else
     plume::Deko3DDiscardNextDraw(cmd);
+}
+inline void InvalidateZcull(plume::RenderCommandList *cmd) {
+  if (cmd == g_proxy)
+    detail::InvalidateZcull();
+  else
+    plume::Deko3DInvalidateZcull(cmd);
 }
 inline void SetSampleMask(plume::RenderCommandList *cmd, uint32_t mask) {
   if (cmd == g_proxy)

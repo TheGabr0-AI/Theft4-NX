@@ -45,9 +45,21 @@ def main():
         fails.append('merged across a write to the address register')
     if merged(L + R + 'loc_1:\n' + O)[1] != 0:
         fails.append('merged across a label')
+    # U32: the offset register set once to 16 before any label or goto: no run-time adjacency test
+    set16 = '\tr27.s64 = 16;\n'
+    text, n = merged(set16 + 'loc_2:\n' + L + MOVE + R + O)
+    if n != 1 or '== uint32_t(r11.u32) + 16u' in text or 'mlk_' not in text or 'Straight(uint32_t(r11.u32), 16u)' not in text:
+        fails.append('the constant-16 offset register kept its run-time test')
+    for body, why in ((set16 + '\tr27.u64 = ctx.r27.u64;\n' + 'loc_2:\n' + L + MOVE + R + O, 'written again'),
+                      ('\tgoto loc_2;\n' + set16 + 'loc_2:\n' + L + MOVE + R + O, 'set after a goto'),
+                      ('loc_0:\n' + set16 + L + MOVE + R + O, 'set after a label'),
+                      ('\tif (x) {\n\t\tr27.s64 = 16;\n\t}\n' + L + MOVE + R + O, 'set inside a block'),
+                      (set16 + '\tr27 = ctx.r27;\n' + L + MOVE + R + O, 'reloaded whole')):
+        if '== uint32_t(r11.u32) + 16u' not in merged(body)[0]:
+            fails.append(f'the run-time test went although the register is {why}')
     for f in fails:
         print('FAIL:', f)
-    print('selftest_merge_loads:', 'FAIL' if fails else 'PASS (7 checks)')
+    print('selftest_merge_loads:', 'FAIL' if fails else 'PASS (13 checks)')
     return 1 if fails else 0
 
 

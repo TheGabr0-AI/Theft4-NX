@@ -43,7 +43,9 @@ REXCVAR_DEFINE_INT32(banjo_renut_record_worker_core, 0, "Banjo",
 // banjo-nx (2026-11-21, the user's "build core 3"): banjo_renut_record.h.
 // banjo-nx (2026-11-21): on by default on the Switch after console runs c42 (A/B 182: render thread -5.0 % a draw,
 // 68 of 68 pairs; fps +2.8 %) and c43 (batch 2 with it: 6.83 us a draw by day against 7.35). 4-core mode only.
-REXCVAR_DEFINE_BOOL(banjo_deko3d_command_stage, BANJO_SWITCH_DEFAULT(true, false), "Banjo/Enhancements",
+// theft4-nx (U32): off by default until a console run shows the stage safe with GTA IV (U31 B crashed at the first
+// depth restore, a Zcull drop called on the proxy; fixed, kD3InvalidateZcull); the STAGE launch turns it on.
+REXCVAR_DEFINE_BOOL(banjo_deko3d_command_stage, false, "Banjo/Enhancements",
                     "deko3d renderer (2026-11-21, the core-3 command stage): the render thread records its command "
                     "list into a stream and a thread on the system core (core 3, 4-core mode only) plays it into "
                     "deko3d (plume's command list and libdeko3d's encoding move off the render thread). Same "
@@ -140,6 +142,7 @@ enum Op : uint16_t {
   kD3ReportCounter, kD3ImageTrack, kD3VerifyShared,
   kStageCall,  // banjo-nx (2026-11-21, item 5): StageCall
   kD3PushUniformRaw,  // banjo-nx (2026-11-21, item 3): detail::PushUniformRawBegin
+  kD3InvalidateZcull,  // theft4-nx (U32): the depth restore's Zcull drop (U31 B crashed calling it on the proxy)
   kOpCount
 };
 
@@ -632,6 +635,7 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     }
     case kD3FlushL2: plume::Deko3DFlushL2(cmd); break;
     case kD3DiscardNextDraw: plume::Deko3DDiscardNextDraw(cmd); break;
+    case kD3InvalidateZcull: plume::Deko3DInvalidateZcull(cmd); break;
     case kD3SampleMask: plume::Deko3DSetSampleMask(cmd, At<CountHead>(p).count); break;
     case kD3NextPrimitive: plume::Deko3DSetNextPrimitive(cmd, At<CountHead>(p).count); break;
     case kD3BufferWait: {
@@ -1194,6 +1198,7 @@ void BindMemExport(const plume::RenderBuffer *buffer) { g_recorder.D3Ptr(kD3Bind
 void BindFetchData(uint64_t address, uint32_t size) { g_recorder.D3FetchData(address, size); }
 void FlushL2() { g_recorder.D3Bare(kD3FlushL2); }
 void DiscardNextDraw() { g_recorder.D3Bare(kD3DiscardNextDraw); }
+void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }
 void SetSampleMask(uint32_t mask) { g_recorder.D3Word(kD3SampleMask, mask); }
 void SetNextPrimitive(uint32_t primitive) { g_recorder.D3Word(kD3NextPrimitive, primitive); }
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait) { g_recorder.D3BufferWait(invalidate, countsAsBufferWait); }

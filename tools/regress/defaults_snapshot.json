@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of f1fa641",
+ "tree": "WORKTREE of 0901aab",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -338,7 +338,7 @@
   },
   "banjo_deko3d_command_stage": {
    "type": "bool",
-   "value": "<BANJO_SWITCH_DEFAULT(true, false)>",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_deko3d_command_stage_any_core": {
@@ -7269,6 +7269,11 @@
   "texture_packs": {
    "type": "string",
    "value": "\"replace\"",
+   "source": "cpp"
+  },
+  "theft4_merged_loads_verify": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "thread_alertable_slice_ms": {

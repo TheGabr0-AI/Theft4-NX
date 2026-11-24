@@ -1248,11 +1248,32 @@ ML_REGS = re.compile(r'((?:ctx\.)?[A-Za-z_]\w*)\.(?:u|s)\d+')
 ML_UNSAFE = ('REX_RAW_ADDR', 'STORE', 'REX_ST', 'Note', 'Stopped', 'sub_', 'return', 'goto', 'if ', '#', '{', '}', 'temp',
              'ea', 'BANJO', '__builtin', 'Raw(', 'Load')
 ML_GAP = 6  # other statements allowed between two of the three
+# Theft4-NX (U32): the lvrx's offset register a function sets once to 16 (the PowerPC compiler's `li rN,16` kept in a
+# non-volatile register), GCC still tested every merged load (U31 ELF: `cbnz` and two taken branches a vertex in
+# sub_8294E390): the written test is then only Straight.
+ML_CONST16 = re.compile(r'^\t(r\d+)\.s64 = 16;$', re.M)
+ML_FIRST_FLOW = re.compile(r'^\w+:$|\bgoto\b', re.M)
+
+
+def const16_regs(body):
+    """The registers `body` (an f_* function) sets to 16 once, at its top level before any label or goto, and never
+    writes or takes the address of again: 16 wherever they are read after that statement."""
+    first_flow = ML_FIRST_FLOW.search(body)
+    regs = set()
+    for m in ML_CONST16.finditer(body):
+        r = m.group(1)
+        if first_flow and first_flow.start() < m.start():
+            continue
+        writes = re.findall(r'(?<![\w.])' + r + r'(?:\.\w+)?\s*(?:=(?!=)|\+\+|--)|&\s*' + r + r'\b|\+\+' + r + r'\b', body)
+        if len(writes) == 1:
+            regs.add(r)
+    return regs
 
 
 def merge_vector_loads(text):
     """The header's text with the unaligned load idiom merged inside the f_* functions; (text, count)."""
     count = [0]
+    const_tests = [0]
 
     def safe(line, keep):
         if any(u in line for u in ML_UNSAFE) or line.rstrip().endswith(':'):
@@ -1262,6 +1283,7 @@ def merge_vector_loads(text):
 
     def func(m):
         lines = m.group(0).splitlines(keepends=True)
+        sixteen = const16_regs(m.group(0))
         out, k = [], 0
         while k < len(lines):
             two = ''.join(lines[k:k + 2])
@@ -1313,9 +1335,13 @@ def merge_vector_loads(text):
             count[0] += 1
             w, ok = f'mlw_{n}', f'mlk_{n}'
             # e2's registers are not written between the lvlx and the lvrx (checked above), so e2 is read at the lvlx.
+            same = f'uint32_t({e2}) == uint32_t({e1}) + 16u && '
+            if any(e2 in (f'{r}.u32 + {e1}', f'{e1} + {r}.u32') for r in sixteen):
+                same = ''  # e2 = e1 + a register that is 16 here (const16_regs)
+                const_tests[0] += 1
             out.append(f'#if !defined(THEFT4_HOT_MERGED_LOADS_OFF)\n'
                        f'{i}simde__m128i {w};\n{i}bool {ok};\n'
-                       f'{i}{ok} = uint32_t({e2}) == uint32_t({e1}) + 16u && ::banjo::hand::detail::Straight(uint32_t({e1}), 16u);\n'
+                       f'{i}{ok} = {same}::banjo::hand::detail::Straight(uint32_t({e1}), 16u);\n'
                        f'{i}if ({ok}) [[likely]] {{\n'
                        f'{i}\t{w} = REX_BSWAP128(simde_mm_loadu_si128((simde__m128i*)REX_RAW_ADDR(uint32_t({e1}))));\n'
                        f'{i}\t::banjo::hand::detail::MergedLoadCheck(base, uint32_t({e1}), {w});  // PC test key only\n'
@@ -1340,7 +1366,11 @@ def merge_vector_loads(text):
         return ''.join(out)
 
     text = F_FUNC.sub(func, text)
+    merge_vector_loads.const_tests += const_tests[0]
     return text, count[0]
+
+
+merge_vector_loads.const_tests = 0  # (the merged loads whose e2 == e1 + 16 test went: printed with the count)
 
 
 def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=None):
@@ -1912,7 +1942,8 @@ def main():
                 f.write(text)
         print(f'localize_native: merged vector stores: {MERGED[0]} stvlx/stvrx pairs and {MERGED[1]} stvewx quads in '
               f'{MERGED[2]} copies')
-        print(f'localize_native: merged vector loads: {MERGED_LOADS[0]} lvlx/lvrx/vor triples in {MERGED_LOADS[1]} copies')
+        print(f'localize_native: merged vector loads: {MERGED_LOADS[0]} lvlx/lvrx/vor triples in {MERGED_LOADS[1]} copies '
+              f'({merge_vector_loads.const_tests} with the offset register 16 throughout: no run-time offset test)')
         print(f'localize_native: {len(entries)} copies in {shown(a.out)}'
               + (f'; bulk: {len(made)} copies in {SHARDS} shards' if a.bulk else ''))
         if skipped:

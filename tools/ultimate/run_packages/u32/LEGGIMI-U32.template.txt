@@ -1,0 +1,74 @@
+Theft4-NX U32 - prova sulla console (3 avvii da circa 4 minuti e mezzo, circa 13 minuti in tutto). Nessun menu.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 17 (U32); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+Cosa misura: se la NRO B (U32) fa meno ms per frame della NRO A (la stessa "U29 - Diet" di U30 e U31, la migliore
+misurata). U32 contiene tutto U31 piu':
+ - il crash della U31 corretto (la fase dei comandi chiamava una funzione del renderer nel modo sbagliato al primo
+   "depth restore"); la fase dei comandi resta SPENTA in questa prova: si prova a parte (STAGE, facoltativa);
+ - il ciclo caldo della fisica (ricerca dei vertici) senza un controllo inutile per ogni vertice;
+ - tutto il programma compilato con la LTO (ottimizzazione tra file: U28 aveva dato -3,4 % su un solo avvio).
+Si avviano A, B, A.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u32
+NRO A:  theft4-ultimate-u29-diet.nro  nome "Theft4-NX U29 - Diet"  versione 0.7.0-u29diet
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u32.nro       nome "Theft4-NX U32"         versione 0.7.0-u32
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+Impostazioni attive della prova (gta4.toml di COPY_TO_SD): U25audio, 720p, frame_cap Off, msaa 1, risoluzione dinamica
+spenta, benchmark automatico 2 x 45 s da 150 s, campionatore delle funzioni spento.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Modalita' PORTATILE, come U31.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U31-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U31 (theft4-ultimate-u31.nro).
+ 3. Copia TUTTO il contenuto di  ...\u32\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+    La NRO A e' la stessa di U31: se la copia chiede di sovrascriverla va bene.
+ 4. Il forwarder "Theft4-NX U29 - Diet" va bene per A. Crea un forwarder nuovo per B: deve chiamarsi "Theft4-NX U32".
+    Se il programma chiede un Title ID, usane uno diverso da quelli di prima.
+
+Durante la prova NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+
+===================================================================================================================
+OGNI AVVIO (uguale per i tre)
+===================================================================================================================
+ 1. Avvia la NRO, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, esci di casa e vai nella STESSA strada di
+    U24-U31 entro 2:30.
+ 2. Da 2:30 a 4:20 resta fermo sul marciapiede, telecamera ferma, stessa inquadratura delle altre volte.
+ 3. A 4:30 chiudi (HOME, X).
+
+    AVVIO 1:  NRO A ("Theft4-NX U29 - Diet")
+    AVVIO 2:  NRO B ("Theft4-NX U32")
+    AVVIO 3:  NRO A ("Theft4-NX U29 - Diet")
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+@@RISERVA@@ Se la NRO B si chiude da sola: annota il minuto, fai comunque l'avvio 3, poi copia la NRO di
+ ...\u32\RISERVA\ (theft4-ultimate-u32-nolto.nro, nome "Theft4-NX U32 - No LTO", stesso codice senza LTO) sulla SD,
+ crea il suo forwarder e fai con lei un avvio uguale agli altri.
+        {BYTES_C} byte, SHA-256 {SHA_C}, build {STAMP_C}
+@@/RISERVA@@
+===================================================================================================================
+FACOLTATIVE (NRO B, una alla volta, dopo i tre avvii)
+===================================================================================================================
+ STAGE (4 minuti e mezzo): B con la fase dei comandi del renderer sul core 3 (quella che in U31 faceva crashare,
+   ora corretta). Dice se e' sicura e quanto vale.
+   Copia  ...\u32\STAGE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml , avvio uguale agli altri (fino a 4:30).
+   Se si chiude o l'audio salta: annota il minuto, e' l'informazione che serve.
+
+ PROFILE (4 minuti): B con il campionatore delle funzioni e il profilo della GPU accesi (dicono quali funzioni e quali
+   passate della GPU costano: U30 e U31 non li avevano).
+   I suoi fps NON contano (il campionatore rallenta un po'). Copia  ...\u32\PROFILE\gta4.toml  sopra
+   sdmc:/switch/theft4-ultimate/gta4.toml , stessa strada, fermo da 2:30, chiudi a 3:40.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u32\ .
+   (Se hai fatto STAGE o PROFILE i loro log sono nella stessa cartella logs: dimmi solo l'ordine degli avvii.)
+ - Per giocare: copia  ...\u32\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Usa la NRO A finche'
+   non ti dico che B e' migliore.
+ - Scrivimi le note: fps percepiti, audio, crash, qualunque differenza grafica di B, e (se fatte) STAGE e PROFILE.

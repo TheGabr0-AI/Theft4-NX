@@ -16163,7 +16163,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
     // depth pass's depth came from the shader), else it could cull this pass as it would the lights'.
 #if defined(PLUME_DEKO3D)
     if (IsDeko3D())
-      plume::Deko3DInvalidateZcull(cmd);
+      banjo::renut_gpu::record::InvalidateZcull(cmd);  // theft4-nx (U32): through the stage when on
 #endif
     cmd->setPipeline(zero_pipeline);
     cmd->drawInstanced(3, 1, 0, 0);
@@ -16232,7 +16232,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   // a copy into a depth target (plume_deko3d_commands.cpp, Deko3DInvalidateZcull: nothing with banjo_deko3d_zcull off).
   // (2026-11-15: after the stencil passes too, which Zcull's stencil part does not see either.)
   if (IsDeko3D())
-    plume::Deko3DInvalidateZcull(cmd);
+    banjo::renut_gpu::record::InvalidateZcull(cmd);  // theft4-nx (U32): through the stage when on
 #endif
   ++depth->writes;
   depth->write_seq = ++g_surface_write_seq;
