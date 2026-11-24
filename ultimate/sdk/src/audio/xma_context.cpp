@@ -10,6 +10,7 @@
 */
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -19,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -570,6 +572,17 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   if (cost > limit) return;
   while (c.bytes + cost > limit && EvictOne(c)) {
   }
+  // Theft4-NX (U30): the cache is optional, so a refused allocation skips the frame instead of terminating the game.
+  // U29's console run ended there: std::bad_alloc from this new[] (rex_crash.log, the XMA worker, 4 s after a report
+  // of 1.5 GB of heap free). The frame decodes as without the cache; the line says how much was asked.
+  std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[need]);
+  if (!buffer) [[unlikely]] {
+    static std::atomic<uint32_t> refused{0};
+    if (refused.fetch_add(1, std::memory_order_relaxed) < 8)
+      REXAPU_WARN("XMA frame cache: {} bytes refused by the allocator ({} nodes, {:.1f} MB cached): frame not cached",
+                  need, c.live, double(c.bytes) / (1 << 20));
+    return;
+  }
   uint32_t index;
   if (!c.free_nodes.empty()) {
     index = c.free_nodes.back();
@@ -586,7 +599,7 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   n.pcm_bytes = pcm_bytes;
   n.cost = uint32_t(cost);
   n.referenced = 0;
-  n.data.reset(new uint8_t[need]);
+  n.data = std::move(buffer);
   std::memcpy(n.data.get(), prev, prev_size);
   std::memcpy(n.data.get() + prev_size, data, size);
   std::memcpy(n.data.get() + prev_size + size, pcm, pcm_bytes);

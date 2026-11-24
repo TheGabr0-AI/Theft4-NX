@@ -213,6 +213,12 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
     return out
 
 
+def generic_drops(cid):
+    """port 253 (rr6-nx, 2026-11-22): the constants plume_deko3d's genericDrops leaves out of a stage's generic
+    variant (the bools, 900, 901, 903-906, 909, 920-923, 929): keep the two lists the same."""
+    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 929) or 920 <= cid <= 923
+
+
 # 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3
 # list, or a record converted from one): 8 (no alpha test) and 7 (>=, the alpha-to-coverage test at 0.5), the two the
 # Ryujinx runs saw 161 of 164 times, and 5 (>, 103 of the 183 variants run 47 compiled during play); the console builds

@@ -37,17 +37,20 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_log_writer, true, "Banjo/Enhancements",
                     "thread of their own instead of the thread that said them (failures still at once). false: every "
                     "line written and flushed where it is said, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-// Port 161 (from fnxf_xiii, its note of 2026-10-30): plume_deko3d.h beforeBufferCopy.
+// Port 161 (from fnxf_xiii, its note of 2026-10-30): plume_deko3d.h beforeBufferCopy. Off by default since port 250
+// (2026-11-21, blur-nx's console bisect: with it on, Blur's races drew rainbow colour fringes, its release NRO too;
+// docs/off-by-default.md section 1).
 // banjo-nx (2026-11-20, the rebase's console runs: 20,000 stages on the generic variant): plume's logMisses.
 REXCVAR_DEFINE_BOOL(banjo_deko3d_log_misses, false, "Banjo/Diagnostics",
                     "deko3d renderer: every shader variant a draw got the generic one for (neither loaded nor in "
                     "deko3d_shaders.bin) is logged once to deko3d.log as a \"run-time variant\" line, for "
                     "tools/deko3d_variant_cache.py --runtime-log: the variants a cache made from the pipeline lists lacks")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(banjo_deko3d_copy_run_barriers, true, "Banjo/Enhancements",
+REXCVAR_DEFINE_BOOL(banjo_deko3d_copy_run_barriers, false, "Banjo/Enhancements",
                     "deko3d: no barrier between back-to-back buffer copies once a full one has run (the copy engine "
-                    "runs them one at a time; each full barrier is 2 GPU submission entries). false: a barrier before "
-                    "every copy, as before")
+                    "was taken to run them one at a time; each full barrier is 2 GPU submission entries). Off by "
+                    "default: with it on, Blur's console races drew rainbow colour fringes (port 250). "
+                    "false: a barrier before every copy, as before port 161")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(sasrt_deko3d_diag_trace, false, "SASRT/Diagnostics",
                     "deko3d renderer, a measurement (the second GPU round of 2026-11-08): every 600th frame's command "
@@ -643,6 +646,9 @@ void InstallShaderCache() {
   options.descriptorCache = REXCVAR_GET(lo_deko3d_descriptor_cache);                       // port 59
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
   plume::Deko3DSetOptions(options);
+  // Theft4-NX (U30): U29's flicker launch F1 set banjo_deko3d_copy_run_barriers and no log line could confirm it.
+  REXLOG_INFO("[deko3d] barriers: merge {}, lean {}, copy runs without barriers {}, diagnostic {}", options.mergeBarriers,
+              options.leanBarriers, options.copyRunBarriers, options.diagBarriers);
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's items in plume (preciseDepthResolve)
   // banjo-nx (2026-10-28, the console's OOM): a block that finds no room in the heap gets the spare command buffers'.
   plume::Deko3DSetMemoryPressureCallback(+[] { ::renut::gpu::ReleaseSpareBuffersNow(); });

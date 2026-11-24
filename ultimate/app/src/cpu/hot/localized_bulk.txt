@@ -327,3 +327,214 @@
 821DD718 54 console samples, 154 instructions, 4 direct callees
 8239D498 52 console samples, 184 instructions, 5 direct callees
 827312B0 50 console samples, 80 instructions, 1 direct callees
+# Theft4-NX (U30, 2026-11-24): tools/switch_hot_bulk.py --merge --min-samples 2 on the three U26 console profiles with
+# stack samples (NRO of U26): 204 candidates; kept the 146 that the PC run of U30 reached with the guard on
+# (banjo_hot_bulk_lines, 180 s) without a difference. The functions the notes above left out by hand are "# out:" lines
+# now, so a --merge cannot bring them back (U30's first merge did: the guard found them different again).
+8272EEA0 7 console samples, 62 instructions, 3 direct callees
+822275F0 7 console samples, 786 instructions, 8 direct callees
+823FDFD8 6 console samples, 1128 instructions, 42 direct callees
+827342E8 6 console samples, 80 instructions, 5 direct callees
+827C2038 6 console samples, 84 instructions, 3 direct callees
+8284F830 6 console samples, 150 instructions, 2 direct callees
+827C2218 5 console samples, 128 instructions, 8 direct callees
+821AAE88 5 console samples, 84 instructions, 2 direct callees
+828768F0 5 console samples, 50 instructions, 3 direct callees
+823F83B8 4 console samples, 78 instructions, 0 direct callees
+82735308 4 console samples, 50 instructions, 1 direct callees
+82437110 4 console samples, 240 instructions, 2 direct callees
+82394818 4 console samples, 448 instructions, 8 direct callees
+8290F870 4 console samples, 130 instructions, 2 direct callees
+824B7658 4 console samples, 346 instructions, 0 direct callees
+82297DB0 4 console samples, 646 instructions, 36 direct callees
+827EE478 4 console samples, 40 instructions, 3 direct callees
+82221D08 4 console samples, 114 instructions, 0 direct callees
+82857A00 4 console samples, 52 instructions, 4 direct callees
+828996F8 4 console samples, 58 instructions, 0 direct callees
+82498C08 4 console samples, 332 instructions, 9 direct callees
+824B6778 4 console samples, 52 instructions, 0 direct callees
+82489580 3 console samples, 682 instructions, 22 direct callees
+82229B50 3 console samples, 126 instructions, 2 direct callees
+823EACC0 3 console samples, 54 instructions, 1 direct callees
+82900DA8 3 console samples, 132 instructions, 2 direct callees
+8242FFC0 3 console samples, 48 instructions, 3 direct callees
+822D4068 3 console samples, 44 instructions, 3 direct callees
+828ABFA0 3 console samples, 186 instructions, 2 direct callees
+825E8588 3 console samples, 1152 instructions, 30 direct callees
+821F5B40 3 console samples, 810 instructions, 33 direct callees
+82226B10 3 console samples, 386 instructions, 9 direct callees
+822546F8 3 console samples, 130 instructions, 1 direct callees
+828ACDF8 3 console samples, 110 instructions, 4 direct callees
+827CADD8 3 console samples, 118 instructions, 2 direct callees
+82935CB8 3 console samples, 138 instructions, 0 direct callees
+8284E218 3 console samples, 104 instructions, 5 direct callees
+822B3758 3 console samples, 48 instructions, 3 direct callees
+828CA2B0 3 console samples, 40 instructions, 0 direct callees
+82506328 3 console samples, 522 instructions, 14 direct callees
+82284AE0 3 console samples, 274 instructions, 3 direct callees
+823F5070 3 console samples, 156 instructions, 5 direct callees
+82734C68 3 console samples, 60 instructions, 1 direct callees
+827425F0 3 console samples, 222 instructions, 1 direct callees
+82366AB0 3 console samples, 246 instructions, 8 direct callees
+823F9B78 3 console samples, 318 instructions, 8 direct callees
+822E65A8 3 console samples, 134 instructions, 2 direct callees
+8237FA28 3 console samples, 280 instructions, 8 direct callees
+82733D58 3 console samples, 76 instructions, 5 direct callees
+82855890 3 console samples, 84 instructions, 1 direct callees
+823EA6C8 3 console samples, 48 instructions, 2 direct callees
+82224548 3 console samples, 70 instructions, 0 direct callees
+823E2D10 3 console samples, 130 instructions, 2 direct callees
+82223568 3 console samples, 64 instructions, 6 direct callees
+8218FA60 3 console samples, 278 instructions, 4 direct callees
+8294F030 3 console samples, 116 instructions, 5 direct callees
+82737200 3 console samples, 80 instructions, 1 direct callees
+828AFD08 3 console samples, 108 instructions, 1 direct callees
+8223ECF8 3 console samples, 264 instructions, 7 direct callees
+82991FA0 3 console samples, 98 instructions, 0 direct callees
+821552E8 3 console samples, 62 instructions, 2 direct callees
+8263A038 3 console samples, 84 instructions, 3 direct callees
+8237CEF8 2 console samples, 138 instructions, 6 direct callees
+82229488 2 console samples, 90 instructions, 2 direct callees
+82409A10 2 console samples, 136 instructions, 0 direct callees
+829D3858 2 console samples, 188 instructions, 2 direct callees
+829035E0 2 console samples, 454 instructions, 13 direct callees
+8295AC40 2 console samples, 100 instructions, 2 direct callees
+82528C78 2 console samples, 94 instructions, 0 direct callees
+8218F780 2 console samples, 118 instructions, 0 direct callees
+8225A1C0 2 console samples, 208 instructions, 1 direct callees
+828AF110 2 console samples, 44 instructions, 5 direct callees
+82629858 2 console samples, 98 instructions, 1 direct callees
+822A0C00 2 console samples, 60 instructions, 0 direct callees
+828D1180 2 console samples, 68 instructions, 0 direct callees
+82644B10 2 console samples, 182 instructions, 4 direct callees
+8295D0D8 2 console samples, 232 instructions, 4 direct callees
+822804E0 2 console samples, 110 instructions, 1 direct callees
+82298C88 2 console samples, 46 instructions, 2 direct callees
+822953F0 2 console samples, 244 instructions, 9 direct callees
+822292A0 2 console samples, 122 instructions, 8 direct callees
+828ADD08 2 console samples, 560 instructions, 10 direct callees
+824AB170 2 console samples, 524 instructions, 13 direct callees
+82735238 2 console samples, 52 instructions, 1 direct callees
+82730FF0 2 console samples, 86 instructions, 2 direct callees
+82905C40 2 console samples, 316 instructions, 10 direct callees
+821A54E0 2 console samples, 46 instructions, 2 direct callees
+823E7EA8 2 console samples, 116 instructions, 2 direct callees
+821FF740 2 console samples, 276 instructions, 2 direct callees
+825B90E0 2 console samples, 228 instructions, 2 direct callees
+823E45C0 2 console samples, 110 instructions, 6 direct callees
+827C4E38 2 console samples, 56 instructions, 1 direct callees
+8272E1A8 2 console samples, 428 instructions, 12 direct callees
+823DC998 2 console samples, 76 instructions, 1 direct callees
+826286E8 2 console samples, 136 instructions, 6 direct callees
+824E2398 2 console samples, 274 instructions, 1 direct callees
+823B4F50 2 console samples, 142 instructions, 13 direct callees
+8285C510 2 console samples, 128 instructions, 12 direct callees
+828D3C30 2 console samples, 474 instructions, 2 direct callees
+8252F628 2 console samples, 204 instructions, 1 direct callees
+82155188 2 console samples, 56 instructions, 0 direct callees
+822CA588 2 console samples, 728 instructions, 14 direct callees
+82733940 2 console samples, 54 instructions, 3 direct callees
+8242EDD0 2 console samples, 146 instructions, 4 direct callees
+827EEB88 2 console samples, 68 instructions, 4 direct callees
+828DFA10 2 console samples, 202 instructions, 7 direct callees
+82365FC8 2 console samples, 48 instructions, 3 direct callees
+828AFBB8 2 console samples, 84 instructions, 1 direct callees
+828FC878 2 console samples, 54 instructions, 0 direct callees
+824B70B8 2 console samples, 164 instructions, 1 direct callees
+82608400 2 console samples, 52 instructions, 3 direct callees
+823C6418 2 console samples, 324 instructions, 12 direct callees
+82191218 2 console samples, 196 instructions, 9 direct callees
+822DEB88 2 console samples, 246 instructions, 10 direct callees
+82508668 2 console samples, 246 instructions, 4 direct callees
+827471C0 2 console samples, 42 instructions, 0 direct callees
+828B35E0 2 console samples, 124 instructions, 1 direct callees
+823FCE48 2 console samples, 910 instructions, 26 direct callees
+823E3C18 2 console samples, 90 instructions, 0 direct callees
+823F3948 2 console samples, 94 instructions, 5 direct callees
+828C3768 2 console samples, 42 instructions, 0 direct callees
+824A7758 2 console samples, 104 instructions, 0 direct callees
+82190180 2 console samples, 140 instructions, 1 direct callees
+824DB980 2 console samples, 160 instructions, 7 direct callees
+82609F30 2 console samples, 146 instructions, 5 direct callees
+8238A8D8 2 console samples, 234 instructions, 10 direct callees
+8274E8C8 2 console samples, 378 instructions, 13 direct callees
+8235E7A8 2 console samples, 372 instructions, 10 direct callees
+824151C0 2 console samples, 572 instructions, 12 direct callees
+8238B900 2 console samples, 50 instructions, 1 direct callees
+822EE100 2 console samples, 250 instructions, 5 direct callees
+827350D0 2 console samples, 40 instructions, 2 direct callees
+822D4618 2 console samples, 218 instructions, 8 direct callees
+823E3970 2 console samples, 170 instructions, 11 direct callees
+82259DC8 2 console samples, 148 instructions, 1 direct callees
+82407340 2 console samples, 376 instructions, 20 direct callees
+821EF8A8 2 console samples, 46 instructions, 0 direct callees
+827385B0 2 console samples, 74 instructions, 3 direct callees
+82991480 2 console samples, 50 instructions, 0 direct callees
+824DE7E8 2 console samples, 282 instructions, 25 direct callees
+8218D380 2 console samples, 78 instructions, 8 direct callees
+8240F948 2 console samples, 126 instructions, 5 direct callees
+828B3470 2 console samples, 92 instructions, 4 direct callees
+82901A20 2 console samples, 48 instructions, 0 direct callees
+82261EE8 2 console samples, 270 instructions, 5 direct callees
+8227ED10 2 console samples, 66 instructions, 2 direct callees
+# out: 821AAFD8 left out by the notes above (guard difference, or never run on the PC)
+# out: 82221530 left out by the notes above (guard difference, or never run on the PC)
+# out: 82236FB0 left out by the notes above (guard difference, or never run on the PC)
+# out: 82257D48 left out by the notes above (guard difference, or never run on the PC)
+# out: 82259B30 left out by the notes above (guard difference, or never run on the PC)
+# out: 823EC040 left out by the notes above (guard difference, or never run on the PC)
+# out: 8249B618 left out by the notes above (guard difference, or never run on the PC)
+# out: 824A5688 left out by the notes above (guard difference, or never run on the PC)
+# out: 82743880 left out by the notes above (guard difference, or never run on the PC)
+# out: 827F4BB0 left out by the notes above (guard difference, or never run on the PC)
+# out: 82890AF0 left out by the notes above (guard difference, or never run on the PC)
+# out: 828B06C8 left out by the notes above (guard difference, or never run on the PC)
+# out: 828DC908 left out by the notes above (guard difference, or never run on the PC)
+# out: 828DDFD8 left out by the notes above (guard difference, or never run on the PC)
+# out: 828E1F68 left out by the notes above (guard difference, or never run on the PC)
+# out: 8290E808 left out by the notes above (guard difference, or never run on the PC)
+# out: 8290EC90 left out by the notes above (guard difference, or never run on the PC)
+# out: 8290F050 left out by the notes above (guard difference, or never run on the PC)
+# out: 8290F508 left out by the notes above (guard difference, or never run on the PC)
+# out: 822EBF68 U30 PC guard: a NaN payload in a vector lane / a stored byte differs from the original, 3 passes in a row
+# out: 827F66A8 U30 PC guard: a NaN payload in a vector lane / a stored byte differs from the original, 3 passes in a row
+# out: 82258000 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 822629F8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 822CEA50 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 822E5EA8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 8233D368 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 823454A8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82348250 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 8234CD10 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82381810 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82386588 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82392C60 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 823FAB78 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824A2228 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824A2330 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824A29D0 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824A3F90 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824A5168 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 824D5480 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825ABA88 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825ACE70 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825C6330 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825C95B8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825CBA08 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825CE450 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825CFBA8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825D0868 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825D0A10 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825D0EC8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825D21F0 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825D8640 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825E34A0 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 825E9798 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82787AE0 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 828B2B78 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 828BDEE8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 828E88F8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82928040 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 829298E8 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 82929E08 U30: never reached on the PC (180 s from the boot), so the guard could not check it
+# out: 8295E258 U30: never reached on the PC (180 s from the boot), so the guard could not check it

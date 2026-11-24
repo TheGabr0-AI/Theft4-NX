@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 72c95ac",
+ "tree": "WORKTREE of f1fa641",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -321,9 +321,69 @@
    "value": "true",
    "source": "cpp"
   },
+  "banjo_deko3d_cached_commands": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_deko3d_cached_commands_with_stage": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "banjo_deko3d_color_handover": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage": {
+   "type": "bool",
+   "value": "<BANJO_SWITCH_DEFAULT(true, false)>",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_any_core": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_batch": {
+   "type": "int",
+   "value": "1024",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_float": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_notify_waiters": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_peek": {
+   "type": "int",
+   "value": "8",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_poll_us": {
+   "type": "int",
+   "value": "200",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_priority": {
+   "type": "int",
+   "value": "46",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_stream_ahead": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "banjo_deko3d_command_stage_verify": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_deko3d_compile_priority": {
@@ -338,7 +398,7 @@
   },
   "banjo_deko3d_copy_run_barriers": {
    "type": "bool",
-   "value": "true",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_deko3d_depth24": {
@@ -408,7 +468,7 @@
   },
   "banjo_deko3d_kick_submit": {
    "type": "bool",
-   "value": "true",
+   "value": "<BANJO_SWITCH_DEFAULT(false, true)>",
    "source": "cpp"
   },
   "banjo_deko3d_latency_trim": {
@@ -484,6 +544,21 @@
   "banjo_deko3d_skin_once": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "banjo_deko3d_stage_retired_free": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_deko3d_stage_submit": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_deko3d_stage_swap": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "banjo_deko3d_strip_restart": {
@@ -1561,6 +1636,11 @@
    "value": "true",
    "source": "cpp"
   },
+  "banjo_renut_draw_counts": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "banjo_renut_dynamic_docked_high": {
    "type": "int",
    "value": "1080",
@@ -1931,6 +2011,16 @@
    "value": "720",
    "source": "cpp"
   },
+  "banjo_renut_replay_card_prefetch": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_renut_replay_copy_prefetch": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "banjo_renut_replay_group_pointers": {
    "type": "bool",
    "value": "true",
@@ -1951,7 +2041,17 @@
    "value": "false",
    "source": "cpp"
   },
+  "banjo_renut_replay_object_prefetch": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "banjo_renut_replay_record_prefetch": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_renut_replay_shader_behind": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -1984,6 +2084,11 @@
   "banjo_renut_resource_objects_verify": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "banjo_renut_ring_spin_us": {
+   "type": "int",
+   "value": "0",
    "source": "cpp"
   },
   "banjo_renut_set_words_changed": {
@@ -2199,6 +2304,21 @@
   "banjo_renut_wake_batch": {
    "type": "int",
    "value": "16",
+   "source": "cpp"
+  },
+  "banjo_renut_warm_ahead": {
+   "type": "int",
+   "value": "24",
+   "source": "cpp"
+  },
+  "banjo_renut_warm_helper": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_renut_warm_sleep_us": {
+   "type": "int",
+   "value": "100",
    "source": "cpp"
   },
   "banjo_renut_whole_buffers": {
@@ -2428,7 +2548,7 @@
   },
   "banjo_system_core_uam": {
    "type": "bool",
-   "value": "true",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_system_core_xma": {
@@ -6543,7 +6663,7 @@
   },
   "sasrt_gpu_handover_with_smaa": {
    "type": "bool",
-   "value": "false",
+   "value": "<BANJO_SWITCH_DEFAULT(true, false)>",
    "source": "cpp"
   },
   "sasrt_gpu_identity_ramp": {
@@ -7096,6 +7216,11 @@
    "value": "\"\"",
    "source": "cpp"
   },
+  "t4_prio_anim_workers": {
+   "type": "int",
+   "value": "-1",
+   "source": "cpp"
+  },
   "t4_prio_main": {
    "type": "int",
    "value": "-1",
@@ -7104,6 +7229,16 @@
   "t4_prio_render": {
    "type": "int",
    "value": "-1",
+   "source": "cpp"
+  },
+  "t4_prio_task_workers": {
+   "type": "int",
+   "value": "-1",
+   "source": "cpp"
+  },
+  "t4_wait_census": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "target_refreshRate": {
