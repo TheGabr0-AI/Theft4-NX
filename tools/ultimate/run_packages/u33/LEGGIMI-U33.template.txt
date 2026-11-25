@@ -1,0 +1,100 @@
+Theft4-NX U33 - prova sulla console (5 avvii obbligatori, circa 35 minuti; 2 facoltativi). Nessun menu.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 18 (U33); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+Cosa misura, in ordine di importanza:
+ 1. MIX (avvio 4): il mixer audio spostato sul core 3. Nel 2026-11 (U17) questa mossa dava +53 % di fps ma perdeva
+    l'audio, perche' il mixer costava un core intero; oggi ne costa mezzo. Si confronta DENTRO lo stesso avvio:
+    il gioco cambia da solo la posizione del mixer a meta' prova. Ascolta l'audio con attenzione.
+ 2. PGO (avvio 5): una NRO "strumentata" che registra quali parti del codice usa il gioco. Va lenta (e' normale): non
+    serve a misurare, serve a costruire la prossima NRO ottimizzata su questi dati (la tecnica che in altri port ha
+    dato +9 / +15 %).
+ 3. A, B, A (avvii 1-3): B (U33) contro A (U29 - Diet, la stessa di U30-U32). Il codice di B e' quello della U32 B:
+    questa prova ne ripete la misura (la U32 B ne aveva una sola) e da' il riferimento della sessione.
+Facoltative: PROFILE (quali funzioni e quali shader della GPU costano in strada) e FLICKER (una sola modifica grafica).
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u33
+NRO A:  theft4-ultimate-u29-diet.nro  nome "Theft4-NX U29 - Diet"  versione 0.7.0-u29diet
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u33.nro       nome "Theft4-NX U33"         versione 0.7.0-u33
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+NRO P:  theft4-ultimate-u33-pgo.nro   nome "Theft4-NX U33 - PGO"   versione 0.7.0-u33pgo   (cartella PGO)
+        {BYTES_P} byte, SHA-256 {SHA_P}
+        build {STAMP_P}
+Impostazioni della prova (gta4.toml di COPY_TO_SD): U25audio, 720p, frame_cap Off, msaa 1, risoluzione dinamica spenta,
+benchmark automatico 2 x 45 s da 150 s, campionatore delle funzioni spento.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Modalita' PORTATILE, come U31-U32.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U32-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U32 (theft4-ultimate-u32.nro).
+ 3. Copia TUTTO il contenuto di  ...\u33\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+    La NRO A e' la stessa di U32: se la copia chiede di sovrascriverla va bene.
+ 4. Copia anche  ...\u33\PGO\theft4-ultimate-u33-pgo.nro  in  sdmc:/switch/theft4-ultimate/  (solo la NRO, non il toml).
+ 5. Il forwarder "Theft4-NX U29 - Diet" va bene per A. Crea due forwarder nuovi:
+      B: deve chiamarsi "Theft4-NX U33"         P: deve chiamarsi "Theft4-NX U33 - PGO"
+    Se il programma chiede un Title ID, usane uno diverso per ciascuno e diverso da quelli di prima.
+
+Durante le prove NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+
+===================================================================================================================
+AVVII 1, 2, 3 (uguali tra loro, come in U32)
+===================================================================================================================
+ 1. Avvia la NRO, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, esci di casa e vai nella STESSA strada di
+    U24-U32 entro 2:30.
+ 2. Da 2:30 a 4:20 resta fermo sul marciapiede, telecamera ferma, stessa inquadratura delle altre volte.
+ 3. A 4:30 chiudi (HOME, X).
+
+    AVVIO 1:  NRO A ("Theft4-NX U29 - Diet")
+    AVVIO 2:  NRO B ("Theft4-NX U33")
+    AVVIO 3:  NRO A ("Theft4-NX U29 - Diet")
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+
+===================================================================================================================
+AVVIO 4: MIX (NRO B, circa 6 minuti) - IL PIU' IMPORTANTE
+===================================================================================================================
+ 1. Copia  ...\u33\MIX\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+ 2. Avvia "Theft4-NX U33", stessa strada entro 2:30.
+ 3. Da 2:30 a 6:00 resta fermo come negli altri avvii (e' piu' lungo: quattro misure invece di due).
+    Il gioco cambia da solo:   2:30-3:20 normale  |  3:20-4:10 mixer sul core 3  |  4:10-5:00 mixer che preferisce
+    il core 3  |  5:00-5:50 normale.
+    ASCOLTA: crepitii, buchi, suoni che si ripetono o in ritardo? Annota il minuto. Guarda anche se senti piu' fluido.
+ 4. A 6:10 chiudi (HOME, X).
+
+===================================================================================================================
+AVVIO 5: PGO (NRO P, circa 13 minuti)
+===================================================================================================================
+ 1. Copia  ...\u33\PGO\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+ 2. Avvia "Theft4-NX U33 - PGO". Sara' piu' lenta delle altre: e' normale, non e' un difetto.
+ 3. Carica il salvataggio, esci di casa, vai nella solita strada e resta fermo circa un minuto.
+ 4. Poi gioca normalmente per circa 8 minuti: cammina, ruba un'auto, guida nel quartiere e nelle strade vicine (traffico,
+    pedoni, incroci). Niente missioni, niente menu, cerca di non morire.
+ 5. A circa 12 minuti premi HOME e ASPETTA 15 SECONDI sul menu Home (in quel momento scrive i dati), poi chiudi (X).
+ Il file dei dati appare in  sdmc:/switch/theft4-ultimate/pgo/  (banjo_pgo_1.stream, qualche decina di MB).
+ Se la NRO P non parte o si chiude: annota il minuto e salta questo avvio (gli altri restano validi).
+
+===================================================================================================================
+FACOLTATIVE (NRO B, una alla volta, dopo i cinque avvii)
+===================================================================================================================
+ PROFILE (circa 4 minuti): campionatore delle funzioni e profilo della GPU per shader (in U32 il campionatore restava
+   spento per un errore, ora corretto). I suoi fps NON contano. Copia  ...\u33\PROFILE\gta4.toml  sopra il gta4.toml
+   della SD, stessa strada, fermo da 2:30, chiudi a 3:40.
+ FLICKER (circa 4 minuti): una sola modifica grafica, le luci additive limitate come le altre (la prova della U31 non
+   era valida: crashava prima della strada). Copia  ...\u33\FLICKER\gta4.toml , stessa strada, guarda insegne, lampioni,
+   finestre illuminate: il lampeggio c'e' ancora? meno? E' ricomparso il "disco" intorno alle lampade? Chiudi a 4:30.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs , la cartella  sdmc:/switch/theft4-ultimate/pgo  e il
+   file  deko3d.log  in  ...\u33\ .
+   (Se hai fatto PROFILE o FLICKER i loro log sono nella stessa cartella logs: dimmi solo l'ordine degli avvii.)
+ - Per giocare: copia  ...\u33\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Usa la NRO A finche'
+   non ti dico che B e' migliore. La NRO P non serve per giocare.
+ - Scrivimi le note: fps percepiti, audio (soprattutto nell'avvio 4, con i minuti), crash, differenze grafiche, e
+   (se fatte) PROFILE e FLICKER.

@@ -58,6 +58,10 @@ T4_CORE_KEY(uam, "deko3d's uam shader compiler thread (base: pinned to core 2, ~
 T4_CORE_KEY(renut_bg, "Renut's background workers: pipeline prebuild, ring cleaner, list writer, spare image chunk "
                       "(base: pinned to core 2)");
 T4_CORE_KEY(log_writer, "The log writer thread");
+// U33 (docs/switch-port/22 section 18): the mixer as a live layout key, so a benchmark plan compares its placements in
+// one launch. U17-C2 (core 3 only) gave the street +53 % fps and lost audio when the mixer took ~1.06 cores; since
+// U18-U25 it takes ~0.50 (2.67 ms a 5.33 ms block). gta4_xaudio_supervisor_core3 (U17, read at start) stays as it was.
+T4_CORE_KEY(mixer, "GTA IV's XAudio supervisor thread, the mixer (entry 0x82169400, priority 0x2D, ~50 % of a core)");
 
 REXCVAR_DEFINE_INT32(t4_prio_main, -1, "Theft4/Threads",
                      "GTA IV's main thread's host priority (Switch): -1 the base's 0x3B (time-sliced with every game "
@@ -98,7 +102,8 @@ int CoreModeOf(Role r) {
     case Role::kHostUam: return REXCVAR_GET(t4_core_uam);
     case Role::kHostBackground: return REXCVAR_GET(t4_core_renut_bg);
     case Role::kHostLog: return REXCVAR_GET(t4_core_log_writer);
-    default: return 0;  // main, render, mixer, XAudio, Renut's render thread: never moved by the layout
+    case Role::kMixer: return REXCVAR_GET(t4_core_mixer);  // U33
+    default: return 0;  // main, render, XAudio's other threads, Renut's render thread: never moved by the layout
   }
 }
 
@@ -222,13 +227,13 @@ std::vector<ThreadInfo> Snapshot() {
 std::string LayoutSummary() {
   std::string s = fmt::format(
       "keys: streamer {} diskcache {} rage_audio {} audio_update {} task_workers {} anim_workers {} path_server {} "
-      "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} prio_main {} prio_render {} "
+      "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} mixer {} prio_main {} prio_render {} "
       "prio_task_workers {} prio_anim_workers {}",
       REXCVAR_GET(t4_core_streamer), REXCVAR_GET(t4_core_diskcache), REXCVAR_GET(t4_core_rage_audio),
       REXCVAR_GET(t4_core_audio_update), REXCVAR_GET(t4_core_task_workers), REXCVAR_GET(t4_core_anim_workers),
       REXCVAR_GET(t4_core_path_server), REXCVAR_GET(t4_core_particles), REXCVAR_GET(t4_core_guest_misc),
       REXCVAR_GET(t4_core_xma_decoder), REXCVAR_GET(t4_core_uam), REXCVAR_GET(t4_core_renut_bg),
-      REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render),
+      REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_core_mixer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render),
       REXCVAR_GET(t4_prio_task_workers), REXCVAR_GET(t4_prio_anim_workers));
 #if REX_PLATFORM_SWITCH
   s += " | applied:";

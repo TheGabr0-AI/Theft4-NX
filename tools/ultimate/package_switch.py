@@ -182,6 +182,11 @@ def main():
         expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON', 'BANJO_SWITCH_LTO': 'ON'})
     elif flavour == 'diet':  # U29: everyday's options, its own folder (the game code generated with the register diet)
         expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON'})
+    elif flavour == 'pgogen':  # U33: diet's options instrumented for PGO (a profile session, not a timing run)
+        expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON', 'BANJO_PGO': 'GENERATE'})
+    elif flavour == 'pgo':  # U33: lto's options with the profile
+        expect.update({'SASRT_HOT_GUARD_FORMS': 'OFF', 'SASRT_HOT_IN_PLACE': 'ON', 'BANJO_SWITCH_LTO': 'ON',
+                       'BANJO_PGO': 'USE'})
     else:
         fail(f'unknown flavour {flavour!r}')
     for k, v in expect.items():
@@ -252,7 +257,7 @@ def main():
         fail('the ELF lacks the build line of the log')
     zcull = 'plume::Deko3DInvalidateZcull' in subprocess.run([nm, '-C', '--defined-only', elf], check=True,
                                                              capture_output=True, text=True).stdout
-    if not zcull and flavour != 'lto':
+    if not zcull and flavour not in ('lto', 'pgo'):
         fail('plume::Deko3DInvalidateZcull is not in the ELF')
     if not zcull:  # U28: the LTO inlines it into its two callers (draw.cpp); the sources are everyday's
         print('  note: plume::Deko3DInvalidateZcull inlined by the LTO (no symbol of its own)')

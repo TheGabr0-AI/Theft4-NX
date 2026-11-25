@@ -43,6 +43,10 @@ int main() {
   CHECK((ParsePlan("U25audio,U27jobs,U25audio,U27jobs,U27anim") == std::vector<int>{13, 16, 13, 16, 17}));
   CHECK(PresetIndex("U28resolve") == 18);
   CHECK((ParsePlan("U25audio,U28resolve,U25audio,U28resolve") == std::vector<int>{13, 18, 13, 18}));
+  CHECK(PresetIndex("U33mix3") == 19);  // U33
+  CHECK(PresetIndex("u33mix3p") == 20);
+  CHECK(PresetIndex("U33mix") == -1);
+  CHECK((ParsePlan("U25audio,U33mix3,U33mix3p,U25audio") == std::vector<int>{13, 19, 20, 13}));
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

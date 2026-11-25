@@ -18,8 +18,10 @@ namespace theft4::debug {
 // stack sampler on (switch_profile_stacks, live since U24): its cost against CPU+audio in the same session.
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
-  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kPresetCount
+  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p, kPresetCount
 };
+// U33: U33mix3 = U25audio with the mixer on core 3 alone (t4_core_mixer 2); U33mix3p = U25audio with the mixer
+// preferring core 3, free to run on cores 0-2 when core 3 is taken (t4_core_mixer 3). One variable against U25audio.
 // U28: U28resolve = U25audio with banjo_renut_resolve_skip off (the flicker candidate of doc 22 section 12.6, alone).
 // U29: that key is latched at start, so in a bench plan U28resolve ran as U25audio (U28's console run); it is tested
 // from the toml instead (doc 22 section 14), and ApplyPresetLive now warns about a restart key it cannot set.

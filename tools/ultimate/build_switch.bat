@@ -10,6 +10,11 @@ rem     diet      ultimate\app\out\switch-diet: everyday's options, a folder of 
 rem               the register diet (U29), so the everyday folder keeps the reference build
 rem     guard    ultimate\app\out\switch-guard: the copies hooked with their guard forms (a guard or verify run,
 rem               ultimate\tools\build_switch_guard.bat's options)
+rem     pgogen    ultimate\app\out\switch-pgogen (U33): diet's options instrumented for PGO (-DBANJO_PGO=generate, no LTO:
+rem               GCC counts before its inliner). Played on the console it writes pgo\banjo_pgo_<N>.stream next to the
+rem               NRO; ultimate\tools\pgo_merge.py <that folder> ultimate\pgo-inplace makes the profile (on this PC)
+rem     pgo       ultimate\app\out\switch-pgo (U33): lto's options with that profile (-DBANJO_PGO=use); the configure
+rem               stops while ultimate\pgo-inplace has no .gcda file
 rem Environment, besides tools\ultimate\env.bat's THEFT4_VS_ROOT / THEFT4_PYTHON (CMake, Ninja and Python from there; the
 rem Switch compiler is devkitA64's GCC through ultimate\tools\switch\cmake\switch-devkitA64.cmake):
 rem   THEFT4_DEVKITPRO      devkitPro's folder (default C:/devkitPro: devkitA64, libnx with deko3d, portlibs zstd / z)
@@ -35,6 +40,10 @@ if /i "%FLAVOUR%"=="everyday" (
 ) else if /i "%FLAVOUR%"=="lto" (
   shift
 ) else if /i "%FLAVOUR%"=="diet" (
+  shift
+) else if /i "%FLAVOUR%"=="pgogen" (
+  shift
+) else if /i "%FLAVOUR%"=="pgo" (
   shift
 ) else (
   set "FLAVOUR=everyday"
@@ -81,6 +90,12 @@ if /i "%FLAVOUR%"=="guard" (
   rem U29: everyday's options in a folder of its own, for app\generated made with the register diet (renut_config.toml)
   set "BUILD_DIR=%ULT%\app\out\switch-diet"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON"
+) else if /i "%FLAVOUR%"=="pgogen" (
+  set "BUILD_DIR=%ULT%\app\out\switch-pgogen"
+  set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON -DBANJO_SWITCH_LTO=OFF -DBANJO_PGO=generate"
+) else if /i "%FLAVOUR%"=="pgo" (
+  set "BUILD_DIR=%ULT%\app\out\switch-pgo"
+  set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=1 -DBANJO_PGO=use"
 ) else (
   set "BUILD_DIR=%ULT%\app\out\switch"
   set "FLAVOUR_ARGS=-DSASRT_HOT_GUARD_FORMS=OFF -DSASRT_HOT_IN_PLACE=ON"

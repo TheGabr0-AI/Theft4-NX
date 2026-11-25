@@ -23,7 +23,7 @@ const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
-                                       "U27jobs",   "U27anim", "U28resolve"};
+                                       "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -93,6 +93,11 @@ std::vector<Option> Make() {
                {}});
   o.push_back({"t4_core_log_writer", "Thread affinity", "Log writer", CoreChoices(), 0, false,
                "The log's writer thread (SD writes).", {nullptr, "2", "2", nullptr, "2"}});
+  // U33: live; only the U33mix presets set it (below).
+  o.push_back({"t4_core_mixer", "Thread affinity", "XAudio mixer", CoreChoices(), 0, false,
+               "The mixer (0x2D, ~50 % of a core since U25). Core 3 frees cores 0-2 of their highest-priority game "
+               "thread (U17-C2: +53 % fps when it cost ~1 core, audio lost). Listen for gaps; audio_pct says it.",
+               {}});
   o.push_back(Header("Job system"));
   o.push_back({"t4_core_task_workers", "Job system", "Task workers", CoreChoices(), 0, false,
                "sysTaskManager's workers (3 x ~11 %): the jobs the main thread waits for. 0-3 lets them use core 3.",
@@ -226,6 +231,14 @@ std::vector<Option> Make() {
     if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers") x.preset[kU27Jobs] = "58";
     if (key == "t4_prio_anim_workers") x.preset[kU27Anim] = "58";
   }
+  // U33: U25audio plus the mixer's placement (one variable against U25audio in each).
+  for (Option& x : o) {
+    x.preset[kU33Mix3] = x.preset[kU33Mix3p] = x.preset[kU25Audio];
+    if (std::string_view(x.key) == "t4_core_mixer") {
+      x.preset[kU33Mix3] = "2";
+      x.preset[kU33Mix3p] = "3";
+    }
+  }
   return o;
 }
 
@@ -237,11 +250,15 @@ const std::vector<Option>& Options() {
 }
 
 int ApplyPresetLive(int preset) {
+  // U33: the stack sampler's value at the first preset (the toml's). U32's PROFILE run had it on in the toml and every
+  // U25audio segment set it back to the option's default, off (rex_profile.log "Stack sampling: disabled", no sample).
+  static const std::string toml_stacks = rex::cvar::GetFlagByName("switch_profile_stacks");
   int set = 0;
   for (const Option& o : Options()) {
     if (!*o.key || o.choices.empty()) continue;
     if (std::string_view(o.key) == "t4_bench_sampler") continue;  // the measurement's own switch: the toml's
     const char* raw = preset >= 0 && preset < kPresetCount ? o.preset[preset] : nullptr;
+    if (!raw && std::string_view(o.key) == "switch_profile_stacks" && !toml_stacks.empty()) raw = toml_stacks.c_str();
     if (o.restart) {
       // U29: U28's U28resolve changed banjo_renut_resolve_skip, latched at start: it never applied, silently.
       if (raw && rex::cvar::GetFlagByName(o.key) != raw)
