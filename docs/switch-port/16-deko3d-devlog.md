@@ -4773,3 +4773,17 @@ the stage, `record::InvalidateZcull` at both call sites; `tools/regress/selftest
 call of a plume list function from the app (it fails on U31's `draw.cpp`). The stage is now off by default
 (`banjo_deko3d_command_stage = false`) until a console launch (U32 STAGE) shows it safe. NOSTAGE (U31 without the
 stage) ran: +1.2 % ms a frame against the two A, inside the 2.6 % between them.
+
+**U33 (2026-11-25, doc 22 §18).** U32 on the console: B (LTO + the physics loop without the offset test) −0.20 % ms a
+frame against the two A (which differ by 3.7 %), task workers −9 % CPU, GPU 49.3 ms in both. STAGE (the command stage
+on core 3, with U32's Zcull fix) is stable (4.5 min, audio 100 %): renut render −5.2 ms a frame, the game RenderThread's
+fence waits 4.5 → 1.2 ms a frame, yet the frame +0.9 %: it stays off by default. The GPU profile by kind of work in the
+street (PROFILE, 27 reports): 49.1 ms a frame, the 1280x720 scene 23.0 ms (988 draws, 23 µs each), the 1280x1280
+shadow depth 8.3 ms (2,145 draws, 3.9 µs each: front-end and vertices; they already draw without a pixel shader on the
+fast path), two full-screen 1280x720 colour draws 5.0 ms, colour resolves 4.3 ms (~35 a frame), depth resolves 2.1 ms,
+present 1.3 ms; 77 fragment barriers, 640 pipeline binds a frame. The GPU is busy 72 % of a 68-69 ms frame, so no
+renderer change went into U33 B: the base's ready GPU switches were measured slower or wrong by other ports (tiled
+cache, register cap, texture drop tracking) or neutral (lazy depth resolve), and which shader dominates the street is
+for U33's PROFILE (per-pixel-shader profile with pixel and Zcull counters, a resolve trace, the main thread's wait
+census). The function sampler of U32's PROFILE never sampled: the bench preset set `switch_profile_stacks` back to its
+default at every segment; fixed in `ApplyPresetLive`.

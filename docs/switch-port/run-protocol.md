@@ -312,3 +312,15 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Il profilo per funzione e quello della GPU si raccolgono in un avvio a parte** (PROFILE: `switch_profile_stacks`,
   `renut_gpu_profile = 10`), mai negli avvii che si confrontano; il suo ms/frame contro quello della B della stessa
   sessione dà il costo del campionatore.
+
+## U33 (2026-11-25): tre regole nuove
+
+- **Un confronto che conta si fa anche dentro un avvio.** In U32 i due avvii A della stessa NRO differivano del 3,7 %:
+  più dell'effetto atteso di molti interventi. Quando l'intervento è una chiave live, la prova alterna i preset nello
+  stesso avvio (A B C A: la deriva dell'avvio si annulla nella media dei due A), come la MIX della U33.
+- **Un preset non spegne gli strumenti del toml.** `switch_profile_stacks` resta il valore che il toml aveva al primo
+  preset (U32: il preset U25audio lo spegneva a ogni segmento e la PROFILE non aveva campioni). Prima di leggere una
+  PROFILE: `rex_profile.log` deve dire `Stack sampling: active`.
+- **Una NRO strumentata (PGO) non si misura.** La sessione PGO serve solo al profilo: normale gioco, la stessa strada
+  compresa, chiusura con HOME e 15 s di attesa (il profilo si scrive alla perdita del fuoco). Una sessione per profilo;
+  `pgo_merge.py` rifiuta due stream senza `--all` e uno più vecchio della NRO con `--gen-build`.

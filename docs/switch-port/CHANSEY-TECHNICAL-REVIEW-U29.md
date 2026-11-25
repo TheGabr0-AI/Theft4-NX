@@ -1,4 +1,4 @@
-# Theft4-NX: technical review for ChanseyIsTheBest (U29, updated for U30, U31 and U32, 2026-11-24)
+# Theft4-NX: technical review for ChanseyIsTheBest (U29, updated for U30, U31, U32 and U33, 2026-11-25)
 
 A self-contained summary of the GTA IV port on renut_nx_ultimate_base, written so that it can be read without the
 project's conversation history. Every number carries its source:
@@ -15,7 +15,7 @@ project's conversation history. Every number carries its source:
 **Where the code is.** Repository `https://github.com/TheGabr0-AI/Theft4-NX`, branch `sync-clean`.
 
 - **Public** (on GitHub today): up to `fe59f5d` (U18, 2026-11-18) only.
-- **Local only** (not on GitHub; every push since U18 failed on SSH authentication): every commit from U19 to U32,
+- **Local only** (not on GitHub; every push since U18 failed on SSH authentication): every commit from U19 to U33,
   including all those this review names (U27 `7c192dc`, `e46d0e2`; U28 `e0f7b39`, `8a63529`, `d1d95cf`; U29
   `06fae4e`, `525bc87`, `f1fa641`; U30, U31 and U32 in section 11). File paths below are those of the local tree; at `fe59f5d` many
   of them exist in an earlier form or not at all. Nothing here should be read as "available on GitHub" until the push
@@ -352,3 +352,54 @@ We would value a technical answer with files, functions and reasons rather than 
 | 6 | cause of emissive light flicker in deko3d ports | flicker persists since U19 | `banjo_renut_deko3d.cpp`, `render/draw.cpp` |
 | 7 | is PGO worth it on top of the diet in your experience, and how did you train it | LTO gave only -3.4 % | `app/CMakeLists.txt` (`BANJO_PGO`) |
 | 8 | the GPU-side change that paid most at 720p | GPU 50 ms a frame = a 20 fps ceiling | renderer profile, doc 22 section 12.5 |
+
+## 14. U33 addendum (2026-11-25): what U32 showed, and what U33 tries
+
+**U32 on the console [SW, three launches A, B, A plus STAGE and PROFILE, no crash, audio 100 % everywhere].**
+
+| launch | ms/frame | p95 | p99 | GPU ms | task workers (% of a core) | renut render |
+|---|---:|---:|---:|---:|---:|---:|
+| A1 U29 diet | 70.45 | 76.18 | 80.78 | 49.74 | 50.9 | 50.6 |
+| B U32 (LTO + physics loop without the offset test) | 69.04 | 74.69 | 78.88 | 49.32 | **46.8** | 50.9 |
+| A2 U29 diet | 67.91 | 74.14 | 78.58 | 48.72 | 52.1 | 49.7 |
+| STAGE (B, command stage on core 3) | 69.64 | 76.31 | 79.36 | 49.32 | 49.3 | **43.4** |
+
+- B −0.20 % against the mean of the two A, which differ from each other by **3.7 %**: no measurable gain or loss.
+  Task workers −9 % CPU (−3.3 ms a frame) with no effect on the frame.
+- STAGE: stable, renut render −5.2 ms a frame, the game RenderThread's fence waits 4.5 → 1.2 ms a frame, frame +0.9 %.
+  Off by default.
+- GPU by kind of work in the street [SW+diag]: 49.1 ms a frame; scene 1280x720 23.0 ms (988 draws, 23 µs each),
+  shadow depth 1280x1280 8.3 ms (2,145 draws, 3.9 µs each, already without pixel shader on the fast path), two
+  full-screen 1280x720 draws 5.0 ms, colour resolves 4.3 ms (~35 a frame), depth resolves 2.1 ms, present 1.3 ms;
+  77 fragment barriers and 640 pipeline binds a frame. The GPU is busy 72 % of the frame.
+- The U32 PROFILE has **no function samples**: our bench preset reset `switch_profile_stacks` to its default at every
+  segment (fixed in U33).
+
+**What decides the frame [SW].** Neither the GPU (72 % busy, flat while the frame varies), nor the host render thread
+(STAGE −5.2 ms, frame unchanged), nor the task workers (−3.3 ms CPU, frame unchanged). Cores 0-2 stay at 274-275 % of
+300 in every launch. What is left is the main thread (37 ms of its own CPU, flat code) and the threads that run
+**above** it on cores 0-2: renut render (0x2C, core 1), the XAudio mixer (0x2D, 50 % of a core in 2.7 ms bursts every
+5.3 ms) and the XMA decoder (0x2B). Our strongest archived result is U17-C2: the mixer alone on core 3 gave **+53 %
+fps** in the street, rejected because the mixer then cost ~1.06 cores and lost audio (72 %). Since U18-U25 it costs
+half (5.12 → 2.67 ms a block).
+
+**U33 [implemented; Switch: to measure].**
+
+1. `t4_core_mixer`: the mixer as a live layout key (0 base, 2 core 3 only, 3 prefers core 3), with presets `U33mix3` /
+   `U33mix3p` so one launch alternates U25audio, U33mix3, U33mix3p, U25audio (no launch-to-launch drift).
+2. PGO for GTA IV for the first time: `build_switch.bat pgogen` (instrumented, `BANJO_PGO=generate`) and `pgo`
+   (`BANJO_PGO=use` + LTO). One console session with the instrumented NRO, then the optimised build (U34).
+3. PROFILE with the sampler working, the per-pixel-shader GPU profile with pixel and Zcull counters, a resolve trace
+   and the main thread's wait census.
+4. FLICKER: the 7e3 clamp on additive lights too, alone (U31's attempt never reached the street).
+5. No renderer change in B: the base's ready GPU switches were measured slower or wrong in other ports (tiled cache
+   +3.96 ms in vivapinata-nx, register cap slower in sasrt-nx, texture-drop tracking wrong picture), lazy depth resolve
+   neutral; and the GPU is not on the critical path at 69 ms.
+
+**Questions (new).**
+
+| # | question | why we ask | where in our code |
+|---|---|---|---|
+| 9 | did any port move XAudio's mixer to core 3 with audio intact, and at what priority (we keep 0x2D) | U17-C2 +53 % fps, audio lost when it cost a core; now half | `ultimate/app/src/cpu/gta4_threads.cpp` (`t4_core_mixer`), `gta4_xaudio_threads.cpp` |
+| 10 | PGO training: one session or several, scene coverage, and how much it paid over LTO alone | first PGO for GTA IV (U33 session, U34 build) | `tools/ultimate/build_switch.bat` (`pgogen`, `pgo`), `ultimate/tools/pgo_merge.py` |
+| 11 | shadow-depth draws at 3.9 µs each (2,145 a frame, no pixel shader): what cut front-end cost per draw in your ports | 8.3 ms of 49 ms of GPU | `render/draw.cpp` (`DrawsWithoutPixelShader`), plume deko3d |

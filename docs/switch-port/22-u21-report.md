@@ -2027,3 +2027,237 @@ doc 23).
   PROFILE. Nessuna prova FLICKER: la U31 non l'ha resa valida e non c'è un'ipotesi nuova da isolare.
 - Lettura: `bench_compare.py` per avvio; prima di tutto la riga `deko3d command stage` deve **mancare** nei log di B
   (spenta) ed esserci in quello STAGE; nel PROFILE `rex_profile_rank.py` con `elf-B`.
+
+## 18. U33 (2026-11-25): U32 letta, il percorso critico ristabilito con i dati, il mixer sul core 3 provato dentro un avvio, la PGO pronta, il profilo per funzione riparato
+
+Etichette come in §17: **[SW]** console, **[PC]**, **[codice]** (sorgenti, log, ELF), **[stima]**. Registro: doc 23.
+
+### 18.1 La prova U32 sulla console [SW, `out/console-runs/u32`, tutti i log letti]
+
+Ordine reale (dai `build` del CSV e dai log): `renut_001` A, `renut_002` B, `renut_003` A, poi STAGE (B) e PROFILE (B)
+in cartelle proprie. Nessun crash in nessuno dei cinque avvii, audio 100 % in tutti i segmenti.
+
+| avvio | NRO | ms/frame | p50 | p95 | p99 | fps | 1 % low | GPU ms | render ms | draw | main | T4 Render | renut render | task worker | RAGE | mixer ms/blocco |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A1 | U29 Diet | 70,45 | 70,43 | 76,18 | 80,78 | 14,20 | 12,12 | 49,74 | 36,17 | 3.233 | 53,4 | 38,6 | 50,6 | 50,9 | 34,5 | 2,70 |
+| B | U32 (LTO) | **69,04** | 68,89 | 74,69 | 78,88 | 14,48 | 12,39 | 49,32 | 35,43 | 3.217 | 54,5 | 39,8 | 50,9 | **46,8** | 35,0 | 2,67 |
+| A2 | U29 Diet | 67,91 | 67,67 | 74,14 | 78,58 | 14,73 | 12,47 | 48,72 | 34,27 | 3.009 | 53,4 | 37,7 | 49,7 | 52,1 | 34,2 | 2,70 |
+| STAGE | U32, fase accesa | 69,64 | 69,42 | 76,31 | 79,36 | 14,36 | — | 49,32 | 30,32 | 3.169 | 54,5 | 38,6 | **43,4** | 49,3 | 36,5 | 2,65 |
+| PROFILE | U32, profilo GPU | 67,75 | 67,74 | 72,73 | 74,69 | 14,76 | 12,94 | 49,15 | 37,15 | 3.339 | 52,7 | 41,8 | 54,6 | 50,0 | 31,6 | 2,64 |
+
+(medie pesate sui frame dei due segmenti; thread in % di un core; `tools/ultimate` + script di analisi in
+`out/u33`.)
+
+1. **B contro la media dei due A: −0,20 % di ms/frame** (69,04 contro 69,18), p50 −0,24 %, p95 −0,63 %, p99 −1,00 %,
+   fps +0,14 %, 1 % low +0,8 %. I due A differiscono tra loro del **3,7 %** (70,45 contro 67,91: la deriva più grande
+   finora, A2 è il più veloce di tutta la sessione). **Nessun guadagno né perdita dimostrati.**
+2. **LTO**: nessun vantaggio misurabile sul frame, nessuna metrica peggiore (p95/p99 leggermente migliori, dentro il
+   rumore). La RISERVA senza LTO non è stata avviata (B non ha crashato): l'effetto della LTO e quello della fisica (G5)
+   non si separano con questi dati. Decisione: la LTO resta (regola 1: nessuna regressione; candidata, regola 3).
+3. **Fisica (G5)**: CPU dei task worker **−9,0 %** (46,8 contro 51,5 % di un core: −3,3 ms di CPU a frame), la più
+   grande differenza di thread della sessione, nella direzione prevista. Il main non attende meno in modo visibile
+   (54,5 contro 53,4 % di un core; 37,6 ms di CPU a frame contro 36,9). Che sia la fisica e non la LTO non si può
+   dire (vedi 2); la variabilità dei worker tra due A è fino al 13 % (U31), qui i due A sono a 50,9 e 52,1.
+4. **Copie native raggiunte**: sulla console non si sa. Le copie sono "in place" (`native copies IN PLACE: 442 copies
+   are their generated functions (434 of them bulk) ... no per-copy key, no guard, no counts`) e il campionatore è
+   rimasto spento anche nella PROFILE (§18.2). Il PC (U32) ne raggiungeva 392 delle 434.
+5. **Funzioni calde**: **mancano** (§18.2).
+6. **Lavoro, sincronizzazioni, attese** [SW]: core 0/1/2/3 al 94,4/90,3/89,6/80,8 % in B (come A). Attese del
+   RenderThread del gioco sul renderer (fence): 15 al secondo, 60-75 ms al secondo (≈ 4,5 ms a frame) in B. Il
+   censimento delle attese del main (`t4_wait_census`) non era acceso in U32: entra nella PROFILE U33.
+7. **Peso dei thread** [SW, B, ms di CPU a frame]: main 37,6; renut render 35,1 (core 1, 0x2C); mixer 50 % di un core
+   (audio, a tempo); T4 Render 27,4; task worker 32,3 (somma di tre); RAGE Audio 35 % di un core (core 3); anim worker
+   ~9,5; XMA 9,5 % di un core. La fase dei comandi (STAGE): `renut stage` 6,2 % del core 3.
+8. **GPU per tipo di lavoro**: §18.3.
+9. **STAGE** [SW]: renut render 50,9 → **43,4 %** (−5,2 ms a frame sul core 1), render ms 35,4 → 30,3, attese del
+   RenderThread sulle fence **4,5 → 1,2 ms a frame**; il thread `renut stage` prende il 6,2 % del core 3; RAGE Audio
+   +1,5 punti, task worker +2,5; core 0-2 occupati come prima (275,4 contro 274,3 %). **Frame: +0,9 %** contro B (69,64
+   contro 69,04), p95 +2,2 %: nessun guadagno. Sposta lavoro dal core 1 al core 3 e accorcia le attese del RenderThread,
+   ma il frame non è deciso da loro (§18.4). Stabile: 4,5 minuti senza crash, audio 100 % (la correzione U32 regge).
+   **Decisione: resta spenta di default**, codice e chiave restano (regola 5).
+10. **Stabilità, audio, grafica**: nessun crash, audio 100 % e mixer 2,64-2,70 ms a blocco in tutti; nessun frame
+    sopra 100 ms nei segmenti misurati (`over100` = 0; quelli di `banjo_profiler.log` sono fuori dai segmenti); la
+    qualità grafica non si legge dai log e per la U32 non ho note visive dell'utente.
+
+### 18.2 Che cosa manca nei log U32 [SW, codice]
+
+- **Il profilo per funzione della PROFILE è vuoto.** `rex_profile.log`: `Stack sampling: disabled (1 ms)` e "no
+  samples" per ogni thread, benché il toml dicesse `switch_profile_stacks = true`. Causa [codice]: il piano del
+  benchmark applica il preset U25audio (`ApplyPresetLive`), che imposta ogni chiave live che non nomina al valore di
+  default dell'opzione: `switch_profile_stacks` = false, a ogni segmento, e il campionatore la rilegge ogni secondo.
+  Corretto in U33 (§18.5).
+- Le copie native raggiunte sulla console (vedi 18.1.4) e quindi il peso di `sub_8294E390` dopo G5.
+- La RISERVA senza LTO (non avviata, come previsto: serviva solo se B non partiva).
+- Il profilo GPU per shader nella strada (non chiesto in U32: solo per tipo di lavoro).
+
+### 18.3 La GPU per tipo di lavoro [SW, PROFILE, 27 rapporti da 10 s in strada, `renut_gpu_profile = 10`]
+
+| lavoro | ms a frame | % | draw a frame | µs a draw |
+|---|---:|---:|---:|---:|
+| draw 1280x720 colore + profondità (scena principale) | 23,00 | 46,8 | 988 | 23,3 |
+| draw 1280x1280 solo profondità (ombre) | 8,28 | 16,9 | 2.145 | 3,9 |
+| draw 1280x720 solo colore (2 a frame, a schermo intero) | 5,04 | 10,3 | 2 | 2.525 |
+| resolve di colore | 4,25 | 8,6 | (35 a frame) | ~120 |
+| resolve di profondità | 2,11 | 4,3 | (~5 a frame) | ~420 |
+| present e overlay | 1,26 | 2,6 | 1 | — |
+| draw 640x360 colore | 1,08 | 2,2 | — | — |
+| draw 320x180 colore + profondità | 0,97 | 2,0 | 89 | 10,9 |
+| draw 256x256 colore + profondità | 0,91 | 1,9 | 210 | 4,3 |
+| draw 1280x1280 colore (1 a frame) | 0,90 | 1,8 | 1 | 908 |
+| il resto (320x180, 256x256, 1x1, 160x90, 80x45, upload) | 1,3 | 2,6 | | |
+| **totale** | **49,11** | | 3.200 | |
+
+Per frame [SW, contatori deko3d]: 3.200 draw, 640 cambi di pipeline (543 di stato), 920 texture legate, **77 barriere
+fragment** (83 invalidazioni di texture), 2 complete, 6 di primitive; ~35 resolve di colore disegnate, ~5 di
+profondità (2 decompressioni con il target legato, 14 rimandate, 3 fatte per una lettura); 2 readback 1x1 della
+luminanza (completati uno o due frame dopo, nessuna attesa).
+
+- **La GPU lavora 49 ms in un frame di 68-69: è occupata al 72 %.** Il tempo è misurato dentro le liste dei comandi
+  (gli intervalli tra due liste non contano), quindi è lavoro della GPU, non attesa del suo input.
+- La scena principale (47 %) costa 23 µs a draw: shading e banda a 720p, distribuiti su ~1.000 draw. Le ombre (17 %)
+  costano 3,9 µs a draw su 2.145 draw: limitate dal front-end e dai vertici (i draw di sola profondità vanno già senza
+  pixel shader nel percorso veloce: `DrawsWithoutPixelShader`; il contatore "0 depth-only" del rapporto conta solo il
+  percorso lento). Le resolve (13 %) sono copie a banda piena dell'EDRAM emulata.
+- **Le leve GPU già pronte nella base sono state misurate da altri port e non pagano** (`ultimate/docs/off-by-default.md`):
+  tiled cache **più lenta** (+3,96 ms in vivapinata-nx, nessun guadagno in sasrt-nx), cap dei registri **più lento**
+  (G-buffer 23,7 contro 19,4 ms in sasrt-nx), `sasrt_gpu_texture_drop_tracked` **sbagliata** (immagine slavata),
+  `sasrt_gpu_read_wait_tracked` inerte senza di lei, `sasrt_gpu_lazy_depth_resolve` nessuna differenza. Il present ha
+  già texel load, tabella di gamma e rampa identità; il LUT a 2 fetch non si applica al formato del frame di GTA IV.
+- Un avvio PC con il profilo per shader [PC, `out/u33/pc-gpudiag`] è in un interno (target 256x256 e 128x128, niente
+  ombre 1280x1280): non identifica i due pass a schermo intero della strada. Lo shader 1280x720 visto sul PC
+  (`B3D105989610E354`) è piccolo (un fetch): il costo della GPU non è concentrato in uno shader evidente.
+- **Conclusione GPU per U33**: nessuna modifica grafica nella B. Non per prudenza generica: (a) a 68 ms la GPU non è sul
+  percorso critico (§18.4), quindi qualunque riduzione si vedrebbe solo nella colonna `gpu_ms`, non nel frame; (b) le
+  modifiche esatte già scritte sono state misurate inutili o dannose su altri port; (c) quale shader pesi nella strada
+  si sa solo dal profilo per shader sulla console, che la PROFILE U33 raccoglie (§18.5). Il lavoro GPU diventa il
+  limite quando la CPU scende sotto ~49 ms.
+
+### 18.4 Il percorso critico: che cosa decide i 69 ms [SW, U32 e archivio]
+
+Quattro fatti della stessa sessione:
+
+1. **GPU**: 49 ms su 69, occupata al 72 %, stabile (±1 ms) mentre il frame va da 62 a 75 ms: non è lei.
+2. **Renderer dell'host e RenderThread**: la STAGE toglie 5,2 ms a frame dal core 1 e 3,3 ms di attese al RenderThread:
+   frame invariato (+0,9 %).
+3. **Task worker**: −3,3 ms di CPU a frame in B: frame invariato.
+4. **Core 0-2 saturi** in tutti gli avvii (274-275 % di 300), anche nella STAGE: il core liberato si riempie subito.
+
+Resta il **main thread** (37 ms di CPU propria a frame, codice piatto) con le sue attese: sui worker (U26-U27:
+13,5-18 ms a frame) e su un core libero. Sui core 0-2 girano sopra di lui (priorità più alta) il renderer dell'host
+(0x2C, 35 ms a frame, solo core 1), **il mixer (0x2D, il 50 % di un core, raffiche di 2,7 ms ogni 5,3 ms, su qualunque
+dei core 0-2)** e il decoder XMA (0x2B, 10 %). L'archivio ha la prova più forte del progetto su questa leva: **U17-C2,
+il mixer solo sul core 3: 14,4 fps in strada contro 9,4 (+53 %)**, respinta perché il mixer chiedeva ~1,06 core e non
+ci stava in quello che il sistema lascia del core 3 (audio 72 %; C1, che preferiva il core 3: +16 %, audio 81 %). Da U18-U25 il mixer costa la metà (5,12 → 2,67 ms a blocco): la condizione
+che aveva fatto scartare la prova non c'è più. Il registro (T4) diceva "non riproporre": la riga va riletta con il
+mixer di oggi, ed è quello che fa la prova MIX.
+
+Leva CPU strutturale ancora mai usata: **la PGO**. Il codice ricompilato è piatto (la prima funzione del main al 3,7 %):
+è il caso in cui conta come il compilatore dispone salti e funzioni. Altri port della base: sa2-nx ~+15 % (LTO+PGO),
+la guida della base +9,2 % fps su SASRT; masseffect-nx nessun guadagno. La LTO c'è già (G2).
+
+### 18.5 Che cosa fa U33 [implementato; PC: test; Switch: da misurare]
+
+1. **Il mixer come chiave live del layout** (`t4_core_mixer`, `gta4_threads.cpp`): 0 = la maschera di sempre (core
+   0-2), 2 = solo core 3, 3 = preferisce il core 3 e può andare sui 0-2. È un posizionamento: il codice e l'audio che
+   produce sono gli stessi. Due preset nuovi (`U33mix3` = U25audio + mixer 2; `U33mix3p` = U25audio + mixer 3; una
+   variabile ciascuno) permettono **il confronto dentro lo stesso avvio** (prova MIX: U25audio, U33mix3, U33mix3p,
+   U25audio): niente deriva tra avvii, che in U32 valeva il 3,7 %. La chiave U17 `gta4_xaudio_supervisor_core3`
+   (solo all'avvio) resta com'era, spenta.
+2. **La PGO pronta**: due flavour di `tools/ultimate/build_switch.bat`: `pgogen` (le opzioni di diet con
+   `BANJO_PGO=generate`, senza LTO: GCC conta prima dell'inliner) e `pgo` (le opzioni di `lto` con `BANJO_PGO=use`, il
+   profilo in `ultimate/pgo-inplace`); `package_switch.py` li conosce. La NRO P ("Theft4-NX U33 - PGO", stesso commit
+   della B) scrive `pgo/banjo_pgo_<N>.stream` ogni 2 minuti e quando il gioco perde il fuoco (HOME); sul PC
+   `ultimate/tools/pgo_merge.py <cartella> ultimate/pgo-inplace` fa il profilo, `build_switch.bat pgo` la NRO
+   ottimizzata (U34). Il meccanismo è quello di sa2-nx e della base (`banjo_pgo.cpp`), mai usato prima su GTA IV.
+3. **Il campionatore riparato**: `ApplyPresetLive` dà a `switch_profile_stacks`, quando il preset non lo nomina, il
+   valore che il toml aveva al primo preset (non più il default "off"); il preset Profile lo accende come prima.
+4. **PROFILE U33** (facoltativa, B): campionatore, profilo GPU per pixel shader (`banjo_renut_diag_gpu_shaders`) con i
+   contatori di pixel e Zcull (`renut_gpu_profile_counters`), una traccia delle resolve ogni 30 s, il censimento delle
+   attese del main (`t4_wait_census`). Dà: le funzioni del main, lo shader e il pass da ottimizzare in strada, chi
+   sblocca le attese del main.
+5. **FLICKER U33** (facoltativa, B): `gta4_renut_clamp_7e3_skip_additive = false`, l'unica modifica (§18.7).
+
+Tutto il resto della U32 B resta (doc 23): dieta, LTO, nativi audio, FPCR modo 2, slot RAGE, biquad, voice fast,
+resampler, limiter, contatori senza atomiche, copie U30, caricamenti fusi U31-U32, correzione Zcull della fase.
+
+### 18.6 Previsioni [stima] e criteri
+
+- **MIX** [stima]: da 0 a −10 % di ms/frame nei segmenti col mixer sul core 3 contro i due U25audio dello stesso
+  avvio; il rischio è l'audio (il core 3 è all'80 % e ospita RAGE Audio, che dovrà in parte spostarsi sui core 0-2).
+  Criterio per il default U34: −3 % o meglio, p95/p99 non peggiori, `audio_pct` 100 % e nessun difetto udito.
+- **PGO** [stima, da altri port]: da 0 a −15 % (tipico −5/−10 %) sulla CPU di tutti i thread, misurabile solo con la
+  NRO della U34 (`build_switch.bat pgo` dopo la sessione).
+- **A/B/A**: B ha il codice della U32 B: atteso nel rumore (±3 %). Serve come seconda misura della LTO e come
+  riferimento della sessione.
+- Il traguardo del −10 % contro U29 Diet non si raggiunge con la sola B: dipende da MIX e PGO. Nessuna delle due è
+  garantita.
+
+### 18.7 Flickering [analisi; prova facoltativa U33]
+
+- Esclusi con i dati (U28-U30): salto delle resolve (0 salti), copy-run barriers, depth hand-over (visivo non
+  conclusivo). La prova del clamp 7e3 della U31 **non è un risultato**: la B crashava prima della strada.
+- Ipotesi in prova (una sola modifica): la somma delle luci additive (ONE/ONE) su target 7e3 non limitata
+  (`gta4_renut_clamp_7e3_skip_additive`, U19) supera il massimo del formato che la Xenos satura in EDRAM; i passaggi
+  che la leggono (bloom, esposizione) vedono valori che cambiano con ogni luce. Lettura: lampeggio meno o assente →
+  causa trovata (la correzione giusta sarà saturare la somma, non ogni contributo); ritorna il disco delle lampade →
+  conferma il legame con la regola U19; nessun cambio → anche questa regola esclusa.
+- Restano da isolare, una per volta e nelle prossime prove: la barriera delle texture lette nei vertex shader (R3),
+  `banjo_gpu_depth_words_view`, il depth restore (sempre acceso: non si tocca).
+- Non lo dichiaro risolto senza una prova visiva ripetibile.
+
+### 18.8 Test e build [PC e codice]
+
+- **Rigenerazioni.** Due generazioni da zero (`regenerate.ps1`, manifest `out/u33/gen-u33-first.json` e
+  `gen-u33.json`, copiato in `ultimate-manifests/gen-u33.json`): 1.217 file, 37.067 funzioni; le due sono **identiche**
+  file per file (diverso solo `codegen.times.json`), e uguali al manifest della generazione U32 (stessa differenza
+  sola). Il generatore non è cambiato in U33.
+- **Un errore mio, trovato e rimediato prima delle build Switch.** Per non ricompilare tutto avevo rimesso in
+  `app/generated` l'albero costruito della U32 (stessi byte, date vecchie). La build PC ha allora rieseguito sul posto
+  codegen (`1 module(s) up to date`) e `post_codegen` su file già elaborati: 150 file diversi (il passo
+  `flush_hoist` non è idempotente, lo stesso difetto di doc 19 §9 e di §16.4). L'eseguibile PC dei test qui sotto è
+  stato compilato da quell'albero. Prima delle build Switch (che non eseguono codegen: nessuna regola nel loro
+  `build.ninja`) l'albero è stato sostituito con la generazione 1 e controllato contro il manifest della 2: 1.217 file,
+  diverso solo `codegen.times.json`. **Le NRO B e P sono compilate dall'albero pulito.** Prima della prossima build PC
+  serve una rigenerazione (`regenerate.ps1`), non un ripristino.
+- `run_all`: **PASS 11/11** (0 avvisi; `test_bench_plan` con i preset nuovi, `natives_reproducible`, `config_check`,
+  `stage_routing`, `merge_loads_selftest`). `config_check` sui sei toml U33: PASS; `diff --from 9b57f23`: una sola
+  chiave nuova (`t4_core_mixer = 0`), 0 default effettivi cambiati; `sasrt_renut_depth_restore` acceso.
+- **PC [PC, non un tempo Switch], `out/u33/pc-test`.** Avvio 1, il piano della MIX (4 × 10 s) con
+  `switch_profile_stacks = true` dalla riga di comando: i quattro segmenti hanno `t4_core_mixer` = 0, 2, 3, 0 e
+  `switch_profile_stacks=true` in tutti, anche nei due U25audio (la correzione D1 funziona); 65-67 fps (sul PC il
+  layout non agisce). Avvio 2 (verifica): guard **0 differenze su 61,2 M chiamate confrontate** (399 delle 434 copie
+  bulk raggiunte; 9 differenze una volta sola e non ripetute, come nei cicli precedenti), caricamenti fusi
+  **8.388.608 controllati, 0 diversi**, autoverifiche del codice generato 0 differenze. Limite: l'albero di questo
+  eseguibile ha la differenza di `flush_hoist` descritta sopra (posizione del cambio di modo del FPSCR in 150 file).
+- La chiave del mixer agisce solo sulla Switch: si prova sulla console (MIX).
+
+- **Build B** (`build_switch.bat lto`, `app/out/switch-lto`, dall'albero pulito): 181 passi più il link LTO, 20:56-21:56;
+  NRO `51be7e0a01b8+u33` (commit pulito), **71.198.917 byte**, SHA-256
+  `5124cf491996a142e59ec96fa4de8738f0447b66bae07a71ca6a867de7a0cb1d`, NACP "Theft4-NX U33", `0.7.0-u33`; l'ELF contiene
+  `t4_core_mixer`, `U33mix3p` e la riga del campionatore; `Deko3DInvalidateZcull` inlineata dalla LTO.
+- **Build P** (`build_switch.bat pgogen`, `app/out/switch-pgogen`, stesso commit e stesso albero): 1.113 passi in 71 min;
+  NRO `51be7e0a01b8+u33pgo`, **99.952.837 byte**, SHA-256 `8f568338665d887db0ab207208466bb8ef4af012ed4a25b584166eed706101b0`,
+  NACP "Theft4-NX U33 - PGO", `0.7.0-u33pgo`, `BANJO_PGO=generate`; sezione `gcov_info` con 562 oggetti strumentati,
+  `.bss` 45 MB (i contatori), `__gcov_info_to_gcda` presente.
+
+### 18.9 Pacchetto U33
+
+- Cartella `out/console-runs/u33` (`tools/ultimate/run_packages/u33/assemble_u33.py`, toml da `make_tomls.py`),
+  istruzioni `LEGGIMI-U33.txt`, `SHA256SUMS.txt`, `package.json`; manifesti `ultimate-manifests/gen-u33.json`,
+  `switch-u33.json`, `switch-u33pgo.json`.
+
+| | nome nel forwarder | file | versione | byte | SHA-256 | build |
+|---|---|---|---|---:|---|---|
+| A | "Theft4-NX U29 - Diet" | `theft4-ultimate-u29-diet.nro` | 0.7.0-u29diet | 66.382.021 | `3cedbd4f…` | `525bc87094f1-dirty+u29diet` (la stessa di U30-U32) |
+| B | "Theft4-NX U33" | `theft4-ultimate-u33.nro` | 0.7.0-u33 | 71.198.917 | `5124cf49…` | `51be7e0a01b8+u33` (LTO) |
+| P | "Theft4-NX U33 - PGO" | `PGO/theft4-ultimate-u33-pgo.nro` | 0.7.0-u33pgo | 99.952.837 | `8f568338…` | `51be7e0a01b8+u33pgo` (strumentata) |
+
+- toml: `COPY_TO_SD` (la prova: U25audio due volte, 45 s da 150 s, nessuna diagnostica), `MIX` (U25audio, U33mix3,
+  U33mix3p, U25audio), `PGO` (gioco normale), `PROFILE`, `FLICKER`, `GIOCARE`; ELF e mappe in `elf-A`, `elf-B`, `elf-P`.
+- Sequenza (~35 minuti obbligatori): A, B, A come in U32; poi MIX (B, fermi da 2:30 a 6:00, chiusura a 6:10); poi PGO
+  (P, ~12 minuti di gioco con la strada di riferimento, chiusura con HOME e 15 s di attesa). Facoltative PROFILE e
+  FLICKER.
+- Lettura: `bench_compare.py` per avvio; nella MIX i quattro segmenti di una sola NRO (`t4_core_mixer` nelle opzioni di
+  ogni segmento: 0, 2, 3, 0) con `audio_pct` e le note d'ascolto; nella PROFILE prima di tutto `Stack sampling: active`.
+  Dopo la sessione: `python ultimate/tools/pgo_merge.py <SD>/pgo ultimate/pgo-inplace --gen-build
+  out/console-runs/u33pgo-base/theft4-ultimate.elf`, poi `tools\ultimate\build_switch.bat pgo` (U34).

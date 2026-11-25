@@ -525,3 +525,15 @@ Il registro cumulativo con la regola permanente (non scartare un guadagno piccol
 | LTO | `build_switch.bat lto` | **in prova** U32 B (cumulativa) | SW U28 −3,4 % su un avvio | NRO senza LTO in RISERVA |
 | Profilo per funzione e GPU | prova PROFILE (`switch_profile_stacks`, `renut_gpu_profile = 10`) | **facoltativa** U32 | — | tempi non confrontabili; serve a scegliere i prossimi interventi |
 | Clamp 7e3 anche sulle luci additive | `gta4_renut_clamp_7e3_skip_additive` | **non provato**: FLICKER U31 non valido (crash) | — | non nel test U32 |
+
+## 20. U33 (2026-11-25): U32 letta, il percorso critico, il mixer sul core 3 dentro un avvio, la PGO
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| LTO + fisica senza il controllo dell'offset (U32 B) | `build_switch.bat lto`, `const16_regs` | **candidate, tenute** | SW U32: −0,20 % contro la media A (A-A 3,7 %), task worker −9 % di CPU | non separabili (RISERVA non avviata); doc 22 §18.1 |
+| Fase dei comandi sul core 3 | `banjo_deko3d_command_stage` | **neutra, spenta** | SW U32 STAGE: stabile, renut render −5,2 ms/frame, frame +0,9 % | sposta lavoro, il frame non scende |
+| Mixer sul core 3 | `t4_core_mixer` (live, U33), preset `U33mix3` / `U33mix3p` | **in prova** (MIX, dentro un avvio) | archivio U17-C2: +53 % fps, audio perso con il mixer a ~1 core; oggi 0,5 | doc 22 §18.4-18.5 |
+| PGO | `build_switch.bat pgogen` / `pgo`, `pgo_merge.py` | **sessione U33**, build U34 | — | stima 0 … −15 % da altri port |
+| Profilo per funzione | `ApplyPresetLive` (campionatore come il toml) | **corretto** | U32 PROFILE senza campioni | PROFILE U33: anche profilo GPU per shader e attese del main |
+| Leve GPU della base (tiled cache, cap dei registri, texture drop, lazy depth) | `sasrt_gpu_*` | **non applicate** | altri port: più lente, sbagliate o neutre | la GPU (49 ms) non decide il frame (69 ms) |
+| Clamp 7e3 anche sulle luci additive | `gta4_renut_clamp_7e3_skip_additive` | **in prova** (FLICKER U33) | — | una sola modifica grafica |
