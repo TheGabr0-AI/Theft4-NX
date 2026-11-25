@@ -4762,3 +4762,14 @@ the warm helper stays off (it still wants the system core). The U30 FLICKER laun
 (no `depth hand-over` counter line in its log; 141 a 10 s in B) and changed nothing clear: ruled out as the main cause.
 The next flicker test is the U19 rule `gta4_renut_clamp_7e3_skip_additive` (ONE/ONE pipelines on 7e3 targets not
 clamped, while the 360 saturates the blended sum in EDRAM).
+
+**U32 (2026-11-24, doc 22 §17).** U31 B and its FLICKER launch crashed at the first EDRAM depth restore drawn (frame
+2735 and 4001, the entry into the game scene), with the same fault: `dkCmdBufBarrier` on a command buffer pointer of 2,
+called from `RestoreDepthFromColorLocked`. The stage itself had run for 40 s (600-648 lists a 10 s through it, 0
+direct). Cause: with the stage on, `s.command_list` is the stage's recorder (`g_proxy`); every plume deko3d call that
+takes the list goes through `record::` except `plume::Deko3DInvalidateZcull`, added by Theft4 after the depth restore
+(run 68 fix, U7), which cast the recorder to a `Deko3DCommandList`. Fix: a recorded op `kD3InvalidateZcull` played on
+the stage, `record::InvalidateZcull` at both call sites; `tools/regress/selftest_stage_routing.py` fails on any direct
+call of a plume list function from the app (it fails on U31's `draw.cpp`). The stage is now off by default
+(`banjo_deko3d_command_stage = false`) until a console launch (U32 STAGE) shows it safe. NOSTAGE (U31 without the
+stage) ran: +1.2 % ms a frame against the two A, inside the 2.6 % between them.

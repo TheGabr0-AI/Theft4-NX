@@ -300,3 +300,15 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Un'ottimizzazione esatta e senza costo misurato non si toglie** (doc 23, la regola permanente): le soglie valgono
   per la build complessiva. Un confronto di NRO sotto il ±2 % con due avvii A è "non dimostrato", e i draw per frame
   di ogni avvio vanno letti accanto al tempo del render (cambiano del 5-10 % con la scena).
+
+## U32 (2026-11-24): tre regole nuove
+
+- **Una funzione nuova e non ancora vista girare in gioco non entra nel test principale.** U31 B ha perso la prova
+  intera per la fase dei comandi (crash al primo depth restore). Da U32: spenta di default, prova a parte (STAGE) dopo
+  i tre avvii A, B, A; entra nella B solo dopo una STAGE senza crash e con l'audio al 100 %.
+- **Una prova facoltativa che usa la NRO B eredita i suoi difetti.** La FLICKER della U31 era la B completa e ha
+  crashato come lei: non dice nulla sul clamp. Una variante si legge solo se il suo avvio arriva ai segmenti del
+  benchmark.
+- **Il profilo per funzione e quello della GPU si raccolgono in un avvio a parte** (PROFILE: `switch_profile_stacks`,
+  `renut_gpu_profile = 10`), mai negli avvii che si confrontano; il suo ms/frame contro quello della B della stessa
+  sessione dà il costo del campionatore.

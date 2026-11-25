@@ -513,3 +513,15 @@ Il registro cumulativo con la regola permanente (non scartare un guadagno piccol
 | Depth hand-over (flickering?) | `banjo_deko3d_depth_handover` | **escluso come causa principale** | SW U30 FLICKER: chiave spenta e verificata, visivo non conclusivo | resta acceso |
 | Clamp 7e3 anche sulle luci additive (flickering?) | `gta4_renut_clamp_7e3_skip_additive` | prova facoltativa U31 | — | la 360 satura la somma; doc 22 §16.5 |
 | LTO | `build_switch.bat lto` | **candidata** (riclassificata) | SW U28 −3,4 % su un avvio | da rimisurare con A/B/A su una base nuova |
+
+## 19. U32 (2026-11-24): U31 letta, il crash della fase corretto, la fisica senza il controllo dell'offset, la LTO cumulativa
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| Correzione del crash U31 (Zcull sul proxy della fase) | `banjo_renut_record.*` `kD3InvalidateZcull`, `draw.cpp` | **fatta** U32 | SW U31: B e FLICKER crash al primo depth restore, stesso pc | test `stage_routing` in `run_all`; doc 22 §17.1 |
+| Fase dei comandi sul core 3 | `banjo_deko3d_command_stage` | **spenta di default**, prova facoltativa STAGE | SW U31: partita, crash (corretto) | si accende solo dopo una STAGE riuscita |
+| Fusione senza il controllo dell'offset (registro = 16) | `localize_native.py` `const16_regs` | **in prova** U32 B | statico: 12 dei 46 siti, i 7 di `8294E390` | −2 salti presi e ~6 istruzioni per vertice (ELF U31); doc 22 §17.3 |
+| Caricamenti fusi (U31) | `merge_vector_loads` | **candidati, tenuti** | SW U31 NOSTAGE +1,2 % contro la media A, dentro il 2,6 % tra i due A | doc 22 §17.2 |
+| LTO | `build_switch.bat lto` | **in prova** U32 B (cumulativa) | SW U28 −3,4 % su un avvio | NRO senza LTO in RISERVA |
+| Profilo per funzione e GPU | prova PROFILE (`switch_profile_stacks`, `renut_gpu_profile = 10`) | **facoltativa** U32 | — | tempi non confrontabili; serve a scegliere i prossimi interventi |
+| Clamp 7e3 anche sulle luci additive | `gta4_renut_clamp_7e3_skip_additive` | **non provato**: FLICKER U31 non valido (crash) | — | non nel test U32 |

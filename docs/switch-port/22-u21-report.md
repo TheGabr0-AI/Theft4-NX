@@ -1841,3 +1841,189 @@ da 150 s. Facoltative, una chiave ciascuna sulla NRO B: NOSTAGE (`banjo_deko3d_c
 FLICKER (`gta4_renut_clamp_7e3_skip_additive = false`, 3:40; osservare insegne, luci e l'eventuale disco della
 lampada). Da leggere per primo nel log di B: la riga `[renut] deko3d command stage: thread on the core 3` e il thread
 `renut stage` nell'elenco dei thread dei segmenti; poi `bench_compare.py` per avvio.
+
+## 17. U32 (2026-11-24): U31 letta (il crash della B trovato e corretto), la fase dei comandi spenta di default, la fisica senza il controllo dell'offset, la LTO nella build cumulativa
+
+Etichette come sopra: **[SW]** console, **[PC]**, **[codice]** (sorgenti, log, ELF), **[stima]**. Il registro di tutte le
+ottimizzazioni è il doc 23 (riordinato in U32 con le colonne misura Switch, misura PC, stima, costo, effetti,
+confidenza, stato e decisione).
+
+### 17.1 Il crash della U31 B [SW: `out/console-runs/u31`; codice]
+
+- **Fatti.** Avvio 2 (B, U31 completa) e FLICKER (U31 completa con una chiave del renderer) si chiudono nello stesso
+  punto: `rex_crash.log` di entrambi, `memory access fault`, pc `image+0x3169ab0`, istruzione `ldp x19, x3, [x0, #0x70]`
+  con `x0 = 2` (far 0x80 e 0x72). Simbolizzato con l'ELF della B (`aarch64-none-elf-addr2line`):
+  `dk::detail::CmdBufWriter::reserve` ← `dkCmdBufBarrier` ← `RestoreDepthFromColorLocked` ← `GatherTargetsWords` ←
+  `DrawStateLocked` ← `QueueCapture` ← `render_thread::Execute` ← `render_thread::Run`. È il RenderThread.
+- L'ultima riga di log di entrambi è la prima `EDRAM depth restore (sasrt_renut_depth_restore): ... (drawn)`, al frame
+  2735 (B) e 4001 (FLICKER): il primo depth restore disegnato, cioè l'ingresso nella scena di gioco. Il crash è
+  deterministico, non legato a tempi o carico.
+- La fase dei comandi era partita normalmente: `deko3d command stage: thread on the core 3 at priority 0x2E` a 0,1 s
+  dall'avvio, e per 40 s il record worker ha suonato 600-648 liste ogni 10 s (`0 direct`), senza errori. Affinity,
+  priorità, avvio del thread e inizializzazione non c'entrano: il thread era vivo e lavorava da 40 s; nessuna
+  allocazione fallita (heap 1.615 MB libero), nessun avviso prima del crash.
+- **Causa [codice].** Con `banjo_deko3d_command_stage` acceso la lista dei comandi del renderer (`s.command_list`) è il
+  registratore della fase (`banjo_renut_record.cpp`, `g_proxy`), non una `plume::Deko3DCommandList`. Le chiamate deko3d
+  di plume che prendono la lista passano da `record::` (`banjo_renut_record.h`), che le registra per la fase; una sola
+  no: `plume::Deko3DInvalidateZcull(cmd)`, aggiunta da Theft4 (fix del run 68, U7) in `RestoreDepthFromColorLocked`
+  dopo il depth restore, che fa `static_cast<Deko3DCommandList *>` del registratore e legge un `cmd` che non esiste:
+  `dkCmdBufBarrier` su un puntatore 2. La base non la conosce (non è sua), per questo il port della fase non la copre.
+- **Dimostrazione che è la fase e non altro.** La NOSTAGE è la stessa NRO della B con la sola chiave
+  `banjo_deko3d_command_stage = false` (diff dei due `gta4.toml`: quella riga e il nome della scena); con la chiave
+  spenta la lista è quella reale e `Deko3DInvalidateZcull` è corretta: la NOSTAGE passa i depth restore (gioca 4
+  minuti). Il FLICKER cambia solo `gta4_renut_clamp_7e3_skip_additive` e crasha nello stesso punto: la chiave del clamp
+  non c'entra, e la prova FLICKER non dice nulla sul flickering.
+- **Correzione [codice].** Un'operazione registrata in più (`kD3InvalidateZcull`, suonata sulla fase con la lista
+  reale), un wrapper `record::InvalidateZcull(cmd)` come quelli delle altre chiamate, e i due chiamanti di `draw.cpp` lo usano. Nessuna
+  attesa nuova, nessuna sincronizzazione nuova: è un comando nel flusso, in ordine con gli altri.
+- **Test di regressione** `tools/regress/selftest_stage_routing.py` (in `run_all`, `stage_routing`): legge da
+  `plume_deko3d.h` le 18 funzioni che prendono una `RenderCommandList *` e fallisce se un sorgente dell'app (fuori da
+  `banjo_renut_record.*`) ne chiama una direttamente (eccezione dichiarata: la blend constant di `backend.cpp`, che
+  chiede prima a `record::`); controlla anche che ogni operazione del registratore abbia il suo `case` in `Play`.
+  Sul `draw.cpp` della U31 fallisce (le due righe 16166 e 16235), sul nuovo passa.
+- **Decisione.** La correzione è nella U32, ma la fase non è mai stata vista girare in gioco con GTA IV: è **spenta di
+  default** (`banjo_deko3d_command_stage = false`, prima `BANJO_SWITCH_DEFAULT(true, false)`), e una prova facoltativa
+  STAGE la accende. Il test principale non dipende da lei. Il codice resta tutto (U30-U31-U32).
+
+### 17.2 U31 A/B/A e NOSTAGE in numeri [SW]
+
+| avvio | segmenti ms/frame | ms/frame | p50 | p95 | p99 | GPU | draw/frame | render (% core) | task worker (somma) | core 0/1/2/3 | audio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| A1 (U29 dieta) | 68,83 · 69,07 | 68,95 | 68,90 | 74,69 | 78,34 | 49,42 | 3.244 | 39,5 | 48,3 | 94,5/91,1/90,2/80,6 | 100 % |
+| B (U31) | — | crash prima del primo segmento | | | | | | | | | |
+| A3 (U29 dieta) | 71,57 · 69,89 | 70,72 | 70,85 | 76,25 | 80,38 | 49,73 | 3.134 | 37,4 | 54,7 | 94,8/90,7/89,5/79,9 | 100 % |
+| NOSTAGE (U31, fase spenta) | 70,74 · 70,61 | 70,67 | 70,50 | 76,95 | 81,66 | 49,70 | 3.244 | 40,9 | 47,6 | 94,4/91,0/90,4/81,5 | 100 % |
+
+(medie pesate sui frame dei due segmenti di ogni avvio; `t4_bench.csv` dei due avvii.)
+
+- **Variabilità tra avvii.** I due A differiscono del **2,6 %** (68,95 contro 70,72 ms), più che in U30 (2 %); la CPU dei
+  task worker cambia del 13 % tra i due A (48,3 contro 54,7 % di un core) e i draw del 3,5 %. Il segmento 3 (71,57 ms)
+  è il più lento di tutta la sessione.
+- **NOSTAGE contro la media dei due A: +1,2 %** di ms/frame (70,67 contro 69,84), p95 +1,9 %, p99 +2,9 %, GPU uguale
+  (49,70 contro 49,58), draw +1,7 %, render +6 % di un core, worker −7,7 %. Tutto dentro la variabilità tra i due A:
+  **né un guadagno né una perdita dimostrati.** Limiti del confronto: un solo avvio, 50 minuti dopo gli A (22:55
+  contro 21:56-22:02), in una sessione diversa della console; il primo tentativo NOSTAGE (`renut_001.log`, 857 byte) si
+  è fermato a 4 s dall'avvio, dopo il caricamento della cache DKSH, senza `rex_crash.log`: chiuso a mano o un'uscita
+  senza fault, non si sa.
+- **Le 26 copie con i caricamenti fusi sono attive nella NOSTAGE**: la fusione è nel codice compilato (non ha chiavi
+  di toml) e il log dice `native copies IN PLACE: 442 copies are their generated functions` contro le 296 della U29
+  dieta. Che il loro codice sia raggiunto lo dicono i profili U29 (`sub_8294E390` 429 campioni, 28,7 % dei worker);
+  quanto pesi in U31 non si può dire: il campionatore era spento (`Stack sampling: disabled`) come in U30.
+- **GPU** 49,4-49,7 ms/frame in tutti gli avvii: il tetto dei ~20 fps resta, nessun intervento lo ha toccato.
+- **Audio** 100 % in tutti, mixer 2,63-2,68 ms a blocco.
+
+### 17.3 Il ciclo dei vertici di `sub_8294E390` nell'ELF della U31 [codice]
+
+- `f_sub_8294E390<Fast>` è 44 KB di codice (0x291cd70, 0xadac byte). Il ciclo dei vertici (vertici di 3 int16 a passo
+  6 byte, il GJK della fisica) è srotolato 4 volte dal compilatore: per vertice un caricamento da 16 byte, `tbl` (lo
+  scambio dei byte), `sxtl2` + `scvtf` (int16 → float), `fmla` (il `vmaddfp`, scala e spostamento), `fmul` + `and` +
+  due `faddp` (il prodotto scalare a 3 componenti), `fcmgt` e due selezioni (il massimo e il suo vertice), `cmeq` +
+  `xtn` + `fmov` + `cmn` + `csel` (il `vcmpequw.` con CR6 e l'indice): ~30 istruzioni NEON, già compatte; le
+  conversioni e il prodotto scalare sono quelli del PowerPC e non si toccano (semantica).
+- **Lo spreco.** Ogni vertice comincia con `cbnz w7` (w7 = r27, l'offset del `lvrx`, che vale sempre 16): il percorso
+  fuso è fuori linea, con un salto in avanti, 4 istruzioni di controllo (il test dei 4 GB di `Straight`), il
+  caricamento, un `ldr` della costante di `tbl` e un salto indietro. Due salti presi e ~6 istruzioni per vertice su
+  ~36. Il compilatore non sa che r27 vale 16 (lo è dall'inizio della funzione: `r27.s64 = 16;` prima di ogni label, mai
+  riscritto), e il test `e2 == e1 + 16` resta.
+- **U32 [codice].** `localize_native.py` (`const16_regs`): quando il registro dell'offset è posto a 16 una sola volta,
+  al primo livello della funzione prima di ogni label o `goto`, e non è mai riscritto né preso per indirizzo, il test
+  scritto è solo `Straight(e1, 16)`. 12 dei 46 siti (tutti e 7 di `sub_8294E390`, 5 nel ciclo e 2 nella sua
+  `sub_8290CEA8`; poi `sub_8225A1C0` e `sub_82954120`); gli altri 34 (le copie di memoria `sub_829D0DB0` / `CC8`,
+  ripetute in 20 copie) hanno un offset variabile e tengono il test. Le altre funzioni della fisica e dei worker con lo
+  stesso idioma sono già tra le 26 copie; altre si vedranno solo con un profilo per funzione (prova PROFILE).
+- **Stima [stima]:** ~15-20 % del ciclo dei vertici; il ciclo è la parte calda di una funzione che fa ~10 ms di CPU dei
+  worker a frame (28,7 % di ~36 ms): da 0 a −1,5 ms di CPU dei worker a frame. Effetto sul frame da 0 a −2 %: conta
+  solo la parte che accorcia le attese del Main sui worker (~20,5 ms/frame in U27).
+- Non fatto, per rischio: riscrivere a mano tutta `sub_8294E390` (793 istruzioni, 11 chiamate, 7 vere). Il ciclo
+  caldo è già vicino al minimo che la semantica PowerPC permette; una riscrittura cambierebbe poco nel ciclo e molto nel
+  rischio.
+
+### 17.4 Che cosa contiene la U32 B [implementato; PC: test; Switch: da misurare]
+
+| intervento | stato | da dove |
+|---|---|---|
+| dieta dei registri (baseline) | PV | U29 |
+| nativi audio U18-U25 (A1-A8 del doc 23), FPCR modo 2, slot RAGE, biquad, filtro voce veloce | PV, attivi (righe `ON` nei log U31) | U18-U25 |
+| layout dei thread, priorità XAudio 0x2D | PV | U11-U22 |
+| port della base fino a 254, kick_submit spento | CAND | U30 |
+| 146 copie native in più | CAND | U30 |
+| caricamenti fusi nelle copie | CAND | U31 |
+| **fusione senza il controllo dell'offset dove il registro vale 16** | CAND, nuova | U32 |
+| **correzione del crash della fase dei comandi** | C, nuova | U32 |
+| **fase dei comandi: spenta di default** (prova STAGE) | decisione | U32 |
+| **LTO di tutto il programma** | CAND | U28 → U32 |
+
+Non toccati, per le regole: `sasrt_renut_depth_restore` acceso; `banjo_renut_resolve_skip` non usato contro il
+flickering; il clamp 7e3 com'è; nessuna priorità dei worker U27; il mixer sui core 0-2.
+
+**Stima di B contro A [stima]:** LTO da 0 a −4 % (U28: −3,4 % su un avvio), fisica da 0 a −2 %, insieme da 0 a −5 %.
+Criterio per il default della build: −3 % di ms/frame contro la media dei due A, p95/p99 non peggiori, audio 100 %,
+nessun crash né difetto visivo nuovo. Sotto il −3 % senza regressioni, gli interventi restano candidati (regola 7 del
+doc 23).
+
+### 17.5 Percorso critico e GPU [analisi]
+
+- Che cosa fa ogni intervento sul percorso critico: la fisica senza il controllo è **lavoro eliminato** sui worker
+  (istruzioni e salti tolti, nessuno spostato); la LTO è **lavoro eliminato** ovunque (inlining tra file, meno
+  chiamate); la fase dei comandi, quando accesa, è **lavoro spostato** dal core 1 al core 3 (non eliminato: conta solo
+  se il core 1 è sul percorso critico e il core 3 non toglie tempo a RAGE Audio, preferenza core 3).
+- La GPU resta a ~49,6 ms/frame: anche con la CPU a zero il frame non scenderebbe sotto ~50 ms (20 fps). Per andare
+  oltre servirà ridurre il lavoro della GPU. L'ultimo profilo per passata (riportato nel rapporto per Chansey, §13
+  punto 8: ombre ~7,7 ms con 2.066 draw da ~3,7 µs, resolve 6,0 + 1,9 ms, due passate a schermo intero 4,7 ms) è di una
+  build precedente; il benchmark di U30-U31 dà solo il totale. La
+  prova PROFILE accende `renut_gpu_profile = 10` (il tempo della GPU per tipo di lavoro: draw per target, resolve,
+  mip, present) insieme al campionatore delle funzioni: è il dato che serve per scegliere un intervento GPU che non sia
+  a caso. Nessuna modifica grafica in U32.
+
+### 17.6 Profilo per funzione [prova separata]
+
+- Il campionatore (`switch_profile_stacks`, 1 ms) era spento in U30 e U31 per non alterare i tempi. In U32 c'è una
+  prova separata, PROFILE (NRO B, un segmento, campionatore e profilo GPU accesi): i suoi tempi **non** si confrontano
+  con gli altri; il costo del campionatore si legge confrontando i suoi ms/frame con quelli di B nella stessa sessione.
+  I campioni si nominano con `tools/ultimate/rex_profile_rank.py` e l'ELF della B (`elf-B` del pacchetto).
+
+### 17.7 Test e build [PC e codice]
+
+- **Rigenerazioni.** Due generazioni da zero (`regenerate.ps1`, l'albero U31 tenuto come `app/generated-u31-built`,
+  la prima U32 come `generated-u32-first`): le due U32 sono **identiche** file per file (diverso solo
+  `codegen.times.json`, i tempi). Contro l'albero U31 cambiano solo `hot/`: 4 copie (`n_8225A1C0`, `n_8290CEA8`,
+  `n_8294E390`, `n_82954120`), e in esse solo le 12 righe `mlk_N = ...`; i 12 file `banjo_hot_bulk_*.inc` cambiano
+  perché le copie più corte si ridistribuiscono tra i frammenti (equilibrati per dimensione): l'insieme delle 434
+  copie è lo stesso. Nessun `post_codegen` su un albero già elaborato.
+- `run_all`: **PASS 11/11** (nuovo `stage_routing`; `merge_loads_selftest` ora 13 controlli; `natives_reproducible`,
+  `config_check` 0 avvisi). `config_check` sui quattro toml U32: PASS. `sasrt_renut_depth_restore` acceso in tutti.
+- **ELF della B [codice].** Nel ciclo dei vertici di `f_sub_8294E390` (LTO) ogni vertice è codice in linea: il test dei
+  4 GB (non preso), il caricamento da 16 byte, `tbl`, poi la conversione e il prodotto scalare come prima; **niente più
+  `cbnz w7` né salti presi** verso il blocco fuori linea. ~34 istruzioni a vertice contro ~39 della U31.
+- **Build B** (`build_switch.bat lto`, cartella `app/out/switch-lto`): 229 passi di compilazione e il link LTO (WPA e
+  le partizioni LTRANS una alla volta) in 59 min (23:04-00:03); picco dei compilatori 3,4 GB, minimo 5,1 GB di commit liberi.
+  NRO `3a08f6a138c7+u32` (commit pulito), 71.194.821 byte, SHA-256
+  `8b6b5562f2208127aa07be9ecbd1b547be1c088454e2e7ce1e60c5a300bc652a`, NACP "Theft4-NX U32", `0.7.0-u32`; 33 shader host;
+  cache DKSH `uam110-sw8-bnx4`. La LTO inlinea `Deko3DInvalidateZcull` anche nel `Play` della fase.
+- **Build della riserva** (`build_switch.bat diet`, `app/out/switch-diet`): 186 passi, NRO `3a08f6a138c7+u32nolto`,
+  67.717.317 byte, SHA-256 `9f9944403c34c9beabcaece75431a987584a88ec3a4e7459da9719aee5ae5178`.
+- **PC [PC, non un tempo Switch].** Build PC (clang-cl): la build ha rigenerato l'albero sul posto, uguale file per file
+  alla generazione pulita (solo i tre stamp di codegen e i tempi). Avvio di benchmark: 62-67 fps, nessun crash.
+  Avvio di verifica (`banjo_cpu_verify`, le verifiche dei nativi audio, `theft4_merged_loads_verify`): guard **0
+  differenze su 54,6 M chiamate confrontate** (392 delle 434 copie bulk raggiunte; `sub_8294E390` raggiunta, 2.458
+  chiamate non confrontabili perché escono dalla copia: la coprono le verifiche per sito); **caricamenti fusi: 8.388.608
+  controllati, 0 diversi**; autoverifiche del codice generato 0 differenze. La fase dei comandi non si prova sul PC
+  (Vulkan): la sua correzione è coperta dal test statico `stage_routing` e dalla prova STAGE.
+
+### 17.8 Pacchetto U32
+
+- Cartella `out/console-runs/u32` (`tools/ultimate/run_packages/u32/assemble_u32.py`), istruzioni `LEGGIMI-U32.txt`:
+  - A: `theft4-ultimate-u29-diet.nro`, "Theft4-NX U29 - Diet", `0.7.0-u29diet`, 66.382.021 byte, SHA-256 `3cedbd4f…`
+    (la stessa di U30 e U31), build `525bc87094f1-dirty+u29diet`;
+  - B: `theft4-ultimate-u32.nro`, "Theft4-NX U32", `0.7.0-u32`, 71.194.821 byte, SHA-256 `8b6b5562…`, build
+    `3a08f6a138c7+u32` (LTO);
+  - RISERVA: `theft4-ultimate-u32-nolto.nro`, "Theft4-NX U32 - No LTO", `0.7.0-u32nolto`, 67.717.317 byte, SHA-256
+    `9f994440…`, build `3a08f6a138c7+u32nolto` (lo stesso codice senza LTO): solo se la B non parte;
+  - toml: `COPY_TO_SD` (la prova: U25audio due volte, 45 s da 150 s, nessuna diagnostica), `GIOCARE`, `STAGE`
+    (`banjo_deko3d_command_stage = true`), `PROFILE` (`switch_profile_stacks = true`, `renut_gpu_profile = 10`, un
+    segmento); ELF e mappe in `elf-A`, `elf-B`, `elf-C`. Manifesti `ultimate-manifests/gen-u32.json`,
+    `switch-u32.json`, `switch-u32nolto.json`.
+- Sequenza: A, B, A (stessa strada, fermi da 2:30 a 4:20, chiusura a 4:30, ~13 minuti), poi facoltative STAGE e
+  PROFILE. Nessuna prova FLICKER: la U31 non l'ha resa valida e non c'è un'ipotesi nuova da isolare.
+- Lettura: `bench_compare.py` per avvio; prima di tutto la riga `deko3d command stage` deve **mancare** nei log di B
+  (spenta) ed esserci in quello STAGE; nel PROFILE `rex_profile_rank.py` con `elf-B`.
