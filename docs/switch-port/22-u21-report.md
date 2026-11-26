@@ -2468,3 +2468,111 @@ modifica GPU in U34: a 69 ms non cambierebbe il frame (§19.3) e serve prima cap
 ### 19.9 Pacchetto e protocollo U34
 
 Non assemblato: manca la NRO B (§19.4). Pronti: `tools/ultimate/run_packages/u34/` (`make_tomls.py`, i cinque toml in `out/u34/variants` controllati da `config_check`; `assemble_u34.py`, che rifiuta di partire senza `out/console-runs/u34pgo-base` con `BANJO_PGO=use`; `LEGGIMI-U34.template.txt`). Dopo la build: `package_switch.py --build ultimate/app/out/switch-pgo --out out/console-runs/u34pgo-base --manifest docs/switch-port/ultimate-manifests/switch-u34pgo.json`, poi `assemble_u34.py`. Sessione prevista (~40 minuti, una sola volta): A (U33), B (U34 PGO), A, B, U25audio x 2 ciascuno; poi CPU (B: U25audio, U34mixR, U34fpcr3, U25audio); poi FLICKER (B: U25audio, U34cap10, U25audio, U34cap10); facoltativa FLICKERP (NRO P della U33 ferma nella strada).
+
+## 20. U34 completata e il piano U35 (2026-11-27)
+
+### 20.1 La build U34 ripresa [PC]
+
+- Stato prima della ripresa: `app/out/switch-pgo` con `build.ninja` e `.ninja_log`, 929 file oggetto; `ninja -n` (senza
+  eseguire nulla): **59 passi** rimasti, cioè nessuna ricompilazione completa; il profilo `ultimate/pgo-inplace`: 562
+  `.gcda`. Le variabili d'ambiente che lo script legge davvero sono `THEFT4_VS_ROOT`, `THEFT4_PYTHON`,
+  `THEFT4_BUILD_LABEL`, `THEFT4_NRO_NAME` (e `THEFT4_SWITCH_JOBS`), con il `4`: i nomi `THEFT_*` non sono letti.
+- Ripresa con il comando ufficiale `tools\ultimate\build_switch.bat pgo`, `THEFT4_SWITCH_JOBS=1` per tenere bassa la
+  memoria (9,2 GB liberi alla partenza, 9,8 GB all'inizio del link): la riconfigurazione ha aggiunto 4 passi (lo stamp
+  del commit e `version.h`), 63 in tutto, poi il link LTO con le partizioni LTRANS una alla volta; fine alle 23:00,
+  `exit 0`. Nel log: nessun avviso di profilo non corrispondente; le note `mismatching definition` sono delle
+  intestazioni Vulkan di plume (ODR, vengono dalla LTO), non del profilo.
+- Lo stamp è `9cea638bd445+u34pgo`: il commit è passato da `af12ce2` a `9cea638` per la sola documentazione (nessun
+  file di `ultimate/` cambiato), quindi le sorgenti compilate sono quelle di `af12ce2`; `uncommitted_changes: false`.
+- **NRO B** [PC, verificata sul file]: `theft4-ultimate-u34-pgo.nro`, **71.219.397 byte**, SHA-256
+  `f25f3cd36ad9e8d6f9935b3b18798d602b6dad6e4bb9b9281b637a12319b625f`, NACP "Theft4-NX U34 - PGO" / "Theft4-NX" /
+  `0.7.0-u34pgo`; `BANJO_PGO=use`, `BANJO_SWITCH_LTO=ON`; 33 shader host, pacchetto GLSL 2.017.600 byte, cache DKSH
+  `uam110-sw8-bnx4`; nessun simbolo del driver Vulkan. L'ELF contiene `U34mixR`, `U34cap10`, `t4_bench_frame_cap` e lo
+  stamp (l'ELF della A no): non viene da un albero vecchio. Manifest `ultimate-manifests/switch-u34pgo.json`.
+- Pacchetto `out/console-runs/u34` (`assemble_u34.py`): A = U33 (`5124cf49…`, la stessa della U33), B = U34 PGO, toml
+  COPY_TO_SD / CPU / FLICKER / FLICKERP / GIOCARE, ELF e mappe in `elf-A` e `elf-B`, `LEGGIMI-U34.txt` con byte e SHA.
+
+### 20.2 Che cosa ha fatto la PGO al codice [codice, ELF A = U33 contro ELF B = U34]
+
+| | A (U33, LTO) | B (U34, LTO + PGO) |
+|---|---:|---:|
+| sezioni d'ingresso `.text.hot` (mappa del link) | 1.180 | **2.785** |
+| sezioni `.text.unlikely` | 309 | **503** |
+| testo (`size`) | 67.224.802 byte | 67.244.646 byte (+20 KB) |
+| spazio occupato dalle 30 funzioni più calde | 48,8 MB | 42,4 MB |
+
+Le funzioni più calde del profilo U33 nelle due build (byte):
+
+| funzione | campioni U33 | A | B |
+|---|---:|---:|---:|
+| `8216D7E0` (mixer) | 641 | 12.364 | 13.476 |
+| `8294E390` (fisica) | 607 | 44.308 | 56.164 |
+| `828A0A38` (RAGE Audio) | 412 | 31.396 | 37.748 |
+| `FastDrawLocked` (renderer) | 408 | 30.628 | **90.020** |
+| `8289F7A8` (RAGE Audio) | 302 | 13.540 | 19.428 |
+| `82221530` (worker) | 170 | 8.404 | 16.312 |
+| `82954120` (fisica) | 137 | 122.632 | 111.932 |
+| `VoiceFilterRow<2,true>` | 129 | 440 | 0 (inlineata nel chiamante) |
+
+(`out/u34/pgo_compare.txt`.) Lettura [codice]: il profilo è applicato. Il compilatore ha spostato il doppio delle
+funzioni tra le calde e il 60 % in più tra le fredde, ha inlineato molto di più nei percorsi caldi (`FastDrawLocked`
+triplica: le chiamate del suo percorso veloce dentro di lui) e ha ristretto quelli freddi (`82954120` −9 %), a parità di
+dimensione totale. Le funzioni calde restano sparse (42 MB): la disposizione per vicinanza vale poco con un codice così
+grande e un profilo piatto. **Nulla di questo è un guadagno misurato**: lo dice solo la console (U34 A/B/A/B).
+Disposizione e flickering: la B ha un'altra disposizione del codice come la P della U33; se il lampeggio dipendesse dalla
+disposizione, B e A lo mostrerebbero diverso nella stessa strada (avvii 1-4): per questo l'avviso del LEGGIMI chiede di
+guardarlo anche lì.
+
+### 20.3 Quanto lavoro va tolto per i 20 fps, e da dove [SW U33 + stima]
+
+Il frame segue la somma della CPU (§19.3): 357 % di 400, ~248 ms di CPU per un frame di 69,6 ms. **20 fps = 50 ms:
+servono ~70 ms di CPU in meno a frame (−28 %)**, circa un core intero; 30 fps ne chiedono ~125 (−50 %). Il lavoro
+spostato da un core all'altro non conta finché i core restano tutti pieni (regola 4 del doc 23).
+
+| leva | dove | CPU a frame oggi | potenziale [stima] | esatta? | stato |
+|---|---|---:|---:|---|---|
+| PGO (G6) | tutto | 248 ms | −12 … −25 ms | sì | U34, da misurare |
+| mixer sul core 3 e RAGE sui core 0-2 (T6) | core 0-2 | mixer ~40 ms equivalenti | ~−10 ms sui core 0-2 | sì (posizione) | U34 CPU, da misurare |
+| FPCR modo unico ovunque (A10) | main, worker, RenderThread | `msr fpcr` = 2,2 % dei campioni | ≤ −5 ms | no (denormali scalari) | U34 CPU, solo A/B |
+| percorso per draw del renderer dell'host | renut render: `FastDrawLocked` 21 %, `WholeGeometryTry` 9 %, `PushFloatConstants` 7 %, `FillTextures` 4 %, `PagesClean` 3 % (59 % di un core) | ~18 ms | −5 … −8 ms | sì | U35 |
+| cattura dello stato sul RenderThread del gioco | `Lines64DifferMask` 7,5 %, `CaptureDelta` 4 %, `Push` 3 %, `memmove` 3 %, `QueueDraw` 3 % (46 % di un core) | ~7 ms | −2 … −4 ms | sì | U35 |
+| allocazioni del decoder XMA | `memmove` + `malloc` / `free` + `memset` = 40 % del thread (11 % di un core) | ~3 ms | −2 ms | sì | U35 |
+| lavoro del gioco (distanza di dettaglio, densità) | simulazione e draw insieme | — | grande | no (qualità) | ultimo passo, solo dopo i precedenti (Chansey) |
+
+Somma delle leve esatte: **~−35 … −55 ms**, cioè 54-60 ms, 17-18,5 fps se le stime reggono: la PGO e il renderer dell'host sono le
+due voci grandi. Per i 20 fps con margine la U35 deve togliere lavoro per draw nel renderer (le due righe sopra
+valgono insieme ~25 ms di CPU a frame), non spostarlo.
+
+### 20.4 FPCR [codice]
+
+Le scritture ridondanti sono **già** eliminate: `enableFlushMode` / `disableFlushMode` (`sdk/include/rex/ppc/context.h`)
+scrivono solo quando la parola in cache dice il modo opposto, `storeFromGuest` rilegge il registro con `mrs` e salta la
+scrittura uguale, e il passo `flush_hoist` di post-codegen sposta i cambi fuori dai cicli. Il 2,2 % che resta sono
+cambi veri tra codice VMX (flush acceso, come lo Xenon) e codice FPU scalare (flush spento): toglierli vuol dire tenere
+un modo solo, che è esatto per il VMX ma non per i denormali scalari. Per questo il modo 3 (A10) resta una prova dentro
+un avvio con ascolto e controllo della fisica, mai un default senza misura.
+
+### 20.5 Il mixer [SW U33 + codice]
+
+Il costo del mixer per blocco è già sceso da 5,12 a 2,65 ms (A1-A8); il suo ciclo più caldo è un ciclo NEON limitato
+dalla memoria. La strategia della U34 (T6) protegge RAGE Audio spostandolo sui core 0-2 invece di lasciarlo sotto il
+mixer sul core 3; il criterio è `audio_pct` 100 %, nessun `over100`, `cpu_rage_audio` non più basso dei due U25audio.
+Se T6 perde ancora audio, il passo successivo è ridurre il lavoro del mixer per rotta (accumulare più sorgenti nella
+stessa destinazione prima di scriverla: oggi ogni rotta rilegge e riscrive 1 KB di destinazione), non spostarlo.
+
+### 20.6 Flickering: le query di occlusione nel codice di GTA IV [codice]
+
+Cercato nel codice generato (1.217 file): la sentinella `0xFFFFFEED` (`li -275`, `lis -1`/`ori 65261`) non c'è; nessuna
+intestazione PM4 `EVENT_WRITE_ZPD` (0xC0005B00) costruita come costante (sei funzioni costruiscono `EVENT_WRITE`); una
+ricerca per la forma dell'oggetto query di XDK 2.0.11164 (+4, +20, +24, +28, +148 dallo stesso registro) trova solo
+falsi positivi (per esempio `sub_829EE3D0`, una tabella copiata parola per parola). **Non so ancora se GTA IV usi le
+query D3D**: la versione 2.0.6274 le costruisce in un altro modo o il gioco non le usa. La prova FLICKER della U34 resta
+il modo più rapido per sapere se il lampeggio dipende dai tempi; il passo nel codice per la U35 è dinamico: contare sul
+PC le chiamate alle funzioni D3D della zona 0x829C0000-0x829F0000 per frame e trovare quella chiamata una volta per
+lampione.
+
+### 20.7 Test e verifiche
+
+- `run_all` dopo la build: **PASS 11/11**. `config_check` dei toml U34: PASS (§19.8).
+- File finale verificato sul disco: byte, SHA-256, NACP, opzioni CMake, simboli e stringhe dell'ELF (sopra).
+- Nessun guadagno dichiarato: nessuna misura PC conta per la Switch; la sessione U34 (LEGGIMI) è la verifica.

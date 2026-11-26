@@ -53,6 +53,8 @@ AVVII 1, 2, 3, 4 (uguali tra loro, come in U32-U33)
 
  Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
  Se B non parte o si chiude: annota il minuto e salta B (gli altri avvii restano validi).
+ In ogni avvio annota anche il lampeggio (molto, poco, niente): B ha un'altra disposizione del codice, come la NRO P
+ della U33; se il lampeggio dipendesse da questo, A e B lo mostrerebbero diverso nella stessa strada.
 
 ===================================================================================================================
 AVVIO 5: CPU (NRO B, circa 6 minuti)
