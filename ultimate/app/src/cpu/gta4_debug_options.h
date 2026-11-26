@@ -18,8 +18,14 @@ namespace theft4::debug {
 // stack sampler on (switch_profile_stacks, live since U24): its cost against CPU+audio in the same session.
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
-  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p, kPresetCount
+  kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
+  kU34MixR, kU34Fpcr3, kU34Cap10, kPresetCount
 };
+// U34 (docs/switch-port/22 section 19): U34mixR = U25audio with the mixer on core 3 alone AND the RAGE audio engine
+// on cores 0-2 (U33 MIX: with the mixer alone on core 3 RAGE Audio, which prefers core 3, lost 6 points of a core and
+// the audio 0.4 %); U34fpcr3 = U25audio with gta4_fpcr_one_mode 3 (no msr fpcr in any game thread: 2.2 % of all the
+// U33 PROFILE samples sit on one); U34cap10 = U25audio with a 10 fps frame cap set while the game runs
+// (t4_bench_frame_cap): the flicker test, frame time apart from CPU contention (the PGO run had both).
 // U33: U33mix3 = U25audio with the mixer on core 3 alone (t4_core_mixer 2); U33mix3p = U25audio with the mixer
 // preferring core 3, free to run on cores 0-2 when core 3 is taken (t4_core_mixer 3). One variable against U25audio.
 // U28: U28resolve = U25audio with banjo_renut_resolve_skip off (the flicker candidate of doc 22 section 12.6, alone).

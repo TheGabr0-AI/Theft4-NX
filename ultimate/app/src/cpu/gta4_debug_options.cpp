@@ -23,7 +23,8 @@ const char* PresetName(int preset) {
   static const char* const kNames[] = {"Baseline", "CPU",         "CPU+audio", "GPU",    "Full",
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
-                                       "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p"};
+                                       "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
+                                       "U34mixR",   "U34fpcr3", "U34cap10"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -190,6 +191,12 @@ std::vector<Option> Make() {
                 "true"}});
   o.push_back({"t4_bench_sampler", "Diagnostics and profiling", "Benchmark sampler", OnOff(), 0, false,
                "Per-core and per-thread CPU once a second (~0.3 ms a second). Off: frame, GPU, render times only.", {}});
+  // U34: live (katamari_keys.cpp's limiter reads it each frame); only U34cap10 sets it.
+  o.push_back({"t4_bench_frame_cap", "Diagnostics and profiling", "Benchmark frame cap",
+               {{"Off", "0"}, {"10 fps", "10"}, {"20 fps", "20"}}, 0, false,
+               "A frame cap on top of frame_cap while the game runs (the flicker test: frame time without the CPU "
+               "load of the PGO run).",
+               {}});
   o.push_back({"sasrt_deko3d_diag_barriers", "Diagnostics and profiling", "Barrier census", OffOn(), 0, true,
                "Counts why each deko3d barrier is made (street: ~1,800 fragment barriers a frame), in the 10 s report.",
                {nullptr, nullptr, nullptr, "true", "true"}});
@@ -238,6 +245,15 @@ std::vector<Option> Make() {
       x.preset[kU33Mix3] = "2";
       x.preset[kU33Mix3p] = "3";
     }
+  }
+  // U34: U25audio plus one hypothesis each (gta4_debug_options.h).
+  for (Option& x : o) {
+    x.preset[kU34MixR] = x.preset[kU34Fpcr3] = x.preset[kU34Cap10] = x.preset[kU25Audio];
+    const std::string_view key = x.key;
+    if (key == "t4_core_mixer") x.preset[kU34MixR] = "2";
+    if (key == "t4_core_rage_audio") x.preset[kU34MixR] = "1";
+    if (key == "gta4_fpcr_one_mode") x.preset[kU34Fpcr3] = "3";
+    if (key == "t4_bench_frame_cap") x.preset[kU34Cap10] = "10";
   }
   return o;
 }
