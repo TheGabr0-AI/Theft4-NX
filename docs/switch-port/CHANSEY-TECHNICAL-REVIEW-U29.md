@@ -403,3 +403,38 @@ half (5.12 → 2.67 ms a block).
 | 9 | did any port move XAudio's mixer to core 3 with audio intact, and at what priority (we keep 0x2D) | U17-C2 +53 % fps, audio lost when it cost a core; now half | `ultimate/app/src/cpu/gta4_threads.cpp` (`t4_core_mixer`), `gta4_xaudio_threads.cpp` |
 | 10 | PGO training: one session or several, scene coverage, and how much it paid over LTO alone | first PGO for GTA IV (U33 session, U34 build) | `tools/ultimate/build_switch.bat` (`pgogen`, `pgo`), `ultimate/tools/pgo_merge.py` |
 | 11 | shadow-depth draws at 3.9 µs each (2,145 a frame, no pixel shader): what cut front-end cost per draw in your ports | 8.3 ms of 49 ms of GPU | `render/draw.cpp` (`DrawsWithoutPixelShader`), plume deko3d |
+
+## 15. U34 addendum (2026-11-26): what U33 showed, and what U34 tries
+
+**U33 on the console [Switch: measured].** A/B/A: B (U32's code again, LTO) +3.6 % ms/frame against the two A, but its
+launch drew 10.5 % more draws (scene noise; U32 had the same code at −0.2 %); task workers −7.9 % CPU (U32: −9.0 %).
+**MIX: the mixer did move** (log: `mask 0x8 preferred 3` at 3:20, back to `0x7` at 5:02). Core 3 only: **−4.1 %
+ms/frame, p95 −6.1 %, p99 −6.4 %** inside one launch, but RAGE Audio (prefers core 3, priority 0x3B, below the mixer's
+0x2D) lost 5.7 points of a core, audio 99.61 %, one 269 ms hitch: part of the gain was audio work not done. "Prefers
+core 3": no effect. The function sampler worked this time (14,734 samples in the street).
+
+**The frame is bound by the sum of CPU work over all four cores [Switch: measured].** 357 % of 400 busy; the main
+thread, in a 69.6 ms frame, runs ~40 ms, waits ~21 ms for the task and animation workers, and is ready-but-not-running
+~9 ms. Four results agree: U17-C2 (+53 % with ~1 core freed), U33 MIX (−4.1 % with 10.6 points freed on cores 0-2),
+the worker CPU cut (−3.3 ms, 1.3 % of the total: frame within noise), STAGE (work moved, not removed: frame flat).
+**20 fps needs ~1 core of work removed (−28 %).** Where the CPU goes: audio **118 % of a core** (mixer 57, RAGE Audio 43,
+XMA 11, update 5), rendering 105 % (Renut render 59, the game's RenderThread 46), simulation ~122 %. The profile is flat
+(top function 4.35 % of all samples, top 30 = 45 %); `msr fpcr` holds 2.2 % of all samples.
+
+**U34 [implemented; Switch: to measure].**
+1. **The first PGO build of GTA IV**: the U33 console session's profile (562 of 562 instrumented objects), LTO, same
+   sources as the instrumented build (checked against the generation manifest), `-fprofile-partial-training`. A/B/A/B
+   against U33 (same code, no profile).
+2. In-launch presets: `U34mixR` (mixer on core 3 only **and** RAGE Audio on cores 0-2), `U34fpcr3` (FPCR one mode in
+   every game thread).
+3. Flicker: the U33 PGO run (less flicker for the user) was slower (9-11 fps), elsewhere, and ~6 game hours later. A
+   live 10 fps cap (`U34cap10`) alternated in the reference street isolates frame time; the instrumented NRO standing in
+   the reference street isolates its code layout.
+
+**Questions (new).**
+
+| # | question | why we ask | where in our code |
+|---|---|---|---|
+| 12 | does GTA IV (D3D 2.0.6274) use D3D occlusion queries for coronas / street lights, and how does that XDK's GetData read its blocks (no `0xFFFFFEED` immediate in its code) | Renut runs no GPU packets: an unanswered GetData reads leftover memory (blur-nx port 76); lights that switch on and off | `renut_engine/gpu/d3d/hooks/state.cpp` (`AnswerOcclusionQuery`, `RENUT_D3DQUERY_GETDATA_HOOK`) |
+| 13 | a full-screen pass (`B3D105989610E354`, one fetch) shades 1.84 M pixels per draw at 720p, twice the other full-screen passes: a known rect-list / full-screen-triangle double in Renut? | 4.3 ms of 48.8 ms of GPU | `renut_engine/gpu/render/draw.cpp` |
+| 14 | an audio budget for RAGE on Switch: did any RAGE port cut the mixer or the audio engine thread's work without an audible change | audio is a third of the CPU | `ultimate/app/src/cpu/hot/gta4_audio_nx*.h` |

@@ -2261,3 +2261,210 @@ resampler, limiter, contatori senza atomiche, copie U30, caricamenti fusi U31-U3
   ogni segmento: 0, 2, 3, 0) con `audio_pct` e le note d'ascolto; nella PROFILE prima di tutto `Stack sampling: active`.
   Dopo la sessione: `python ultimate/tools/pgo_merge.py <SD>/pgo ultimate/pgo-inplace --gen-build
   out/console-runs/u33pgo-base/theft4-ultimate.elf`, poi `tools\ultimate\build_switch.bat pgo` (U34).
+
+## 19. U34 (2026-11-26): U33 letta, il frame limitato dalla somma della CPU di tutti i core, la prima NRO PGO di GTA IV, il mixer spostato davvero, il flickering separato in quattro fattori
+
+Etichette come in §17-§18: **[SW]** console, **[PC]**, **[codice]** (sorgenti, log, ELF), **[stima]**. Registro: doc 23.
+Script di questa lettura: `out/u34` (tabelle `u33_tables.txt`, ranking `profile_rank.txt` / `.csv`).
+
+### 19.1 La sessione U33 [SW, `out/console-runs/u33`, log grezzi letti]
+
+Ordine reale (colonna `build` del CSV): `renut_001` A, `renut_002` B, `renut_003` A; poi MIX (B), PGO (P), PROFILE (B)
+in cartelle proprie. FLICKER: c'è solo il toml (nessun log nella cartella): il risultato è la nota dell'utente
+("non risolve"). Nessun crash, audio 100 % in tutti i segmenti tranne quello del mixer sul core 3 (99,61 %).
+
+| avvio | NRO | ms/frame | p95 | p99 | GPU ms | draw/frame | render (% core) | renut render | task worker | RAGE | core 0/1/2/3 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| A1 | U29 Diet | 68,30 | 73,11 | 77,07 | 48,65 | 3.030 | 37,2 | 49,4 | 55,4 | 33,1 | 94,8/90,6/89,4/80,0 |
+| B | U33 (LTO) | 70,23 | 75,81 | 79,37 | 49,49 | **3.360** | 41,1 | 53,1 | **47,8** | 35,5 | 94,6/91,3/90,7/81,5 |
+| A2 | U29 Diet | 67,24 | 72,79 | 76,36 | 49,75 | 3.053 | 39,6 | 51,7 | 48,4 | 35,8 | 94,8/91,4/90,6/81,0 |
+
+(medie pesate sui frame dei due segmenti; `out/u34/u33_tables.txt`.)
+
+- **B contro la media dei due A: +3,6 %** (70,23 contro 67,77 ms), p95 +3,9 %, p99 +3,5 %. Ma l'avvio B ha disegnato
+  il **10,5 % di draw in più** (3.360 contro 3.042: inquadratura o traffico diversi) e con loro +7 % di CPU del
+  RenderThread e +5 % del renderer dell'host; in U32 lo stesso codice era −0,2 %. Lettura: B è nel rumore della scena,
+  non una regressione dimostrata del codice; la LTO (G2) resta senza guadagno dimostrato.
+- **Task worker −7,9 %** di CPU contro la media A (in U32 −9,0 %): seconda misura nella stessa direzione della
+  fusione senza il controllo dell'offset (G5): la riduzione di CPU dei worker è ripetuta (confidenza media); il frame
+  non la mostra (§19.3).
+- **Perché U33 non ha aumentato gli fps:** non conteneva un intervento sul frame. B era il codice della U32 B (una
+  seconda misura voluta); la MIX ha dato −4 % in un solo segmento (§19.2), cioè 0,6 fps per 50 secondi, sotto la soglia
+  di percezione; la PGO era solo la raccolta del profilo (la NRO P è strumentata e lenta per costruzione).
+
+### 19.2 MIX: il mixer si è spostato davvero; perché non si è sentito [SW, `MIX/logs`]
+
+Prova nei log (`renut_001.log`, righe `[threads] T4 Mixer`): all'avvio `mask 0x7 preferred -1` (core 0-2); a 3:20
+(09:30:45) `core 3 only (key 2) ... now mask 0x8 preferred 3 priority 0x2D`; a 4:11 `core 0-3, prefers 3 (key 3) ... mask
+0xF preferred 3`; a 5:02 `core base (key 0) ... mask 0x7`. Ogni segmento del CSV porta `t4_core_mixer=0/2/3/0`. La
+chiave è letta, applicata al thread giusto (entry 82169400, priorità 0x2D) e il kernel la accetta (nessun `REFUSED`).
+
+| segmento | t4_core_mixer | ms/frame | p95 | p99 | core 0-2 (somma) | core 3 | RAGE Audio | audio | >100 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 U25audio | 0 | 70,39 | 75,89 | 78,53 | 275,3 | 80,8 | 36,5 | 100 % | 0 |
+| 2 U33mix3 | 2 (solo core 3) | **67,98** | **71,64** | **74,14** | **264,2** | **98,3** | **30,3** | 99,61 % | 1 (269,5 ms) |
+| 3 U33mix3p | 3 (preferisce 3) | 71,38 | 76,16 | 80,52 | 274,6 | 84,8 | 34,7 | 100 % | 0 |
+| 4 U25audio | 0 | 71,42 | 76,70 | 79,85 | 274,2 | 80,3 | 35,5 | 100 % | 0 |
+
+- **Solo core 3: −4,1 % ms/frame, p95 −6,1 %, p99 −6,4 %** contro la media dei due U25audio dello stesso avvio. I core
+  0-2 perdono 10,6 punti di occupazione, il core 3 sale al 98,3 % (saturo). **RAGE Audio perde 5,7 punti**: preferisce il
+  core 3 ed è sotto il mixer di priorità (0x3B contro 0x2D); la consegna scende al 99,61 % e c'è uno scatto di 269 ms
+  (1 % low 9,3 fps). Parte del guadagno viene dal lavoro **non fatto** da RAGE Audio: non è un guadagno pulito.
+- **Preferisce il core 3: nessun effetto** (+0,7 %): il core 3 sale di 4,5 punti soltanto; il mixer, svegliato ogni
+  5,3 ms, trova il core 3 occupato e gira dove c'è posto (core 0-2), come prima.
+- **Perché "non si è sentito":** −4 % sono 0,6 fps (14,0 → 14,7) per 50 secondi, poi il gioco è tornato da solo al
+  layout normale: sotto la soglia di percezione. La prova ha funzionato; è la misura a essere piccola.
+- **U34mixR** (§19.5): il mixer solo sul core 3 **e** RAGE Audio sui core 0-2 (`t4_core_rage_audio = 1`), così RAGE non
+  è più schiacciato sotto il mixer. Netto atteso sui core 0-2: −51 + 36 = −15 punti [stima], −4/−5 % se il frame segue
+  la somma della CPU (§19.3), audio 100 %.
+
+### 19.3 Il vero limite: la somma della CPU su tutti i core [SW, PROFILE U33 + censimento delle attese]
+
+Il campionatore questa volta funziona (`Stack sampling: active (1 ms)`, 14.734 campioni in 17 rapporti da 10 s in
+strada: la correzione D1 della U33 è verificata sulla console). CPU per thread in strada (PROFILE U33, % di un core; ms
+a frame con 69,6 ms a frame):
+
+| thread | % core | ms/frame | che cosa |
+|---|---:|---:|---|
+| renut render (host, core 1, 0x2C) | 59,2 | 41,2 | traduzione D3D → deko3d (`FastDrawLocked` 21 %, `WholeGeometryTry` 9 %, `PushFloatConstants` 7 %) |
+| Main (0x3A) | 57,2 | 39,8 | simulazione, codice piatto (prima funzione 2,7 %) |
+| T4 Mixer (XAudio, 0x2D) | 57,0 | (a tempo) | mix (`8216D7E0` 30 %, il suo ciclo interno è già NEON), riverbero nativo 15 %, `82185E38` 12 % |
+| task worker (3) | ~49,5 | 34,4 | fisica `8294E390` 26 %, `82221530` 8 %, `82954120` 6 % |
+| T4 Render ([GTA] RenderThread) | 46,2 | 32,2 | costruzione del frame + cattura dello stato (`Lines64DifferMask` 7,5 %, `CaptureDelta` 4 %) |
+| RAGE Audio | 43,1 | (a tempo) | motore audio (`828A0A38` 21 %, `8289F7A8` 15 %, `828AA448` 13 %) |
+| anim worker (3) | ~15 | 10,4 | animazioni (`827A52D8` 18 %) |
+| XMA decoder | 11,1 | (a tempo) | decodifica; `memmove` + `malloc`/`free` + `memset` = 40 % del thread |
+| AudioUpd, streamer, particelle, timer, altri | ~15 | — | |
+| **totale** | **~357 % di 400** | **~248 ms di CPU a frame** | |
+
+Il main, in un frame di 69,6 ms [SW, `t4_wait_census`, 18 rapporti in strada]: **~40 ms gira**, **~21 ms aspetta i
+worker** (270-350 ms/s di attese: task worker 7/8/9 ~170 ms/s, anim worker 17/18/19 ~130 ms/s), **~9 ms è pronto ma non
+gira** (il core è preso da un thread di priorità più alta o dal giro dei 0x3B). Le attese del RenderThread sul
+renderer: 54-60 fence al secondo, il limite dei frame in anticipo 0,1 ms: il RenderThread non frena il main.
+
+Quattro misure dicono che il frame segue **la somma** del lavoro, non un thread:
+1. U17-C2: il mixer (~1 core di allora) tolto dai core 0-2 → **+53 %** fps.
+2. U33 MIX: 10,6 punti di core tolti dai core 0-2 → **−4,1 %** ms/frame (10,6 / 275 = 3,9 %).
+3. U32-U33: task worker −3,3 ms di CPU a frame (1,3 % del totale) → frame fermo, cioè nel rumore (±2-4 %).
+4. U32 STAGE: 5,2 ms spostati dal core 1 al core 3 (lavoro spostato, non tolto, su un core già all'80 %) → frame uguale.
+
+Conseguenze, in numeri:
+- **20 fps (50 ms) chiedono −28 % di lavoro CPU totale: ~70 ms di CPU a frame, circa un core intero.** 30 fps
+  (33 ms) chiedono di dimezzarlo.
+- Dove sta la CPU: **audio 118 % di un core** (mixer 57, RAGE 43, XMA 11, AudioUpd 5, worker audio 2: un terzo della
+  macchina, a tempo, indipendente dagli fps), **rendering 105 %** (renut render 59 + RenderThread 46), **simulazione
+  ~122 %** (main 57, worker ~65).
+- Il profilo è **piatto**: la funzione più calda pesa il 4,35 % di tutti i campioni, le prime 30 il 45 %. Nessuna
+  riscrittura di una funzione, da sola, vale più del 2-4 % del totale. Le scritture del FPCR (`msr fpcr`, ~40 ns
+  l'una) pesano il **2,2 %** dei campioni (task worker 4,3 %, mixer 4,0 %, main 2,6 %, RAGE 2,3 %).
+- La GPU (48,8 ms a frame nella PROFILE) **non** è sul percorso critico a 69 ms, ma a 50 ms lo diventa: per i 20 fps
+  bisognerà togliere anche lavoro GPU (§19.7).
+
+### 19.4 L'intervento sostanziale della U34: la PGO, tutto il programma ricompilato con il profilo della console [implementato; PC: build; Switch: da misurare]
+
+Scelta e perché:
+- Con un limite che è la somma della CPU e un profilo piatto, la sola leva che tocca **tutti** i ~357 punti di CPU (il
+  codice ricompilato del gioco, il renderer dell'host, il mixer, i nativi) è il compilatore. La LTO c'è già; mancava la
+  disposizione guidata dal profilo: quali salti sono presi, quali funzioni sono calde, dove inlineare, che cosa tenere
+  fuori dalla cache delle istruzioni. Nei port della stessa base: sa2-nx ~+15 % (LTO+PGO), la guida della base +9,2 %
+  fps su SASRT, masseffect-nx 0.
+- Il profilo è **di GTA IV sulla console**: la sessione U33 P (≈12 minuti: la strada di riferimento, poi a piedi e in
+  auto nel quartiere), `pgo/banjo_pgo_1.stream` 8,6 MB scritto il 26/11 alle 20:45, più recente della NRO P (25/11
+  23:08); `ultimate/tools/pgo_merge.py ... --gen-build out/console-runs/u33pgo-base/theft4-ultimate.elf`: **562 file
+  .gcda, uno per ciascuno dei 562 oggetti strumentati**, `runs = 1`, `sum_max = 1.924.893.440`.
+- Le stesse sorgenti della P: `ultimate/app/generated` controllato contro `ultimate-manifests/gen-u33.json` file per
+  file (1.217 file: diverso solo `codegen.times.json`). Le sole sorgenti cambiate dopo la P sono i tre preset U34
+  (`gta4_debug_options.*`, `bench_plan.h`, `katamari_keys.cpp`): codice freddo, che perde il suo profilo
+  (`-Wno-coverage-mismatch`) senza effetto sul frame.
+- Il codice che la sessione non ha eseguito (missioni, altre isole) è compilato **come senza profilo**
+  (`-fprofile-partial-training`): nessuna regressione per le parti non viste.
+- Rischio: stesso codice, disposizione diversa; un crash indicherebbe un difetto latente, non della PGO. Reversibile:
+  la NRO A (U33) resta sulla SD; nessuna chiave da cambiare.
+- **Stima [stima]:** da 0 a −10 % di CPU su tutti i thread, quindi da 0 a −10 % di ms/frame (il frame segue la
+  somma). Non basta da sola per i 20 fps (−28 %): è il passo più grande disponibile senza toccare il comportamento.
+  Criterio per il default: −3 % contro la media dei due A, p95/p99 non peggiori, audio 100 %, nessun crash.
+
+Build [PC]: `tools\ultimate\build_switch.bat pgo` (`BANJO_PGO=use`, LTO, `app/out/switch-pgo`, commit `af12ce2`):
+**Non finita.** Configurazione con il profilo (`-- banjo: PGO use (.../pgo-inplace)`), nessun avviso di profilo non corrispondente nel log; la compilazione è arrivata al passo 1.057 di 1.113 (le sorgenti del renderer, prima del link LTO) ed è stata fermata dal sistema per memoria insufficiente del PC (16 GB; Claude Code chiude i processi in background sotto pressione). Il compilatore interrotto ha lasciato `masseffect_native_targets.cpp.obj` FAILED: non è un errore del codice. La ripresa (`tools\ultimate\build_switch.bat pgo` con `THEFT4_BUILD_LABEL=u34pgo` e `THEFT4_NRO_NAME="Theft4-NX U34 - PGO"`) riparte dai 1.056 oggetti già compilati: restano ~56 compilazioni e il link LTO (~1 h). Log: `out/u34/build-pgo.log`.
+
+### 19.5 Le prove CPU dentro un avvio (U34mixR, U34fpcr3) e perché nessuna funzione nativa nuova [implementato; PC: test]
+
+Tre preset live nuovi, una variabile ciascuno contro U25audio (`gta4_debug_options.cpp`, `bench_plan.h`):
+- **U34mixR** = mixer solo sul core 3 (`t4_core_mixer = 2`) e RAGE Audio sui core 0-2 (`t4_core_rage_audio = 1`): la
+  MIX della U33 senza il suo difetto (§19.2).
+- **U34fpcr3** = `gta4_fpcr_one_mode = 3`: nessun `msr fpcr` nei thread del gioco (oggi solo in quelli audio, A8). Il
+  modo 3 non è esatto per i denormali scalari (diventano zero): per questo resta una prova A/B e non un default.
+- **U34cap10** = un limite di 10 fps applicato mentre il gioco gira (`t4_bench_frame_cap`, nuova chiave live letta dal
+  limitatore a ogni frame; 0 = nessuno, il `frame_cap` del toml resta com'è): la prova del flickering (§19.6).
+
+Nessuna funzione nativa nuova in U34, per scelta e con i dati: (a) il ciclo più caldo del mixer (`8216D7E0`, 30 % del
+mixer) è già un ciclo NEON (ELF della B, 0x2ea3350-0x2ea33c4: quattro vettori a iterazione, `rev32` + `fmla` +
+`rev32`, 256 campioni a chiamata; i campioni cadono su `ldp`/`stp`: limitato dalla memoria), più un `msr fpcr` che pesa
+il 13 % della funzione (lo toglie U34fpcr3, se regge); (b) le prime funzioni di RAGE Audio (`828A0A38` 618 istruzioni,
+`8289F7A8` 1.002, `828AA448` 830) sono logica di controllo del motore audio, non cicli di calcolo: riscriverle costerebbe
+molto e varrebbe al massimo il 2-3 % del totale; (c) la fisica `8294E390` ha già avuto G4-G5. Con un profilo piatto la
+PGO fa per tutte le funzioni quello che una riscrittura farebbe per una.
+
+### 19.6 Il flickering e la run PGO [analisi; prova U34 FLICKER]
+
+Che cosa distingue la run PGO dalle altre [SW, log e toml]:
+1. **Velocità:** 8-12 fps in strada (`rex_profile.log` di P) contro 14-15.
+2. **Scena:** gioco normale per ~12 minuti (a piedi, in auto, quartiere e strade vicine) contro un marciapiede fermo.
+3. **Orologio del gioco:** in GTA IV un minuto di gioco dura 2 secondi: 12 minuti reali sono ~6 ore di gioco, contro le
+   ~2 ore degli avvii da 4,5 minuti. La run PGO ha visto altre ore (altra luce, altri lampioni accesi o spenti, forse
+   altro meteo).
+4. **Codice:** la NRO P è un'altra disposizione del codice (strumentata, senza LTO) con la CPU piena (350 %).
+
+La run PGO mescola quindi quattro fattori e nessun log dice quale conta. La prova U34 li separa:
+- **FLICKER (NRO B, un avvio):** 45 s normali, 45 s a 10 fps, 45 s normali, 45 s a 10 fps, **nella stessa strada e negli
+  stessi minuti dell'orologio**: cambia solo la durata del frame (e la CPU diventa più libera).
+- **FLICKERP (facoltativa, NRO P ferma nella strada di riferimento):** la disposizione e la lentezza della P nella
+  stessa scena e alla stessa ora degli altri avvii.
+
+| FLICKER (10 fps) | FLICKERP (P ferma) | lettura |
+|---|---|---|
+| meno lampeggio | meno lampeggio | dipende dal tempo del frame: logica del gioco legata al `dt`, o risultati della GPU che arrivano con frame di ritardo |
+| uguale | meno lampeggio | dipende dalla disposizione o dalla strumentazione della P (una corsa tra thread) |
+| uguale | uguale | la differenza della run PGO era la scena o l'ora: si cerca nel gioco (luci, orario, streaming) |
+
+Ipotesi lette nel codice e non ancora dimostrate [codice]:
+- **Query di occlusione.** Renut non esegue i pacchetti della GPU: un `D3DQuery_GetData` senza risposta dice "non
+  pronto" per sempre o legge la memoria rimasta (blur-nx, port 76: le luci di Blur non comparivano;
+  `d3d/hooks/state.cpp`, `AnswerOcclusionQuery`). Per GTA IV **nessun `GetData` è agganciato** (la lista dei hook non ne
+  ha) e la sentinella di XDK 2.0.11164 (`0xFFFFFEED`, `li -275`) non compare nel codice generato di GTA IV (D3D 2.0.6274,
+  più vecchio): non so ancora se GTA IV usi le query D3D (coronas, lampioni) né come la sua versione le scriva. Se le
+  usa, un valore letto dalla memoria rimasta cambia con i tempi: lampioni e insegne che si accendono e si spengono. È
+  la prima ipotesi da verificare nel codice (U35: trovare `CreateQuery` / `Issue` / `GetData` di D3D 2.0.6274).
+- **Logica adattiva del gioco** (il caso Tekken 6): non ho trovato un controllo del tempo del frame che spenga effetti,
+  ma la ricerca completa (chi legge la durata del frame del gioco e decide ombre, luci, coronas) non è fatta. Non lo
+  dichiaro escluso.
+- **Giorno/notte e streaming:** GTA IV accende i lampioni uno a uno attorno al tramonto (non tutti insieme) e le luci
+  "2dfx" sono attaccate ai modelli: compaiono e spariscono con il dettaglio del modello che lo streaming carica e
+  scarica. Le due cose sembrano un lampeggio senza essere un errore del renderer; lo streaming della Switch è lento
+  (`SLOW: read ... 33-238 ms` nei log). Logica giorno/notte non modificata: nessun difetto identificato.
+- Non toccati in U34 (regole): `sasrt_renut_depth_restore` acceso, il clamp 7e3 com'è (FLICKER U33: nessun
+  miglioramento per l'utente), nessuna modifica grafica nella B.
+
+### 19.7 La GPU in strada per shader [SW, PROFILE U33, `renut_gpu_profile = 10`, rapporto delle 21:48]
+
+48,8 ms a frame: **resolve di colore 7,39 ms**, ombre 1280x1280 senza pixel shader 5,80 ms (1.824 draw), poi i passaggi
+a schermo intero: `B3D105989610E354` **4,32 ms** (2 draw che ombreggiano 3,69 M pixel: **due schermi a draw**, il doppio
+degli altri passaggi a schermo intero, che fanno 0,92 M), `7B14CAC2A31D4199` 3,62 ms (1 draw, 945 righe di GLSL),
+`CC0C2F3146CCC96E` 2,88 ms, `E500863CDDB98A9F` 2,95 ms (18 draw additivi), resolve di profondità 1,88 ms, present
+1,25 ms. I passaggi a schermo intero insieme fanno ~15 ms (31 %). `B3D10598` ha un solo fetch: il suo costo è di banda,
+e che ombreggi due schermi per draw è la prima cosa da capire (U35): se metà del lavoro è doppio, sono ~2 ms. Nessuna
+modifica GPU in U34: a 69 ms non cambierebbe il frame (§19.3) e serve prima capire il raddoppio.
+
+### 19.8 Test [PC e codice]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i tre preset U34, `config_check` 0 avvisi). `config_check` sui cinque
+  toml U34: PASS; `diff --from 1ed646e`: **una chiave nuova** (`t4_bench_frame_cap = 0`), **0 default effettivi
+  cambiati**; `sasrt_renut_depth_restore` acceso.
+- Albero generato = generazione U33 (manifest `gen-u33.json`, 1.217 file, diverso solo `codegen.times.json`).
+- Profilo PGO: 562 oggetti su 562, un solo stream, della build P.
+- La chiave `t4_bench_frame_cap` e i preset agiscono sulla console; sul PC non ho fatto una run (l'eseguibile PC va
+  rigenerato prima, §18.8): la verifica è la sessione U34, che li stampa nelle opzioni di ogni segmento.
+
+### 19.9 Pacchetto e protocollo U34
+
+Non assemblato: manca la NRO B (§19.4). Pronti: `tools/ultimate/run_packages/u34/` (`make_tomls.py`, i cinque toml in `out/u34/variants` controllati da `config_check`; `assemble_u34.py`, che rifiuta di partire senza `out/console-runs/u34pgo-base` con `BANJO_PGO=use`; `LEGGIMI-U34.template.txt`). Dopo la build: `package_switch.py --build ultimate/app/out/switch-pgo --out out/console-runs/u34pgo-base --manifest docs/switch-port/ultimate-manifests/switch-u34pgo.json`, poi `assemble_u34.py`. Sessione prevista (~40 minuti, una sola volta): A (U33), B (U34 PGO), A, B, U25audio x 2 ciascuno; poi CPU (B: U25audio, U34mixR, U34fpcr3, U25audio); poi FLICKER (B: U25audio, U34cap10, U25audio, U34cap10); facoltativa FLICKERP (NRO P della U33 ferma nella strada).

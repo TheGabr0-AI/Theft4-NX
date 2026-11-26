@@ -537,3 +537,13 @@ Il registro cumulativo con la regola permanente (non scartare un guadagno piccol
 | Profilo per funzione | `ApplyPresetLive` (campionatore come il toml) | **corretto** | U32 PROFILE senza campioni | PROFILE U33: anche profilo GPU per shader e attese del main |
 | Leve GPU della base (tiled cache, cap dei registri, texture drop, lazy depth) | `sasrt_gpu_*` | **non applicate** | altri port: più lente, sbagliate o neutre | la GPU (49 ms) non decide il frame (69 ms) |
 | Clamp 7e3 anche sulle luci additive | `gta4_renut_clamp_7e3_skip_additive` | **in prova** (FLICKER U33) | — | una sola modifica grafica |
+
+## 21. U34 (2026-11-26): U33 letta, il frame limitato dalla somma della CPU, la PGO
+
+| leva | dove | stato | misura | nota |
+|---|---|---|---|---|
+| PGO + LTO | `build_switch.bat pgo`, `ultimate/pgo-inplace` (profilo U33 P, 562 oggetti) | **in prova** (U34 A/B/A/B contro la U33) | — | l'intervento sostanziale della U34; stima 0 … −10 % su tutta la CPU (doc 22 §19.4) |
+| Mixer solo sul core 3 | `t4_core_mixer = 2` (`U33mix3`) | **candidato** | SW U33 MIX: −4,1 % ms/frame, p95 −6,1 %, ma RAGE Audio −5,7 punti, audio 99,61 % | il guadagno è in parte lavoro non fatto (doc 22 §19.2) |
+| Mixer sul core 3 + RAGE Audio sui core 0-2 | preset `U34mixR` | **in prova** (U34 CPU, dentro un avvio) | — | −15 punti netti sui core 0-2 [stima] |
+| FPCR modo 3 ovunque | preset `U34fpcr3` | **in prova** (U34 CPU) | `msr fpcr` = 2,2 % dei campioni U33 | non esatto per i denormali: solo A/B |
+| Limite di fps live | `t4_bench_frame_cap`, preset `U34cap10` | **strumento** (U34 FLICKER) | — | separa la durata del frame da scena, ora e codice |

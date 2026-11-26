@@ -4787,3 +4787,14 @@ cache, register cap, texture drop tracking) or neutral (lazy depth resolve), and
 for U33's PROFILE (per-pixel-shader profile with pixel and Zcull counters, a resolve trace, the main thread's wait
 census). The function sampler of U32's PROFILE never sampled: the bench preset set `switch_profile_stacks` back to its
 default at every segment; fixed in `ApplyPresetLive`.
+
+**U34 (2026-11-26, doc 22 §19).** U33 on the console: B +3.6 % ms a frame against the two A, with 10.5 % more draws in
+its launch (scene noise; the same code was −0.2 % in U32). The MIX test moved the mixer for real (`mask 0x8 preferred
+3`): core 3 only −4.1 % ms a frame, p95 −6.1 %, but RAGE Audio lost 5.7 points of a core under it and the audio dipped
+to 99.61 %. The function sampler worked: 357 % of 400 busy in the street, audio 118 % of a core, Renut render 59 %, the
+game RenderThread 46 %, a flat profile; the frame follows the sum of CPU work, so 20 fps needs about one core of work
+removed. The GPU by pixel shader (48.8 ms): colour resolves 7.4 ms, shadow depth 5.8 ms (1,824 draws), and full-screen
+passes ~15 ms, among them `B3D105989610E354` at 4.3 ms for two draws that shade two screens each. U34: the first
+PGO-optimised NRO of GTA IV (the U33 console session's profile, LTO), against U33 as A; in-launch presets for the mixer
+on core 3 with RAGE Audio on cores 0-2 and for the FPCR one mode everywhere; a live 10 fps cap for the flicker test.
+No renderer change.

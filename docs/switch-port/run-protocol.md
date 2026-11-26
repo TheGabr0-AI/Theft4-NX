@@ -324,3 +324,15 @@ sua chiave (elenco nel README del pacchetto) prima di pensare a una NRO nuova.
 - **Una NRO strumentata (PGO) non si misura.** La sessione PGO serve solo al profilo: normale gioco, la stessa strada
   compresa, chiusura con HOME e 15 s di attesa (il profilo si scrive alla perdita del fuoco). Una sessione per profilo;
   `pgo_merge.py` rifiuta due stream senza `--all` e uno più vecchio della NRO con `--gen-build`.
+
+## U34 (2026-11-26): tre regole nuove
+
+- **La A di un confronto è lo stesso codice senza l'intervento.** Per la PGO la A è la U33 (stesso codice, LTO, nessun
+  profilo), non la U29 Diet: la differenza tra A e B è solo la PGO. Ordine A B A B, così ogni NRO ha due avvii.
+- **Un'osservazione visiva fatta in un'altra scena non è un confronto.** La run PGO della U33 aveva meno flickering ma
+  era più lenta, in altre strade e ~6 ore di gioco più avanti (un minuto di gioco = 2 secondi). Una prova del
+  flickering si fa nella strada di riferimento, alla stessa ora dell'orologio del gioco, con una sola cosa che cambia
+  dentro l'avvio (FLICKER: 10 fps a fasce alterne, `t4_bench_frame_cap`).
+- **Un posizionamento dei thread si giudica con i thread che sposta.** La MIX U33 ha dato −4 % ma RAGE Audio, che
+  preferisce il core 3, ha perso 5,7 punti sotto il mixer: il guadagno era in parte lavoro non fatto. Si guardano
+  `cpu_rage_audio`, `audio_pct` e `over100` del segmento, non solo `ft_mean_ms`.
