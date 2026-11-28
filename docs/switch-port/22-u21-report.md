@@ -2576,3 +2576,139 @@ lampione.
 - `run_all` dopo la build: **PASS 11/11**. `config_check` dei toml U34: PASS (§19.8).
 - File finale verificato sul disco: byte, SHA-256, NACP, opzioni CMake, simboli e stringhe dell'ELF (sopra).
 - Nessun guadagno dichiarato: nessuna misura PC conta per la Switch; la sessione U34 (LEGGIMI) è la verifica.
+
+## 21. U35 (2026-11-28): U34 letta (la PGO −13,3 %), la GPU come muro dei 20 fps, il ripristino della depth ridotto, un toml per l'A/B/A
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**. Registro: doc 23 (righe T6, A10, G6, R14-R17, D3).
+Script di questa lettura: `out/u35/u34_tables.py`.
+
+### 21.1 La sessione U34 [SW, `out/console-runs/u34`, CSV del benchmark]
+
+Avvii A (U33), B (U34 PGO), A, B (U25audio × 2 ciascuno), poi CPU, FLICKER, FLICKERP; nessun crash, audio 100 % in
+ogni segmento U25audio.
+
+| | A (U33) | B (U34 PGO) | B − A |
+|---|---:|---:|---:|
+| ms/frame (media dei 4 segmenti) | 70,46 | **61,11** | **−13,3 %** (14,2 → 16,4 fps) |
+| p95 | 76,92 | 67,88 | −11,8 % |
+| p99 | 81,05 | 71,40 | −11,9 % |
+| GPU ms | 49,4 | 49,0 | uguale |
+| render ms (thread del renderer) | 37,2 | 25,2 | −32 % |
+| renderer dell'host (% di un core) | 52,5 | 41,0 | −22 % |
+| core 0/1/2/3 | 95/91/91/83 | 94/88/89/80 | |
+
+- **La PGO è il guadagno più grande dalla U29** (alta confidenza: otto segmenti, i due B e i due A coerenti tra loro). Il
+  renderer dell'host è il thread che guadagna di più (`FastDrawLocked` 30 → 90 KB inlineato, §20.2).
+- **CPU (B):** `U34mixR` 58,55 ms contro 62,61 della media dei due U25audio dell'avvio (**−6,5 %**, p95 −9,2 %, p99
+  −9,8 %), core 3 al 96,7 %, RAGE Audio 26,5 % (37,0), audio 99,99 %, nessun frame > 100 ms. `U34fpcr3` +0,05 % con un
+  frame di 108 ms: nessun guadagno (A10 → N). Cautela: i due U25audio dello stesso avvio differiscono dell'8,5 % (60,0 e
+  65,2 ms); il −6,5 % è una misura di un segmento.
+- **FLICKER (B):** a 10 fps la GPU scende da 49,1 a 44,4 ms a frame: ~4,7 ms del tempo GPU misurato sono attesa o
+  contesa con la CPU, non lavoro. Il tempo GPU "vero" in strada è ~44 ms.
+- **Le insegne spente "verso 3:05" (nota dell'utente):** nella FLICKER il limite a 10 fps parte a 3:20 (piano
+  U25audio 2:30-3:20, U34cap10 3:20-4:10): a 3:05 il gioco andava a velocità normale. Il limite non è la causa; restano
+  l'orologio del gioco (1 minuto di gioco = 2 s: a 3:05 dall'avvio sono passate ~1,5 ore di gioco dal caricamento) e lo
+  streaming dei modelli (le luci 2dfx sono dei modelli). Nessuna modifica: serve l'ora del gioco nel log (U36).
+
+### 21.2 Dove sta il limite dopo la PGO [SW U34 + stima]
+
+- Frame 61 ms, GPU ~44-49 ms: **il frame è ancora della CPU** (core 0-2 all'88-94 %), ma con −20 % di CPU il frame
+  arriverebbe a ~49 ms e lì si ferma la GPU: **~20 fps è il tetto finché la GPU fa 44-49 ms**. 24 fps (41,7 ms) chiedono
+  sia ~−32 % di CPU sia ≥ −8 ms di GPU; 30 fps (33,3 ms) chiedono di dimezzare entrambe.
+- La GPU (profilo U33, 48,4 ms): resolve di colore 6,4 ms, ombre 1280x1280 6,1 ms (2.197 draw senza pixel shader:
+  ~2,8 µs a draw), resolve di depth 4,2 ms, l'etichetta `B3D10598` 4,3 ms, poi i passaggi a schermo intero.
+- La CPU del renderer dell'host: 41 % di un core per ~3.200 draw = **~7,8 µs a draw**, ma profilo piatto e già lavorato
+  in profondità (pacchetti dell'host, memo delle geometrie, NEON del confronto dello stato, push delle costanti per
+  gruppo cambiato): nessuna funzione sola vale più del 2 % del totale. Il layout del codice è già raccolto (le funzioni
+  calde nei primi ~6 MB del testo; lo "span di 42 MB" del §20.2 era dato da `memmove`/`mutexUnlock` della libc a 53 MB).
+- Verificato e scartato per la U35 (già fatto nella base o senza margine): VS solo posizione per le ombre (passo `vsout`,
+  costante 905, già attivo), allocazioni del decoder XMA (dentro FFmpeg; la cache dei frame serve il 94 %), riordino
+  delle funzioni calde (già raccolte dal linker script), modo FPCR unico (A10 N).
+
+### 21.3 `B3D105989610E354`: il "doppio" spiegato, e dove va il lavoro del ripristino [codice + log U34]
+
+`gpu_profile.cpp` attribuisce il tempo di un'etichetta fino al marcatore seguente: l'etichetta della copia delle parole
+contiene la copia (un draw, 0,92 M pixel) **e** il ripristino EDRAM della depth che il draw seguente fa partire (un
+passaggio a schermo intero, 0,92 M pixel; il passaggio a depth 0 non ha pixel shader). Due copie e due ripristini a frame:
+3,69 M pixel. Nessun calcolo doppio nello shader (R14).
+
+Il log della U34 (`EDRAM depth restore`): ~1,75 ripristini a frame (2.000 ogni ~70 s), **tutti nella depth 1280x1280
+della base EDRAM 0** (la superficie delle ombre, che condivide base e pitch con il colore 1280x720 della scena dove la
+copia scrive). Ogni ripristino: clear dello stencil, un passaggio che scrive la depth dallo shader (toglie la compressione
+della depth) e il passaggio a depth 0.
+
+### 21.4 Gli interventi U35 [implementato; PC: test; Switch: compilato]
+
+| ID | chiave (live) | dove | che cosa | esatto? |
+|---|---|---|---|---|
+| T6 | `t4_core_mixer = 2`, `t4_core_rage_audio = 1` | layout | il layout di `U34mixR` nel preset per giocare | sì (posizione) |
+| R15 | `t4_restore_clear_skip` | `render/draw.cpp` `ClearTargetsLocked` | un clear di sola depth e stencil prende il target senza il ripristino e lo disegna solo se non copre tutto il target; se lo copre, il colore è segnato come già ripristinato | sì |
+| R16 | `t4_restore_elide` | `RestoreDepthFromColorLocked`, `NoteGta4DepthWordsCopy`, `EnsureDepthWordsLocked` | quando le parole della copia vengono da una resolve della depth **di questo stesso target**, invariato da allora (generazione, scritture, estensione dalla (0,0)), il passaggio della depth è tolto: lo stencil come prima (0 fuori, 0xFF dentro con un clear, 0x80 dove la depth è 0 con il passaggio a depth 0) | quasi: il target tiene la sua depth, più fine dei 20e4 delle parole |
+| R17 | `t4_color_handover_off` | `banjo_renut_tuning.cpp` `ColorHandOverOn` | hand-over di colore spento mentre il gioco gira (U34: ~1.900 a 10 s, tutti disegnati dopo) | sì (percorso della base) |
+| D3 | `t4_preset_u35`, `t4_bench_plan_u35`, `t4_bench_scene_u35` | `t4_bench.cpp` | la NRO U35 legge le sue righe, la U34 le ignora: un toml solo per A/B/A | — |
+
+Preset: `U35base` = U25audio (il comportamento della NRO U34), `U35safe` = layout `U34mixR` + R15, `U35aggr` = U35safe
++ R16, `U35nohand` = U35safe + R17. Tutte le chiavi nuove sono spente di default nel codice (`config_check diff --from
+ad9ecb8`: 6 chiavi aggiunte, **0 default effettivi cambiati**).
+
+Perché R16 è l'esperimento aggressivo: tocca il percorso che decide l'illuminazione (lo stencil del ripristino è quello
+che il passaggio ambientale e le luci testano, U13) e salta un lavoro che il gioco chiede esplicitamente. La condizione
+è stretta (stessa superficie, nessuna scrittura dalla resolve, estensione coperta) e il contatore nel log dice quante
+volte vale; se non vale mai, la fascia `U35aggr` è uguale a `U35safe` e lo si legge nel log, non a vista. Limite noto:
+un pixel con depth > 0 ma parola 0 (oltre il limite dei 20e4, il cielo lontanissimo) prende 0xFF invece di 0x80.
+
+PGO e modifiche: il profilo di GCC (`-fprofile-use`, `--param=profile-func-internal-id` 0) cerca ogni funzione per
+nome, non per riga: le righe aggiunte non tolgono il profilo alle altre; lo perdono solo le funzioni il cui grafo cambia
+(`ClearTargetsLocked`, `RestoreDepthFromColorLocked`, `NoteGta4DepthWordsCopy`, `EnsureDepthWordsLocked`,
+`ColorHandOverOn`, `OnGameFrame`: nessuna è tra le calde). `GatherTargetsWords` non è stata toccata apposta.
+
+### 21.5 Stime [stima, nessuna misura]
+
+| intervento | GPU | CPU | ms/frame atteso |
+|---|---:|---:|---:|
+| T6 (misurato in U34) | — | core 0-2 −15 punti | −6,5 % (misura di un segmento) |
+| R15 | 0 … −2 ms (se i clear delle ombre coprono il target) | trascurabile | 0 finché il frame è della CPU |
+| R16 | 0 … −2 ms (se la provenienza vale) | trascurabile | 0 finché il frame è della CPU |
+| R17 | 0 … −1 ms (meno copie a metà passaggio, meno barriere) | qualche decimo di ms | 0 … −1 % |
+
+Onestamente: R15-R17 tolgono lavoro alla GPU, che oggi **non** è sul percorso critico (61 contro ~44-49 ms); il loro
+guadagno si vedrà nel `gpu_ms` del CSV subito, negli fps solo quando la CPU scenderà sotto la GPU. La U35 può
+ragionevolmente portare 16,4 → ~17,5 fps (T6) con la GPU ~1-3 ms più leggera; non i 24 fps.
+
+### 21.6 Test e build [PC, Switch toolchain]
+
+- `run_all`: **PASS 11/11** dopo ogni commit (`test_bench_plan` con i quattro preset U35). `config_check check` sui tre
+  toml U35: PASS (0 errori, 0 avvisi); `config_check diff --from ad9ecb8`: 6 chiavi aggiunte, 0 default effettivi cambiati.
+- Build `tools\ultimate\build_switch.bat pgo` (`THEFT4_BUILD_LABEL=u35`, `THEFT4_NRO_NAME="Theft4-NX U35 - PGO"`,
+  `THEFT4_SWITCH_JOBS=1`, `THEFT4_VS_ROOT=D:\Microsoft Visual Studio`, `THEFT4_PYTHON=D:\Python\python.exe`; commit
+  `db3156a`): incrementale, 23 passi, **22 compilati senza errori** (tra cui `render/draw.cpp`, `surfaces.cpp`,
+  `banjo_renut_tuning.cpp`, `t4_bench.cpp`, `gta4_debug_options.cpp`). Il passo 23 (il link LTO, ~1 h) è stato fermato
+  da Claude Code per memoria del PC insufficiente, come in U34 (§19.4): **nessuna NRO U35 ancora**. La ripresa riparte
+  dal link: `out\u35\build-pgo.log`.
+- Dopo il link: `package_switch.py --build ultimate/app/out/switch-pgo --out out/console-runs/u35pgo-base --manifest
+  docs/switch-port/ultimate-manifests/switch-u35pgo.json`, poi `tools/ultimate/run_packages/u35/assemble_u35.py`
+  (controlla nomi NACP diversi, LTO e PGO in entrambe, scrive `LEGGIMI-U35.txt` con byte e SHA-256).
+
+### 21.7 La prova U35 (pacchetto pronto tranne la NRO)
+
+Un solo `gta4.toml` (COPY_TO_SD) per tre avvii, ~25 minuti, clock standard, portatile:
+1. **A** (U34 PGO, `f25f3cd3…`): U25audio, U34mixR, U25audio (2:30-5:00).
+2. **B** (U35): U35base, U35safe, U35aggr, U35safe, U35base (2:30-6:40); guardare la luce tra 4:10 e 5:00.
+3. **A** di nuovo.
+Facoltativo EXTRA (B): U35safe, U35nohand × 2. Da leggere: ms/frame, p95/p99, `gpu_ms` per segmento (R15-R17 devono
+abbassare il `gpu_ms` di `U35safe`/`U35aggr`), CPU per thread e core, `audio_pct`, e nel `renut_*.log` le righe
+`[renut] U35 EDRAM depth restores` / `t4_restore_elide` (quante volte valgono R15 e R16). Criteri: R15 e T6 nel
+default del codice con `gpu_ms` non peggiore, audio ≥ 99,9 %, p95 non peggiore; R16 solo se il contatore è > 0, il
+`gpu_ms` scende e la luce è uguale a vista.
+
+### 21.8 Stato
+
+| intervento | analizzato | implementato | testato PC | compilato Switch | sulla Switch | misurato |
+|---|---|---|---|---|---|---|
+| PGO (G6) | sì | U34 | — | sì | sì | **−13,3 %** |
+| layout mixR (T6) | sì | U34 (preset) | `test_bench_plan` | sì | sì | **−6,5 %** (un segmento) |
+| R15 restore skip | sì | sì | `run_all` | sì (link da fare) | no | no |
+| R16 restore elide | sì | sì | `run_all` | sì (link da fare) | no | no |
+| R17 hand-over off | sì | sì | `run_all` | sì (link da fare) | no | no |
+| D3 toml A/B/A | sì | sì | `config_check` | sì (link da fare) | no | — |
+| XMA, FPCR, layout codice, VS solo posizione | sì | no (già fatto o senza margine, §21.2) | — | — | — | — |
