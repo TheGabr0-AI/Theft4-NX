@@ -1978,9 +1978,14 @@ template <int kTarget>
   return key && g_ab_off.load(std::memory_order_relaxed) != kTarget;
 }
 }  // namespace
+// theft4-nx (U35, preset U35nohand): live, so one launch measures it. The U34 log in the street: every colour resolve
+// left in a target's image (~1,900 in 10 s) was drawn after all, most for a draw writing the target (a copy moved into
+// the middle of a pass, with its barriers), none saved.
+REXCVAR_DEFINE_BOOL(t4_color_handover_off, false, "Theft4/U35",
+                    "Colour resolves always drawn at the resolve (banjo_deko3d_color_handover off while the game runs)");
 bool ColorHandOverOn() {
   static const bool on = REXCVAR_GET(banjo_deko3d_color_handover);
-  return KeyOn<73>(on);
+  return KeyOn<73>(on) && !REXCVAR_GET(t4_color_handover_off);
 }
 // blur-nx (2026-11-10, port 76; its key 211): ResolvedAlias's EXPAND / FLOAT pairs (render/textures.cpp).
 bool ExpandAliasOn() {

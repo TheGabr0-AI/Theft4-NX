@@ -13081,6 +13081,12 @@ void SasrtNoteExport(uint64_t sig, uint64_t moved_sig, const MemExportStream *ex
 // test always passing, no blend skip, no output trim, gamma or colour exponent bias on the target, no alpha to coverage,
 // and the scissor over the whole surface (the copy draws a whole-screen rectangle).
 constexpr uint64_t kGta4DepthWordsCopyPs = 0xB3D105989610E354ull;
+// theft4-nx (U35, t4_restore_elide): the depth resolve destination whose words the current draw sampled
+// (EnsureDepthWordsLocked), and that draw's frame and g_trace_draws (reset each frame; also at each target change with
+// the resolve trace on, a diagnostic mode where a stale match is possible).
+HostTexture *g_t4_words_dest = nullptr;
+uint32_t g_t4_words_dest_draw = 0;
+uint64_t g_t4_words_dest_frame = ~uint64_t(0);
 void NoteGta4DepthWordsCopy(const Targets &targets, const ShaderRecord *ps, const PipelineKey &key, u32 alpha_test_func,
                             const plume::RenderRect &scissor) {
   if (!ps || ps->hash != kGta4DepthWordsCopyPs || targets.color_count != 1 || key.color_count != 1)
@@ -13090,8 +13096,22 @@ void NoteGta4DepthWordsCopy(const Targets &targets, const ShaderRecord *ps, cons
                      scissor.bottom >= int32_t(c->scale.Size(c->height));
   if ((key.color_mask & 0xF) == 0xF && key.blend_control[0] == 0x00010001u && alpha_test_func == 7 && !key.blend_skip &&
       (key.output_trim & 0xF) == 0 && ((key.reserved >> 4) & 1u) == 0 && ((key.reserved >> 8) & 0x3Fu) == 0 &&
-      !key.alpha_to_coverage && whole && c->format == plume::RenderFormat::R8G8B8A8_UNORM)
+      !key.alpha_to_coverage && whole && c->format == plume::RenderFormat::R8G8B8A8_UNORM) {
     c->gta4_words_copy_seq = c->write_seq;
+    // U35: the words are a depth resolve's, texel for pixel, when this draw sampled a destination of the colour target's
+    // size and scale holding its last resolve's words, resolved from (0,0) into (0,0).
+    const HostTexture *d = g_t4_words_dest_draw == g_trace_draws && g_t4_words_dest_frame == TextureFrameLocked()
+                               ? g_t4_words_dest
+                               : nullptr;
+    g_t4_words_dest = nullptr;
+    const bool known = d && d->words_current && d->last_source_generation && d->width == c->width &&
+                       d->height == c->height && d->scale == c->scale && d->last_src[0] == 0 && d->last_src[1] == 0 &&
+                       d->last_dest_x == 0 && d->last_dest_y == 0;
+    c->t4_words_src_generation = known ? d->last_source_generation : 0;
+    c->t4_words_src_writes = known ? d->last_source_writes : 0;
+    c->t4_words_src_w = known ? d->last_src[2] : 0;
+    c->t4_words_src_h = known ? d->last_src[3] : 0;
+  }
 }
 
 // blur-nx (2026-11-17, the Renut audit's #24): DrawStateLocked's keys, read at the render thread's first draw
@@ -15991,6 +16011,22 @@ REXCVAR_DEFINE_BOOL(gta4_renut_depth_restore_stencil_fast, true, "GTA4/Renut",
                     "With gta4_renut_depth_restore_stencil: when the restore's colour words are GTA IV's depth-words copy "
                     "(PS B3D105989610E354 over the whole surface, nothing changing its output), the stencil in two passes "
                     "(0xFF with the depth, 0x80 where the depth is 0) instead of one a bit; off: always one a bit");
+// theft4-nx (U35, docs/switch-port/22 section 21). Live (read at each restore and clear; presets U35safe / U35aggr).
+// The console's U34 log: ~1.75 EDRAM depth restores a frame, all into the 1280x1280 depth at EDRAM base 0 (the shadow
+// map's, which the scene's 1280x720 colour at base 0 shares), each a whole-screen pass writing the depth from the shader.
+// t4_restore_clear_skip (exact): a clear writing every pixel of the depth target's depth and stencil does not restore it
+// first (the restore's pixels are all overwritten); the colour is marked as restored from.
+REXCVAR_DEFINE_BOOL(t4_restore_clear_skip, false, "Theft4/U35",
+                    "EDRAM depth restore left out before a clear of the whole depth and stencil (exact)");
+// t4_restore_elide (aggressive, A/B): the restore's depth pass left out when its colour words are GTA IV's depth-words
+// copy of a depth resolve of this very target, unchanged since (generation and writes as the resolve read them) over
+// the restored area: the depth it would write is the depth the target holds (bar the words' 20e4 rounding: the target
+// keeps its own, finer, depth). The stencil as the fast form writes it (0 outside the area, 0xFF in it, 0x80 where the
+// depth is 0), with clears and the depth-0 pass.
+REXCVAR_DEFINE_BOOL(t4_restore_elide, false, "Theft4/U35",
+                    "EDRAM depth restore of GTA IV's depth-words copy: the depth pass left out when the target holds "
+                    "that depth already (the stencil still written); A/B");
+uint64_t g_t4_restore_clear_skips = 0, g_t4_restore_elided = 0, g_t4_restore_drawn = 0;
 
 // theft4-nx (U16, gta4_renut_depth_restore_stencil_fast): the restore's second pass in its fast form, per depth format:
 // present_vs's triangle at z 0, no pixel shader, the depth test EQUAL (no depth writes), the stencil 0x80 (REPLACE, write
@@ -16133,6 +16169,45 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   const uint32_t h = depth->scale.Size(std::min(depth->height, color->height));
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f));
   cmd->setScissors(plume::RenderRect(0, 0, int32_t(w), int32_t(h)));
+  // theft4-nx (U35, t4_restore_elide): see the key. The area in guest pixels is min(depth, colour), the resolve's from (0,0).
+  if (fast && REXCVAR_GET(t4_restore_elide) && color->t4_words_src_generation == depth->generation &&
+      color->t4_words_src_writes == depth->writes &&
+      color->t4_words_src_w >= int32_t(std::min(depth->width, color->width)) &&
+      color->t4_words_src_h >= int32_t(std::min(depth->height, color->height))) {
+    const plume::RenderRect area(0, 0, int32_t(w), int32_t(h));
+    if (w < depth->scale.Size(depth->width) || h < depth->scale.Size(depth->height))
+      cmd->clearDepthStencil(false, true, 0.0f, 0, nullptr, 0);  // the stencil 0 outside the area, as the restore's clear
+    cmd->clearDepthStencil(false, true, 0.0f, 0xFF, &area, 1);   // the depth pass's 0xFF
+#if defined(PLUME_DEKO3D)
+    if (IsDeko3D())
+      banjo::renut_gpu::record::InvalidateZcull(cmd);  // the stencil changed under Zcull's stencil part
+#endif
+    cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+    cmd->setPipeline(zero_pipeline);
+    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+    cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+    UtilityPush push{};
+    push.scale[0] = push.scale[1] = depth->scale.Factor();
+    push.texture_index = slot;
+    push.sampler_index = kPointClampSamplerSlot;
+    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    cmd->drawInstanced(3, 1, 0, 0);  // 0x80 where the depth is 0
+    if (++g_t4_restore_elided % 1000 == 1)
+      RGPU_INFO("[renut] t4_restore_elide: {} EDRAM depth restores without their depth pass, {} drawn, {} left out "
+                "before a whole clear (t4_restore_clear_skip)", g_t4_restore_elided, g_t4_restore_drawn,
+                g_t4_restore_clear_skips);
+    ++depth->writes;
+    depth->write_seq = ++g_surface_write_seq;
+    g_bound.framebuffer = nullptr;
+    g_bound.pipeline = nullptr;
+    g_bound.layout = false;
+    g_bound.viewport_set = false;
+    return true;
+  }
+  if (++g_t4_restore_drawn % 1000 == 1)
+    RGPU_INFO("[renut] U35 EDRAM depth restores: {} drawn, {} without their depth pass (t4_restore_elide), {} left out "
+              "before a whole clear (t4_restore_clear_skip)", g_t4_restore_drawn, g_t4_restore_elided,
+              g_t4_restore_clear_skips);
   {  // sasrt-nx (2026-11-09, sasrt_gpu_depth_restore_whole_clear, item 50; port 52): depth with the stencil when every
      // pixel's depth is drawn (a stencil-only clear keeps the depth, so it cannot be a fast clear)
     const bool whole = sasrt::gpu_round::On(sasrt::gpu_round::kRestoreClear) && w >= depth->scale.Size(depth->width) &&
@@ -16557,8 +16632,28 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
   SyncBound(s);
   if (!target_words)  // blur-nx (2026-11-13, #55): was a null device state
     return;
+  // theft4-nx (U35, t4_restore_clear_skip): a depth-only clear of depth and stencil gathers its target without the EDRAM
+  // restore (restored_from_seq held at the top meanwhile), which is drawn below unless the clear covers the whole target.
+  HostSurface *held_depth = nullptr;
+  uint64_t held_restored = 0;
+  if ((flags & 0x3Fu) == 0x30u && !target_words[0] && REXCVAR_GET(t4_restore_clear_skip) &&
+      banjo::renut_gpu::DepthRestoreOn()) {
+    held_depth = GetHostSurfaceLocked(target_words[4]);
+    if (held_depth && held_depth->depth) {
+      held_restored = held_depth->restored_from_seq;
+      held_depth->restored_from_seq = ~uint64_t(0);
+    } else {
+      held_depth = nullptr;
+    }
+  }
   Targets targets;
-  if (!GatherTargetsWords(target_words, targets))
+  const bool gathered = GatherTargetsWords(target_words, targets);
+  HostSurface *restore_from = nullptr;
+  if (held_depth) {
+    held_depth->restored_from_seq = held_restored;
+    restore_from = targets.depth == held_depth ? DepthRestoreSourceLocked(held_depth) : nullptr;
+  }
+  if (!gathered)
     return;
   if (DrawLogFrameLocked(TextureFrameLocked())) {  // culdcept-nx (2026-11-19): the draw log's window takes clears too
     const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
@@ -16589,6 +16684,15 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
     r.y2 = std::min(r.y2, vy2);
   }
   const plume::RenderRect clear_rect = ClampRect(&r, targets.width, targets.height);
+  if (restore_from) {  // theft4-nx (U35, t4_restore_clear_skip): as GatherTargetsWords would have, unless all overwritten
+    if (clear_rect.left <= 0 && clear_rect.top <= 0 && clear_rect.right >= int32_t(held_depth->width) &&
+        clear_rect.bottom >= int32_t(held_depth->height)) {
+      held_depth->restored_from_seq = restore_from->write_seq;
+      ++g_t4_restore_clear_skips;
+    } else {
+      RestoreDepthFromColorLocked(held_depth, restore_from);
+    }
+  }
   if (clear_rect.right <= clear_rect.left || clear_rect.bottom <= clear_rect.top)
     return;
   ClearTargets(targets, flags, clear_rect, color, depth, stencil);
@@ -16663,6 +16767,9 @@ std::string DepthWordsCensusReport() {
 }
 
 void EnsureDepthWordsLocked(HostTexture &dest) {
+  g_t4_words_dest = &dest;  // theft4-nx (U35, t4_restore_elide): NoteGta4DepthWordsCopy's provenance
+  g_t4_words_dest_draw = g_trace_draws;
+  g_t4_words_dest_frame = TextureFrameLocked();
   DepthResolveReadLocked(dest, 2);  // vivapinata-nx (2026-11-12, vivapinata_depth_resolve_skip_unread)
   DepthWordsCensusRead(dest);  // renut-ultimate (2026-11-13, sasrt-nx's R1)
   if (!banjo::renut_gpu::DepthWordsLazyOn())

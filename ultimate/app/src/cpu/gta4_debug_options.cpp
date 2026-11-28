@@ -24,7 +24,8 @@ const char* PresetName(int preset) {
                                        "AudioNX",  "CPUaudio+NX", "FPCRaudio", "FPCRall", "U22audio",
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
                                        "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
-                                       "U34mixR",   "U34fpcr3", "U34cap10"};
+                                       "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
+                                       "U35nohand"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -200,6 +201,24 @@ std::vector<Option> Make() {
   o.push_back({"sasrt_deko3d_diag_barriers", "Diagnostics and profiling", "Barrier census", OffOn(), 0, true,
                "Counts why each deko3d barrier is made (street: ~1,800 fragment barriers a frame), in the 10 s report.",
                {nullptr, nullptr, nullptr, "true", "true"}});
+  // U35: live (render/draw.cpp reads them at each EDRAM depth restore and clear, banjo_renut_tuning.cpp at each colour
+  // resolve); off by default (the U34 renderer); only the U35 presets set them.
+  o.push_back(Header("Renderer"));
+  o.push_back({"t4_restore_clear_skip", "Renderer", "Depth restore before a whole clear", {{"Drawn", "false"}, {"Left out", "true"}},
+               0, false,
+               "An EDRAM depth restore (a whole-screen pass) left out when the clear that asked for it overwrites all of "
+               "the target's depth and stencil. Exact.",
+               {}});
+  o.push_back({"t4_restore_elide", "Renderer", "Depth restore of the depth-words copy",
+               {{"Depth pass", "false"}, {"Stencil only", "true"}}, 0, false,
+               "GTA IV's depth-words copy restored into the depth it came from, unchanged since: the depth pass left out, "
+               "the stencil written as before (the target keeps its own depth, finer than the words' 20e4). Experiment.",
+               {}});
+  o.push_back({"t4_color_handover_off", "Renderer", "Colour resolve hand-over", {{"On", "false"}, {"Off", "true"}}, 0,
+               false,
+               "Off: every colour resolve drawn when the game asks for it (on: left in the target's image, drawn later "
+               "when the target is written: in the street every one of them).",
+               {}});
   // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
   for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
   // U23: FPCRaudio / FPCRall = CPU+audio's layout with their own gta4_fpcr_one_mode.
@@ -254,6 +273,16 @@ std::vector<Option> Make() {
     if (key == "t4_core_rage_audio") x.preset[kU34MixR] = "1";
     if (key == "gta4_fpcr_one_mode") x.preset[kU34Fpcr3] = "3";
     if (key == "t4_bench_frame_cap") x.preset[kU34Cap10] = "10";
+  }
+  // U35 (gta4_debug_options.h): U35base = U25audio (the U34 PGO NRO's behaviour); U35safe = U34mixR's layout and the
+  // exact restore skip; U35aggr = U35safe and the restore elision; U35nohand = U35safe and the colour hand-over off.
+  for (Option& x : o) {
+    x.preset[kU35Base] = x.preset[kU25Audio];
+    x.preset[kU35Safe] = x.preset[kU35Aggr] = x.preset[kU35NoHand] = x.preset[kU34MixR];
+    const std::string_view key = x.key;
+    if (key == "t4_restore_clear_skip") x.preset[kU35Safe] = x.preset[kU35Aggr] = x.preset[kU35NoHand] = "true";
+    if (key == "t4_restore_elide") x.preset[kU35Aggr] = "true";
+    if (key == "t4_color_handover_off") x.preset[kU35NoHand] = "true";
   }
   return o;
 }

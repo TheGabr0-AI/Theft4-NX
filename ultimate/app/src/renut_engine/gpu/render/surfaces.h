@@ -68,6 +68,10 @@ struct HostSurface {
   // (render/draw.cpp NoteGta4DepthWordsCopy); 0 otherwise. Equal to write_seq: every texel's low byte is 0xFF where its
   // depth bytes are not all 0, 0x80 where they are.
   uint64_t gta4_words_copy_seq = 0;
+  // theft4-nx (U35, t4_restore_elide): with gta4_words_copy_seq, where that copy's words came from: the depth surface
+  // (generation, writes) its depth resolve read, and the resolve's extent from (0,0) in guest pixels; 0 when unknown.
+  uint64_t t4_words_src_generation = 0, t4_words_src_writes = 0;
+  int32_t t4_words_src_w = 0, t4_words_src_h = 0;
   // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54): a depth target's colour targets over its EDRAM base and
   // pitch that could be its restore's source, as of the target table's epoch 'sasrt_candidates_epoch' (0: not found yet).
   std::vector<HostSurface *> sasrt_restore_candidates;

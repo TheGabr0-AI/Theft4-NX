@@ -19,8 +19,12 @@ namespace theft4::debug {
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
-  kU34MixR, kU34Fpcr3, kU34Cap10, kPresetCount
+  kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kPresetCount
 };
+// U35 (docs/switch-port/22 section 21): U35base = U25audio (the U34 PGO NRO's behaviour, the in-launch reference);
+// U35safe = U34mixR's thread layout (U34 CPU: -6.5 % ms/frame, audio 99.99 %) and t4_restore_clear_skip (exact);
+// U35aggr = U35safe and t4_restore_elide (the depth-words copy's restore without its depth pass, an experiment);
+// U35nohand = U35safe and t4_color_handover_off (every colour hand-over was drawn after all in U34's street).
 // U34 (docs/switch-port/22 section 19): U34mixR = U25audio with the mixer on core 3 alone AND the RAGE audio engine
 // on cores 0-2 (U33 MIX: with the mixer alone on core 3 RAGE Audio, which prefers core 3, lost 6 points of a core and
 // the audio 0.4 %); U34fpcr3 = U25audio with gta4_fpcr_one_mode 3 (no msr fpcr in any game thread: 2.2 % of all the
