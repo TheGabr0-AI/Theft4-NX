@@ -320,7 +320,7 @@ REXCVAR_DEFINE_DOUBLE(banjo_renut_smaa_threshold, 0.1, "Banjo/Enhancements",
                       "banjo_renut_smaa's luma edge threshold (SMAA's presets: 0.15 low, 0.1 medium and high, 0.05 "
                       "ultra): lower finds more edges (and softens more texture detail)");
 // theft4-nx (U36): GTA IV's final composite, CC0C2F3146CCC96E (tone mapping with the 1x1 luminance and the bloom taps,
-// one draw a frame before the HUD: docs/switch-port/20 section 2.17, doc 22 section 22). Before U36 the list was N&B's
+// one draw a frame before the HUD: docs/switch-port/20 section 2.18, doc 22 section 22). Before U36 the list was N&B's
 // alone and the 10 s line said "SMAA ... 0 frames" in every GTA IV log. SMAA itself is switched by the presets
 // (banjo_renut_smaa is read at each frame: the U36 presets turn it off but in U36smaa).
 REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "CC0C2F3146CCC96E", "Banjo/Enhancements",
