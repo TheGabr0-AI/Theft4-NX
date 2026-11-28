@@ -1,0 +1,79 @@
+Theft4-NX U35 - prova sulla console (3 avvii obbligatori, circa 25 minuti; 1 facoltativo). Nessun menu.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 21 (U35); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+Cosa misura (un solo gta4.toml per tutti e tre gli avvii: ogni NRO legge le sue righe, non devi copiare niente in mezzo):
+ 1. A (U34 PGO, la baseline): normale, poi il mixer sul core 3 con RAGE Audio sui core 0-2 (U34mixR), poi normale.
+ 2. B (U35): dentro lo stesso avvio il gioco cambia da solo cinque volte:
+      U35base  = come la U34 (il riferimento dentro l'avvio)
+      U35safe  = layout dei thread di U34mixR + il ripristino della depth saltato prima di un clear completo (esatto)
+      U35aggr  = U35safe + l'esperimento aggressivo: il ripristino della depth della copia di GTA IV senza il suo
+                 passaggio a schermo intero (resta solo lo stencil). GUARDA l'illuminazione in questa fascia.
+      U35safe, U35base di nuovo (la deriva dell'avvio si annulla).
+ 3. A di nuovo: A/B/A, stessa strada, stessi minuti.
+Facoltativo: EXTRA (NRO B): il "colour hand-over" spento contro U35safe.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u35
+NRO A:  theft4-ultimate-u34-pgo.nro   nome "Theft4-NX U34 - PGO"    versione 0.7.0-u34pgo  (la stessa della U34)
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u35-pgo.nro   nome "Theft4-NX U35 - PGO"    versione 0.7.0-u35
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+Impostazioni della prova (gta4.toml di COPY_TO_SD): 720p, frame_cap Off, msaa 1, risoluzione dinamica spenta, benchmark
+automatico da 150 s a segmenti di 45 s, campionatore delle funzioni spento.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Modalita' PORTATILE, come U31-U34.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U34-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U33 (theft4-ultimate-u33.nro) e la U33 PGO strumentata
+    (theft4-ultimate-u33-pgo.nro): in U35 non servono. LASCIA  theft4-ultimate-u34-pgo.nro .
+ 3. Copia TUTTO il contenuto di  ...\u35\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+    La NRO A e' la stessa della U34: se la copia chiede di sovrascriverla va bene.
+ 4. Il forwarder "Theft4-NX U34 - PGO" va bene per A. Crea un forwarder nuovo:
+      B: deve chiamarsi "Theft4-NX U35 - PGO"   (Title ID diverso da quelli di prima)
+
+Durante le prove NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+Stessa strada e stessa inquadratura di U24-U34, telecamera ferma.
+
+===================================================================================================================
+AVVIO 1: NRO A ("Theft4-NX U34 - PGO"), circa 5 minuti
+===================================================================================================================
+ 1. Avvia, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella strada entro 2:30.
+ 2. Da 2:30 a 5:00 fermo:  2:30-3:20 normale | 3:20-4:10 mixer sul core 3 | 4:10-5:00 normale.
+ 3. A 5:10 chiudi (HOME, X).
+
+===================================================================================================================
+AVVIO 2: NRO B ("Theft4-NX U35 - PGO"), circa 7 minuti
+===================================================================================================================
+ 1. Avvia, cronometro, strada entro 2:30.
+ 2. Da 2:30 a 6:40 fermo. Il gioco cambia da solo:
+      2:30-3:20 U35base | 3:20-4:10 U35safe | 4:10-5:00 U35aggr | 5:00-5:50 U35safe | 5:50-6:40 U35base
+    GUARDA soprattutto tra 4:10 e 5:00 (U35aggr): luci della strada, ombre, cielo, bordi degli oggetti contro il cielo,
+    lampioni e insegne. Se qualcosa cambia rispetto a prima e torna normale a 5:00, annota il minuto e cosa vedi.
+    ASCOLTA l'audio da 3:20 in poi (crepitii, buchi, suoni ripetuti?).
+ 3. A 6:50 chiudi (HOME, X).
+
+===================================================================================================================
+AVVIO 3: NRO A di nuovo ("Theft4-NX U34 - PGO"), come l'avvio 1
+===================================================================================================================
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+ Se B non parte o si chiude: annota il minuto, poi gli avvii 1 e 3 restano validi.
+
+===================================================================================================================
+FACOLTATIVO: EXTRA (NRO B, circa 6 minuti)
+===================================================================================================================
+ Copia  ...\u35\EXTRA\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml , avvia "Theft4-NX U35 - PGO", strada
+ entro 2:30, fermo fino a 5:50:  2:30-3:20 U35safe | 3:20-4:10 hand-over spento | 4:10-5:00 U35safe |
+ 5:00-5:50 hand-over spento. A 6:00 chiudi. Guarda se cambia qualcosa nelle fasce con l'hand-over spento.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u35\ .
+ - Per giocare: copia  ...\u35\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Con B parte gia' in
+   U35safe; A resta la U34.
+ - Scrivimi le note: fps percepiti per fascia, audio, crash, e soprattutto cosa cambia a vista tra 4:10 e 5:00 nell'avvio 2.
