@@ -1,0 +1,83 @@
+Theft4-NX U36 - prova sulla console (3 avvii obbligatori, circa 20 minuti; 1 facoltativo). Nessun menu.
+Documentazione: docs/switch-port/22-u21-report.md, sezione 22 (U36); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+NOVITA': i segmenti partono a 2:00 (non piu' a 2:30). Devi essere nella strada entro 2:00.
+
+Un solo gta4.toml per gli avvii 1-3 (ogni NRO legge le sue righe, non copiare niente in mezzo):
+ A (U34 PGO, la baseline):  U25audio | U34mixR (mixer sul core 3) | U25audio
+ B (U36):                   U36base | U36 | U36smaa | U36 | U36base
+      U36base = come la U34 (il riferimento dentro l'avvio)
+      U36     = il preset principale: mixer sul core 3 con RAGE Audio sui core 0-2, colour hand-over spento,
+                resolve di un target appena pulito fatta come clear. In piu', sempre attivi nella NRO B (non
+                cambiano dentro l'avvio): dati e bss su blocchi da 2 MB, audio che ritenta i buffer rifiutati.
+      U36smaa = U36 + SMAA sull'immagine 3D, prima dell'HUD (bordi piu' morbidi). GUARDA i bordi in questa fascia.
+Facoltativo MSAA (NRO B): MSAA 2x del gioco (msaa_level 2) per misurarne il costo contro U36.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u36
+NRO A:  theft4-ultimate-u34-pgo.nro   nome "Theft4-NX U34 - PGO"    versione 0.7.0-u34pgo  (la stessa della U34)
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u36-pgo.nro   nome "Theft4-NX U36 - PGO"    versione 0.7.0-u36
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+Impostazioni della prova (gta4.toml di COPY_TO_SD): 720p, frame_cap Off, msaa 1, risoluzione dinamica spenta, benchmark
+automatico da 120 s a segmenti di 45 s (5 s di assestamento prima di ciascuno), campionatore delle funzioni spento.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Modalita' PORTATILE, come U31-U35.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U35-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U35 (theft4-ultimate-u35-pgo.nro). LASCIA
+    theft4-ultimate-u34-pgo.nro .
+ 3. Copia TUTTO il contenuto di  ...\u36\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+    La NRO A e' la stessa della U34: se la copia chiede di sovrascriverla va bene.
+ 4. Il forwarder "Theft4-NX U34 - PGO" va bene per A. Crea un forwarder nuovo:
+      B: deve chiamarsi "Theft4-NX U36 - PGO"   (Title ID diverso da quelli di prima)
+
+Durante le prove NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+Stessa strada e stessa inquadratura di U24-U35, telecamera ferma.
+
+===================================================================================================================
+AVVIO 1: NRO A ("Theft4-NX U34 - PGO"), circa 5 minuti
+===================================================================================================================
+ 1. Avvia, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella strada entro 2:00.
+ 2. Da 2:00 a 4:30 fermo:  2:00-2:50 normale | 2:50-3:40 mixer sul core 3 | 3:40-4:30 normale.
+ 3. A 4:40 chiudi (HOME, X).
+
+===================================================================================================================
+AVVIO 2: NRO B ("Theft4-NX U36 - PGO"), circa 6 minuti e mezzo
+===================================================================================================================
+ 1. Avvia, cronometro, strada entro 2:00.
+ 2. Da 2:00 a 6:10 fermo. Il gioco cambia da solo:
+      2:00-2:50 U36base | 2:50-3:40 U36 | 3:40-4:30 U36smaa | 4:30-5:20 U36 | 5:20-6:10 U36base
+    GUARDA tra 3:40 e 4:30 (SMAA): i bordi sono piu' lisci? l'HUD (minimappa, testo) resta nitido? sfocature strane?
+    In ogni fascia annota anche il rumore dell'immagine, le insegne e i vetri (molto, poco, niente).
+    ASCOLTA l'audio (crepitii, buchi?).
+ 3. A 6:20 chiudi (HOME, X).
+
+===================================================================================================================
+AVVIO 3: NRO A di nuovo ("Theft4-NX U34 - PGO"), come l'avvio 1
+===================================================================================================================
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+ Se B non parte o si chiude subito all'avvio: annota cosa vedi. In quel caso aggiungi la riga
+      ssasr_code_blocks_data = false
+ al gta4.toml della SD (spegne solo i dati su blocchi da 2 MB) e riprova B una volta.
+
+===================================================================================================================
+FACOLTATIVO: MSAA (NRO B, circa 4 minuti)
+===================================================================================================================
+ Copia  ...\u36\MSAA\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml , avvia "Theft4-NX U36 - PGO", strada
+ entro 2:00, fermo fino a 3:40 (2:00-2:50 e 2:50-3:40: U36 con MSAA 2x). A 3:50 chiudi. Guarda i bordi e se compaiono
+ difetti nuovi (MSAA 2x non e' stato provato sulla console con questo renderer).
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log  in  ...\u36\ .
+ - Per giocare: copia  ...\u36\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Con B parte in U36
+   (senza SMAA); per SMAA cambia la riga  t4_preset_u35 = "U36"  in  t4_preset_u35 = "U36smaa"  (il preset
+   decide al primo frame: una riga banjo_renut_smaa nel toml verrebbe sovrascritta).
+ - Scrivimi le note: fps percepiti per fascia, audio, crash, SMAA (3:40-4:30), rumore/insegne/vetri per fascia.

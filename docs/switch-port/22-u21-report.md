@@ -2721,3 +2721,133 @@ default del codice con `gpu_ms` non peggiore, audio ≥ 99,9 %, p95 non peggiore
 | R17 hand-over off | sì | sì | `run_all` | sì (NRO U35) | no | no |
 | D3 toml A/B/A | sì | sì | `config_check` | sì (NRO U35) | no | — |
 | XMA, FPCR, layout codice, VS solo posizione | sì | no (già fatto o senza margine, §21.2) | — | — | — | — |
+
+## 22. U36 (2026-11-28): U35 letta (il mixer sul core 3 confermato quattro volte, R15/R16 mai attivi), la base sincronizzata dove serve, SMAA sul composite di GTA IV
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**. Script della lettura: `out/u36/tables.py`.
+
+### 22.1 La sessione U35 [SW, `out/console-runs/u35`, CSV e `renut_*.log` letti]
+
+Avvii A (U34 PGO: U25audio, U34mixR, U25audio), B (U35: U35base, U35safe, U35aggr, U35safe, U35base), A di nuovo, poi
+EXTRA (B: U35safe, U35nohand, U35safe). Nessun crash; audio 100 % tranne U34mixR del terzo avvio (99,98 %) e U35nohand
+(99,94 %).
+
+| avvio | segmento | ms/frame | p50 | p95 | p99 | max | GPU ms | core 3 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A1 | U25audio | 59,61 | 59,65 | 65,53 | 69,41 | 71,77 | 49,84 | 78,9 |
+| A1 | U34mixR | 58,57 | 58,54 | 63,41 | 65,17 | 67,98 | 50,10 | 96,9 |
+| A1 | U25audio | 61,76 | 61,75 | 68,40 | 71,49 | 77,15 | 49,91 | 79,2 |
+| B | U35base | 59,29 | 58,95 | 66,40 | 72,16 | 78,13 | 48,79 | 82,3 |
+| B | U35safe | 57,37 | 57,15 | 62,32 | 64,29 | 65,80 | 48,49 | 95,5 |
+| B | U35aggr | 58,79 | 58,80 | 63,61 | 65,72 | 68,34 | 48,53 | 95,9 |
+| B | U35safe | 59,37 | 59,35 | 63,70 | 66,15 | 68,73 | 48,42 | 94,9 |
+| B | U35base | 60,57 | 60,51 | 66,87 | 70,50 | 72,89 | 48,52 | 79,0 |
+| A3 | U25audio | 59,18 | 58,99 | 65,64 | 68,39 | 71,85 | 49,30 | 79,8 |
+| A3 | U34mixR | 56,69 | 56,45 | 61,49 | 63,98 | 65,80 | 49,23 | 96,2 |
+| EXTRA | U35safe | 59,09 | 59,13 | 63,45 | 65,72 | 72,19 | 49,31 | 95,3 |
+| EXTRA | U35nohand | 59,79 | 59,23 | 63,79 | 65,47 | **486,53** | **47,90** | 97,0 |
+| EXTRA | U35safe | 59,50 | 59,37 | 63,53 | 66,64 | 119,26 | 49,16 | 96,9 |
+
+- **Il mixer sul core 3 (layout `U34mixR`) migliora la distribuzione in ogni avvio in cui c'è** (U34 CPU, A1, A3, B):
+  media −6,5 / −3,5 / −4,2 / −2,6 %, **p95 −9,2 / −5,3 / −6,3 / −5,4 %, p99 −9,8 / −7,5 / −6,4 / −8,6 %** contro i
+  segmenti di riferimento dello stesso avvio. È l'impressione di "più stabile" dell'utente, misurata: il guadagno sulla
+  coda (p95/p99) è più grande e più ripetibile di quello sulla media. Confidenza alta (4 avvii) → **PV**, nel preset
+  principale U36.
+- **R15 (`t4_restore_clear_skip`) e R16 (`t4_restore_elide`) non sono mai scattati**: il log di B conta 13.001 ripristini
+  (~2 a frame), "0 without their depth pass, 0 left out before a whole clear". La differenza U35safe − U35base è tutta
+  del layout. GPU 48,5 contro 48,7 ms: nel rumore. → **N** (codice tenuto spento; U36 stampa la provenienza della copia
+  nei ripristini per capire perché R16 non vale).
+- **R17 (colour hand-over spento): GPU −1,3 ms** (47,90 contro 49,24 della media dei due U35safe dello stesso avvio),
+  frame +0,8 % (la CPU decide ancora il frame), un blocco di 486 ms tra 4 e 14 s dopo il cambio (cinque richieste audio
+  senza dati: si è fermato tutto il sistema; non attribuibile alla chiave, che agisce solo sulle resolve). Confidenza
+  bassa (un segmento) → **CAND**, nel preset U36 per una seconda misura.
+- La NRO U35 (U35base) contro la U34 (U25audio) nella stessa sessione: 59,93 contro 60,18 ms: le funzioni modificate
+  (profilo PGO perso per loro) non hanno costato nulla di misurabile.
+- **Le luci e il rumore:** in nessun log c'è l'ora del gioco; le insegne che si spengono e il rumore che "si attenua e
+  torna" non si possono legare ai segmenti con questi dati. Non dichiaro una causa. Fatto verificato utile: SMAA girava
+  su **0 frame** (vedi §22.3), quindi nessuna parte del rumore viene da SMAA.
+
+### 22.2 La base di Chansey: cosa c'è dopo il port 254 e cosa entra in U36 [codice, base `origin/main` b724b9f6]
+
+Il nostro ultimo allineamento è il port 254 (U30, `83b7e242`; `tools/ultimate/BASE_COMMIT` dice `3e6ae026`, più
+vecchio: i port 236-254 sono entrati a mano). Dopo: 32 commit, port 255-393. `ult_port_sync.py --range` prende solo i
+commit "Port N:"; con l'elenco completo (24 commit con codice, `out/u36/ports.json`) la prova a secco dà 229 file
+puliti, 214 nuovi, ~100 blocchi in conflitto in ~50 file e 17 file nella forma di GTA IV (gli hook dell'XDK 2.0.6274).
+**Trappola trovata:** il commit 264 (katamari-nx 1.0.2) cambia `pgo-inplace/*.gcda`: una sincronizzazione cieca avrebbe
+fuso il profilo PGO di Katamari nel nostro. Esclusi sempre.
+
+| port | che cosa | console di chi | decisione U36 |
+|---|---|---|---|
+| 373 + 387 | dati e bss dell'NRO su blocchi da 2 MB (on) | ssasr-nx −0,35 ms a frame | **integrato** (file della base identico al nostro; il nome del toml adattato a `gta4.toml`) |
+| 378 (resolve come clear) | resolve di un target intatto dal clear completo = clear della destinazione | ssasr-nx A/B 302 (esatto) | **integrato** come chiave live, nel preset U36 |
+| 283 | i buffer che audout rifiuta riaggiunti invece che persi | blur-nx (crash all'avvio) | **integrato** (merge a tre vie pulito); nei nostri log 0 rifiuti: solo robustezza |
+| 255, 257, 272 | risoluzione dinamica per modo | — | escluso: GTA IV a 720p fissi |
+| 256 | thread di compilazione sul core 2 | sasrt-nx | escluso: i nostri compile sono già sul core 2 (`t4_core_uam = 2`) |
+| 259, 264-267, 278 | file compressi (ZXC, HEVC, Opus), indice VFS, DLC, filmati WMV3 | — | escluso: formati di media che GTA IV non usa (264 tocca anche `pgo-inplace`) |
+| 260, 312-318, 377 | giri del render thread (PagesClean, WholeGeometryTry, push delle costanti, delta) | sasrt-nx, deadpool-nx | **rimandati**: cambiano le funzioni più calde del renderer, che la PGO ha ottimizzato (`FastDrawLocked` +22 % di CPU guadagnata con la PGO); vanno presi insieme a un nuovo profilo PGO (U37) |
+| 375 | host50: i setter del device in forma ospite | ssasr-nx +3,7 % fps | **rimandato**: dipende dagli hook e dal layout del device di GTA IV (file nella nostra forma), lavoro a mano |
+| 376 | submit worker | ssasr-nx −0,9 ms | escluso: sposta lavoro su un altro core (regola 4: i nostri core sono pieni) |
+| 379 | membri per riferimento nelle copie | ssasr-nx −0,6 ms | rimandato: rigenera il codice del gioco, cioè tutto il profilo PGO da rifare |
+| 270-271, 282 | memoria (break sotto il lock di malloc, riserva CPU, pin GPU ritentati) | sasrt-nx, blur-nx | rimandati: conflitti in `surfaces.cpp`, `plume_deko3d.cpp`, `blur_small_alloc.cpp`; nessun crash di questo tipo nei nostri log |
+| 268, 275, 280, 285 | tiling predicato (gemelli di tile) | Katamari, banjo | escluso: GTA IV disegna già una volta i frame a tile (hook EndTiling nostri) |
+| 284-311 (asura), 334-369 (dmc, pokersmash), 319-333 | correzioni di altri giochi, tutte spente di default o di formati/salvataggi | — | da rivedere una per una in U37 con il nuovo profilo; nessuna con una misura GPU/CPU su un gioco come GTA IV |
+| 370-371, 380-386, 388-393 | strumenti, censimenti, prompt, guardia del layout | — | escluso per ora (nessun effetto a runtime o spento) |
+
+Onestamente: la U36 **non** è una sincronizzazione completa con la base. Lo è per le tre voci con una misura o una
+correzione chiara e un costo di integrazione piccolo. Il resto richiede un ciclo con un nuovo profilo PGO (U37: build
+`pgogen` → sessione di gioco di ~10 minuti → build `pgo`), perché tocca proprio le funzioni dove la PGO ha dato il −13 %.
+
+### 22.3 SMAA e MSAA [codice + log]
+
+- `banjo_renut_smaa` era **true** ma `banjo_renut_smaa_after_ps` era il composite di N&B (`981A6A58F2ABFA42`): in ogni
+  log GTA IV "SMAA (banjo_renut_smaa ...): 0 frames". GTA IV giocava senza anti-aliasing.
+- Il composite finale di GTA IV è `CC0C2F3146CCC96E` (doc 20 §2.18: tone mapping con la luminanza 1x1 e le prese del
+  bloom, un draw a frame, prima dell'HUD). U36: `banjo_renut_smaa_after_ps = "CC0C2F3146CCC96E"`, `banjo_renut_smaa`
+  **false** di default (nessun cambio d'immagine senza il preset). SMAA gira subito dopo quel draw (`draw.cpp`, il
+  percorso completo; `smaa.cpp` `SmaaRunLocked`: una volta a frame, sul target del composite se RGBA8/BGRA8/RGBA16F),
+  **prima dell'HUD**; la riga dei 10 s dirà quanti frame. `banjo_renut_smaa` è letta a ogni frame: il preset `U36smaa` la
+  accende dentro l'avvio, così il `gpu_ms` di SMAA si misura contro U36 nello stesso avvio.
+- Effetto collaterale verificato nel codice: il composite in lista passa sul percorso completo (un draw a frame) e
+  segna `g_composite_seen` (la scala dell'UI: a 720p fissi in portatile non cambia nulla; agganciato non verificato).
+- MSAA: GTA IV chiede MSAA (G-buffer 2x in tre tile, viste 4x: log "resolve of a 640x360 4x view"); `msaa_level = 1`
+  lo toglie. `msaa_level` è letto all'avvio: la prova MSAA 2x è un avvio a sé (facoltativo), con un avviso nel LEGGIMI
+  (mai provato con questo renderer sulla console).
+
+### 22.4 Gli interventi U36 [implementato; PC: test; Switch: build]
+
+| ID | dove | prima | dopo | chiave |
+|---|---|---|---|---|
+| T6 | layout (preset) | mixer sui core 0-2, RAGE preferisce il core 3 | mixer solo sul core 3, RAGE sui core 0-2 | preset U36 |
+| R17 | `banjo_renut_tuning.cpp` `ColorHandOverOn` | resolve lasciate nell'immagine e disegnate dopo | disegnate alla resolve | `t4_color_handover_off` (U36) |
+| U1 | `sdk/src/ui/switch_code_blocks.cpp` `Apply` | testo e dati in sola lettura su blocchi da 2 MB | anche .data/.bss (35 MB di copia nello heap) | `ssasr_code_blocks_data` (true; `= false` nel toml) |
+| U2 | `render/draw.cpp` `DrawResolveCopy` → `SsasrResolveAsClearLocked` | ogni resolve di colore una copia | resolve di un target intatto dal clear a 0/1 = clear | `ssasr_resolve_cleared_as_clear` (U36) |
+| U3 | `sdk/src/audio/switch/switch_audio_system.cpp` `FillAndAppend`, `RetryUnappended` | buffer rifiutato perso per sempre | riaggiunto ogni 5 ms | sempre |
+| S1 | `banjo_renut_tuning.cpp` | SMAA su 0 frame | SMAA dopo `CC0C2F3146CCC96E` quando acceso | preset U36smaa |
+| D4 | `RestoreDepthFromColorLocked` | log dei primi 8 ripristini | anche 1 su 2000, con la provenienza della copia | — |
+
+Esclusi dalla U36 per i dati: R15 e R16 (0 attivazioni), FPCR modo 3 (A10, nessun guadagno).
+
+### 22.5 Stime [stima]
+
+T6 è misurato (−2,6 … −6,5 % media, −5 … −9 % p95); R17 −1,3 ms di GPU (un segmento); U1 −0,35 ms in ssasr-nx (un altro
+gioco); U2 e SMAA non misurati. Con la CPU ancora a ~57-59 ms e la GPU a ~48 ms, la U36 può dare ~17-17,5 fps e una coda
+più stretta; **non 24 fps**. Il lavoro grosso che resta è nel renderer caldo (U37, con nuovo profilo PGO) e nella GPU
+(ripristini ~2 a frame, resolve, ombre).
+
+### 22.6 Test, build, pacchetto [PC, Switch toolchain]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con U36base / U36 / U36smaa). `config_check diff --from 805c13c`: 2 default
+  effettivi cambiati (`banjo_renut_smaa` true → false, `banjo_renut_smaa_after_ps` → `CC0C2F3146CCC96E`, rivisti, snapshot
+  aggiornato), 3 chiavi aggiunte. `config_check check` sui tre toml U36: PASS.
+- Build `build_switch.bat pgo` incrementale (15 passi, `THEFT4_BUILD_LABEL=u36`), link LTO finito, `exit 0`, nessun
+  avviso di profilo non corrispondente. Stamp `843fa169834c+u36`.
+- **NRO B** [verificata sul file]: `theft4-ultimate-u36-pgo.nro`, 71.465.157 byte, SHA-256
+  `30b9304c356f630b91192ac622d2f7bb8c440fa0c7ba17c11df266403970b807` (uguale a `renut.nro` della build), NACP
+  "Theft4-NX U36 - PGO" / `0.7.0-u36`, LTO + PGO use. L'ELF contiene lo stamp, `ssasr_code_blocks_data`,
+  `ssasr_resolve_cleared_as_clear`, `CC0C2F3146CCC96E`, `U36smaa`, le righe "and data" / "data left" del codice dei blocchi
+  e il nome `gta4.toml` nel percorso del toml. Manifest `ultimate-manifests/switch-u36pgo.json`.
+- Pacchetto `out/console-runs/u36` (`tools/ultimate/run_packages/u36`): A = U34 PGO (`f25f3cd3…`), B = U36; COPY_TO_SD
+  (A: U25audio, U34mixR, U25audio; B: U36base, U36, U36smaa, U36, U36base; da 120 s), MSAA (B, `msaa_level = 2`, U36
+  × 2), GIOCARE (A U25audio, B U36), `LEGGIMI-U36.txt` con byte e SHA-256.
+- **Non verificato sulla console:** tutto il §22.4 tranne T6. Primo rischio: l'avvio con i dati su blocchi da 2 MB (il
+  LEGGIMI dice come spegnerli con `ssasr_code_blocks_data = false`).
