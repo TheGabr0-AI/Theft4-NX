@@ -300,7 +300,10 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_null_ps, false, "Banjo/Diagnostics",
 // final composite pixel shader is in banjo_renut_smaa_after_ps (N&B's by default): a game that has not set its own runs
 // SMAA on no frame (the 10 s "SMAA ... frames" line says 0), and while SMAA is on the colour hand-over is off unless
 // sasrt_gpu_handover_with_smaa is on.
-REXCVAR_DEFINE_BOOL(banjo_renut_smaa, true, "Banjo/Enhancements",
+// theft4-nx (U36): off by default here. With GTA IV's composite now in banjo_renut_smaa_after_ps the base's true would
+// turn SMAA on in every launch; until U36 it ran on no GTA IV frame, so false keeps that picture (preset U36smaa or the
+// toml's banjo_renut_smaa = true turns it on, live).
+REXCVAR_DEFINE_BOOL(banjo_renut_smaa, false, "Banjo/Enhancements",
                     "SMAA 1x (2026-10-21, the user's request; Jimenez et al.'s SMAA, MIT: app/thirdparty/smaa): "
                     "anti-aliasing of the game's 3D image right after its final composite (a draw with one of the pixel "
                     "shaders of banjo_renut_smaa_after_ps), before the HUD is drawn over it, so the HUD and its text stay "
@@ -316,10 +319,14 @@ REXCVAR_DEFINE_INT32(banjo_renut_smaa_quality, 1, "Banjo/Enhancements",
 REXCVAR_DEFINE_DOUBLE(banjo_renut_smaa_threshold, 0.1, "Banjo/Enhancements",
                       "banjo_renut_smaa's luma edge threshold (SMAA's presets: 0.15 low, 0.1 medium and high, 0.05 "
                       "ultra): lower finds more edges (and softens more texture detail)");
-REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enhancements",
+// theft4-nx (U36): GTA IV's final composite, CC0C2F3146CCC96E (tone mapping with the 1x1 luminance and the bloom taps,
+// one draw a frame before the HUD: docs/switch-port/20 section 2.17, doc 22 section 22). Before U36 the list was N&B's
+// alone and the 10 s line said "SMAA ... 0 frames" in every GTA IV log. SMAA itself is switched by the presets
+// (banjo_renut_smaa is read at each frame: the U36 presets turn it off but in U36smaa).
+REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "CC0C2F3146CCC96E", "Banjo/Enhancements",
                       "banjo_renut_smaa: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
-                      "final composite; SMAA runs on its target right after it, once a frame. N&B: 981A6A58F2ABFA42, "
-                      "the bloom and depth-of-field composite before the HUD (emulator trace of 2026-10-21)");
+                      "final composite; SMAA runs on its target right after it, once a frame. GTA IV: CC0C2F3146CCC96E "
+                      "(the base's: N&B's 981A6A58F2ABFA42, the bloom and depth-of-field composite before the HUD)");
 // banjo-nx (2026-10-21, internal resolution, the user's request; sa2-nx and Peggle 2 switch resolution by mode too).
 REXCVAR_DEFINE_INT32(banjo_renut_render_height_handheld, 720, "Banjo/Enhancements",
                      "NOT exact, the user's request (2026-10-21): on deko3d, the height of the 3D image in handheld mode: "

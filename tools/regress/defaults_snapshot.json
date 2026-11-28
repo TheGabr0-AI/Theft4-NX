@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 0901aab",
+ "tree": "WORKTREE of 805c13c",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -2138,12 +2138,12 @@
   },
   "banjo_renut_smaa": {
    "type": "bool",
-   "value": "true",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_renut_smaa_after_ps": {
    "type": "string",
-   "value": "\"981A6A58F2ABFA42\"",
+   "value": "\"CC0C2F3146CCC96E\"",
    "source": "cpp"
   },
   "banjo_renut_smaa_quality": {
@@ -2659,6 +2659,11 @@
   "banjo_xtimer_clamp_past": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "blur_audout_fail_inject": {
+   "type": "int",
+   "value": "0",
    "source": "cpp"
   },
   "blur_guest_cas_relaxed": {
@@ -7011,6 +7016,16 @@
    "value": "true",
    "source": "cpp"
   },
+  "ssasr_code_blocks_data": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_resolve_cleared_as_clear": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "store_shaders": {
    "type": "bool",
    "value": "true",
@@ -7121,7 +7136,17 @@
    "value": "60",
    "source": "cpp"
   },
+  "t4_bench_frame_cap": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
   "t4_bench_plan": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "t4_bench_plan_u35": {
    "type": "string",
    "value": "\"\"",
    "source": "cpp"
@@ -7136,9 +7161,19 @@
    "value": "\"\"",
    "source": "cpp"
   },
+  "t4_bench_scene_u35": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
   "t4_bench_warmup_s": {
    "type": "int",
    "value": "5",
+   "source": "cpp"
+  },
+  "t4_color_handover_off": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "t4_core_anim_workers": {
@@ -7162,6 +7197,11 @@
    "source": "cpp"
   },
   "t4_core_log_writer": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "t4_core_mixer": {
    "type": "int",
    "value": "0",
    "source": "cpp"
@@ -7216,6 +7256,11 @@
    "value": "\"\"",
    "source": "cpp"
   },
+  "t4_preset_u35": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
   "t4_prio_anim_workers": {
    "type": "int",
    "value": "-1",
@@ -7234,6 +7279,16 @@
   "t4_prio_task_workers": {
    "type": "int",
    "value": "-1",
+   "source": "cpp"
+  },
+  "t4_restore_clear_skip": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "t4_restore_elide": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "t4_wait_census": {

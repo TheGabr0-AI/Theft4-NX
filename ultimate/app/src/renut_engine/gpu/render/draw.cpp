@@ -16153,10 +16153,15 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(nullptr, 0, depth);
   {
     static uint32_t logged = 0;
-    if (logged++ < 8)
-      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} gen {} from colour {:08X} {}x{} gen {} ({})",
-                depth->guest_va, depth->width, depth->height, depth->generation, color->guest_va, color->width,
-                color->height, color->generation, pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible");
+    if (logged++ < 8 || logged % 2000 == 0)  // theft4-nx (U36): also one in 2000 (the street's, not only the first frames')
+      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} gen {} writes {} from colour "
+                "{:08X} {}x{} gen {} ({}); the words copy's source: {} (gen {} writes {}, {}x{})",
+                depth->guest_va, depth->width, depth->height, depth->generation, depth->writes, color->guest_va,
+                color->width, color->height, color->generation,
+                pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible",
+                !fast ? "not the words copy" : color->t4_words_src_generation ? "known" : "unknown",
+                color->t4_words_src_generation, color->t4_words_src_writes, color->t4_words_src_w,
+                color->t4_words_src_h);  // theft4-nx (U36): why t4_restore_elide never applied in U35
   }
   depth->restored_from_seq = color->write_seq;
   if (!pipeline || slot == kInvalidDescriptor || !framebuffer)
@@ -16482,9 +16487,59 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
   return true;
 }
 
+// ssasr-nx (2026-11-26, the user's GPU goal; A/B 302; base port 378, origin/main b724b9f6; theft4-nx U36: live, off by
+// default, set by the U36 presets): a colour resolve of a target nothing has written since its last whole clear
+// (clear_known, with the generation and the write count the clear left: draws, clears, SMAA, view syncs and wipes all
+// count) is a clear of the destination's rect with the same colour, not a copy draw that reads the target. Same bits:
+// the target's texels are what that clear wrote (cmd->clearColor with clear_color, ClearTargets), and the destination
+// gets the same clear in the same host format; only colours whose every component is 0 or 1 (exact in any format),
+// single-sampled, no exponent scale, the destination a 2D target of the target's own host format.
+REXCVAR_DEFINE_BOOL(ssasr_resolve_cleared_as_clear, false, "SSASR/GPU",
+                    "Renut's renderer: a colour resolve of a target untouched since its last whole clear (to 0 or 1 in "
+                    "every component) clears the destination's rect instead of copying the target into it (same bits; "
+                    "A/B 302). false: the copy draw. Theft4-NX: live, set by the U36 presets");
+uint64_t g_ssasr_resolves_cleared = 0;
+bool SsasrResolveAsClearLocked(const HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect,
+                               uint32_t host_x, uint32_t host_y, float color_scale) {
+  if (!REXCVAR_GET(ssasr_resolve_cleared_as_clear) || banjo::renut_gpu::g_ab_off_plain == 302 || color_scale != 1.0f)
+    return false;
+  if (!surface->clear_known || surface->clear_generation != surface->generation ||
+      surface->clear_writes != surface->writes || surface->samples != plume::RenderSampleCount::COUNT_1 ||
+      surface->handed || !ResolveCopyPossible(surface, dest))  // the copy's own formats and 2D targets
+    return false;
+  for (const float c : surface->clear_color)
+    if (c != 0.0f && c != 1.0f)
+      return false;
+  auto &s = State();
+  if (!dest->copy_framebuffer) {
+    const plume::RenderTexture *targets[] = {dest->texture.get()};
+    dest->copy_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
+    if (!dest->copy_framebuffer)
+      return false;
+  }
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COLOR_WRITE);
+  cmd->setFramebuffer(dest->copy_framebuffer.get());
+  const plume::RenderRect r(int32_t(host_x), int32_t(host_y), int32_t(host_x) + (rect.right - rect.left),
+                            int32_t(host_y) + (rect.bottom - rect.top));
+  const float *c = surface->clear_color;
+  cmd->clearColor(0, plume::RenderColor(c[0], c[1], c[2], c[3]), &r, 1);
+  if (++g_ssasr_resolves_cleared % 1000 == 1)  // theft4-nx (U36): the count, for the console run
+    RGPU_INFO("[renut] colour resolve of {:08X} ({}x{}, untouched since its clear to ({}, {}, {}, {})) made a clear of "
+              "the destination's {}x{} (ssasr_resolve_cleared_as_clear; {} so far)",
+              surface->guest_va, surface->width, surface->height, c[0], c[1], c[2], c[3], r.right - r.left,
+              r.bottom - r.top, g_ssasr_resolves_cleared);
+  // The draw path binds its own targets again.
+  g_bound.framebuffer = nullptr;
+  return true;
+}
+
 bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
                      uint32_t host_y, bool convert, float color_scale) {
   auto &s = State();
+  // ssasr-nx (2026-11-26, ssasr_resolve_cleared_as_clear, A/B 302)
+  if (!convert && SsasrResolveAsClearLocked(surface, dest, rect, host_x, host_y, color_scale))
+    return true;
   // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): 'convert', a destination kept in another
   // format (ResolveTarget): the texel load gives the source's values, the target's format stores them.
   if (convert ? !(s.resolve_copy_ps && dest->texture && dest->render_target &&

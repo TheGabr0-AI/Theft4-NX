@@ -19,8 +19,11 @@ namespace theft4::debug {
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
-  kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kPresetCount
+  kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa, kPresetCount
 };
+// U36 (docs/switch-port/22 section 22): U36base = U25audio (the U34 PGO NRO's behaviour, the in-launch reference);
+// U36 = U34mixR's thread layout (better p95/p99 in all four U34-U35 launches) + t4_color_handover_off (U35 EXTRA: GPU
+// -1.3 ms) + ssasr_resolve_cleared_as_clear (base port 378, exact); U36smaa = U36 + SMAA after GTA IV's composite.
 // U35 (docs/switch-port/22 section 21): U35base = U25audio (the U34 PGO NRO's behaviour, the in-launch reference);
 // U35safe = U34mixR's thread layout (U34 CPU: -6.5 % ms/frame, audio 99.99 %) and t4_restore_clear_skip (exact);
 // U35aggr = U35safe and t4_restore_elide (the depth-words copy's restore without its depth pass, an experiment);

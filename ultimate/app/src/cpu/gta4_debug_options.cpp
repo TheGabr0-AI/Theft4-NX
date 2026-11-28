@@ -25,7 +25,7 @@ const char* PresetName(int preset) {
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
                                        "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
                                        "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
-                                       "U35nohand"};
+                                       "U35nohand", "U36base", "U36", "U36smaa"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -219,6 +219,16 @@ std::vector<Option> Make() {
                "Off: every colour resolve drawn when the game asks for it (on: left in the target's image, drawn later "
                "when the target is written: in the street every one of them).",
                {}});
+  // U36: live too (render/draw.cpp DrawResolveCopy reads it at each colour resolve; SmaaOn at each composite).
+  o.push_back({"ssasr_resolve_cleared_as_clear", "Renderer", "Resolve of a cleared target", {{"Copy", "false"}, {"Clear", "true"}},
+               0, false,
+               "A colour resolve of a target untouched since its whole clear to 0 or 1 clears the destination instead of "
+               "copying (base port 378, exact).",
+               {}});
+  o.push_back({"banjo_renut_smaa", "Renderer", "SMAA after the final composite", OffOn(), 0, false,
+               "SMAA 1x on the 3D image right after GTA IV's composite (CC0C2F3146CCC96E), before the HUD: smoother edges, "
+               "~3 full-screen passes of GPU.",
+               {}});
   // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
   for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
   // U23: FPCRaudio / FPCRall = CPU+audio's layout with their own gta4_fpcr_one_mode.
@@ -283,6 +293,16 @@ std::vector<Option> Make() {
     if (key == "t4_restore_clear_skip") x.preset[kU35Safe] = x.preset[kU35Aggr] = x.preset[kU35NoHand] = "true";
     if (key == "t4_restore_elide") x.preset[kU35Aggr] = "true";
     if (key == "t4_color_handover_off") x.preset[kU35NoHand] = "true";
+  }
+  // U36 (gta4_debug_options.h): U36base = U25audio (the U34 PGO NRO's behaviour); U36 = U34mixR's layout, the colour
+  // hand-over off and the cleared resolve as a clear; U36smaa = U36 and SMAA.
+  for (Option& x : o) {
+    x.preset[kU36Base] = x.preset[kU25Audio];
+    x.preset[kU36] = x.preset[kU36Smaa] = x.preset[kU34MixR];
+    const std::string_view key = x.key;
+    if (key == "t4_color_handover_off" || key == "ssasr_resolve_cleared_as_clear")
+      x.preset[kU36] = x.preset[kU36Smaa] = "true";
+    if (key == "banjo_renut_smaa") x.preset[kU36Smaa] = "true";
   }
   return o;
 }
