@@ -1774,6 +1774,7 @@ void StatsRenderThreadFrame(double busy_ms) {
   }
   if (apply)
     AbApply(target, half == 1);
+  sasrt::gpu_round::PollT4Live();  // theft4-nx (U37): the presets' live GPU items
 }
 
 void StatsGpuFrame(double ms) {

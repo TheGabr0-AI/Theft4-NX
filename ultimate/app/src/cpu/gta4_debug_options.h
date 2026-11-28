@@ -19,8 +19,13 @@ namespace theft4::debug {
 enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
-  kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa, kPresetCount
+  kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
+  kU37Base, kU37Fast, kU37Risk, kU37Smaa, kPresetCount
 };
+// U37 (docs/switch-port/22 section 23): U37base = U25audio (the U34 PGO NRO's settings, the in-launch reference);
+// U37fast = U34mixR's thread layout (better in five of five launches U34-U36); U37risk = U37fast + t4_gpu_binning
+// (Maxwell's tiled cache) + t4_gpu_lazy_depth + t4_color_handover_off; U37smaa = U37fast + SMAA. Port 260's render-thread
+// items are compiled in and on in every preset of the U37 NRO.
 // U36 (docs/switch-port/22 section 22): U36base = U25audio (the U34 PGO NRO's behaviour, the in-launch reference);
 // U36 = U34mixR's thread layout (better p95/p99 in all four U34-U35 launches) + t4_color_handover_off (U35 EXTRA: GPU
 // -1.3 ms) + ssasr_resolve_cleared_as_clear (base port 378, exact); U36smaa = U36 + SMAA after GTA IV's composite.

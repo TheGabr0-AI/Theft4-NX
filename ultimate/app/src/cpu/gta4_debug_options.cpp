@@ -25,7 +25,7 @@ const char* PresetName(int preset) {
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
                                        "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
                                        "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
-                                       "U35nohand", "U36base", "U36", "U36smaa"};
+                                       "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -229,6 +229,14 @@ std::vector<Option> Make() {
                "SMAA 1x on the 3D image right after GTA IV's composite (CC0C2F3146CCC96E), before the HUD: smoother edges, "
                "~3 full-screen passes of GPU.",
                {}});
+  // U37: live (sasrt_gpu_round.cpp PollT4Live, once a frame on the render thread); off by default, only U37risk sets them.
+  o.push_back({"t4_gpu_binning", "Renderer", "Tiled cache (binning)", OffOn(), 0, false,
+               "Maxwell's tiled caching: each screen tile's primitives together, colour and depth kept on chip (the "
+               "G-buffer and the lights' bandwidth). Same pixels by design; experiment.",
+               {}});
+  o.push_back({"t4_gpu_lazy_depth", "Renderer", "Lazy depth decompression", OffOn(), 0, false,
+               "A compressed depth target decompressed right before a read, not at each unbind. Experiment.",
+               {}});
   // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
   for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
   // U23: FPCRaudio / FPCRall = CPU+audio's layout with their own gta4_fpcr_one_mode.
@@ -303,6 +311,17 @@ std::vector<Option> Make() {
     if (key == "t4_color_handover_off" || key == "ssasr_resolve_cleared_as_clear")
       x.preset[kU36] = x.preset[kU36Smaa] = "true";
     if (key == "banjo_renut_smaa") x.preset[kU36Smaa] = "true";
+  }
+  // U37 (gta4_debug_options.h): U37base = U25audio (the U34 PGO NRO's settings); U37fast = U34mixR's layout, the one
+  // setting U36 confirmed again; U37risk = U37fast with the tiled cache, the lazy depth decompression and the colour
+  // hand-over off; U37smaa = U37fast and SMAA.
+  for (Option& x : o) {
+    x.preset[kU37Base] = x.preset[kU25Audio];
+    x.preset[kU37Fast] = x.preset[kU37Risk] = x.preset[kU37Smaa] = x.preset[kU34MixR];
+    const std::string_view key = x.key;
+    if (key == "t4_gpu_binning" || key == "t4_gpu_lazy_depth" || key == "t4_color_handover_off")
+      x.preset[kU37Risk] = "true";
+    if (key == "banjo_renut_smaa") x.preset[kU37Smaa] = "true";
   }
   return o;
 }
