@@ -71,6 +71,12 @@ REXCVAR_DEFINE_STRING(t4_bench_plan, "", "Theft4/Bench",
 REXCVAR_DEFINE_STRING(t4_bench_scene, "", "Theft4/Bench",
                       "The scene name of t4_bench_plan's and t4_bench_auto_after_s's segments (empty: \"plan\" / "
                       "\"auto\"); with a name the files are logs/bench/seg_<name>_NNN.txt, so a later launch keeps them");
+// U35: this NRO's own preset, plan and scene when set (OnGameFrame's first frame); the U34 NRO reads the plain keys.
+REXCVAR_DEFINE_STRING(t4_preset_u35, "", "Theft4/Bench", "U35 and later: t4_preset for this NRO (empty: t4_preset)");
+REXCVAR_DEFINE_STRING(t4_bench_plan_u35, "", "Theft4/Bench",
+                      "U35 and later: t4_bench_plan for this NRO (empty: t4_bench_plan)");
+REXCVAR_DEFINE_STRING(t4_bench_scene_u35, "", "Theft4/Bench",
+                      "U35 and later: t4_bench_scene for this NRO (empty: t4_bench_scene)");
 REXCVAR_DEFINE_INT32(t4_bench_warmup_s, 5, "Theft4/Bench",
                      "t4_bench_plan: the seconds between a preset's keys and its segment (the threads settle)")
     .range(0, 120);
@@ -440,6 +446,11 @@ void OnGameFrame() {
   g_frames.store(n + 1, std::memory_order_release);
   if (n == 0) {
     g_first_frame_ns.store(now, std::memory_order_relaxed);
+    // U35: one toml for an A/B/A between the U34 NRO and this one: the *_u35 keys (unknown to U34, which keeps the plain
+    // ones) take the place of t4_preset, t4_bench_plan and t4_bench_scene here.
+    if (!REXCVAR_GET(t4_preset_u35).empty()) REXCVAR_SET(t4_preset, REXCVAR_GET(t4_preset_u35));
+    if (!REXCVAR_GET(t4_bench_plan_u35).empty()) REXCVAR_SET(t4_bench_plan, REXCVAR_GET(t4_bench_plan_u35));
+    if (!REXCVAR_GET(t4_bench_scene_u35).empty()) REXCVAR_SET(t4_bench_scene, REXCVAR_GET(t4_bench_scene_u35));
     // U21: t4_preset's live keys, once (the threads made before this frame are moved by the layout).
     if (const int preset = StartupPreset(); preset >= 0) {
       const int keys = theft4::debug::ApplyPresetLive(preset);
