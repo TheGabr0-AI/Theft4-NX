@@ -2683,13 +2683,22 @@ ragionevolmente portare 16,4 → ~17,5 fps (T6) con la GPU ~1-3 ms più leggera;
   `THEFT4_SWITCH_JOBS=1`, `THEFT4_VS_ROOT=D:\Microsoft Visual Studio`, `THEFT4_PYTHON=D:\Python\python.exe`; commit
   `db3156a`): incrementale, 23 passi, **22 compilati senza errori** (tra cui `render/draw.cpp`, `surfaces.cpp`,
   `banjo_renut_tuning.cpp`, `t4_bench.cpp`, `gta4_debug_options.cpp`). Il passo 23 (il link LTO, ~1 h) è stato fermato
-  da Claude Code per memoria del PC insufficiente, come in U34 (§19.4): **nessuna NRO U35 ancora**. La ripresa riparte
-  dal link: `out\u35\build-pgo.log`.
+  da Claude Code per memoria del PC insufficiente, come in U34 (§19.4). **Ripresa** (stesso script, 8 passi: lo stamp, la
+  versione e il link; nessun oggetto ricompilato): link LTO finito, `exit 0`, nessun avviso di profilo non
+  corrispondente; stamp `47d6c35822ca+u35` (sopra `db3156a` solo documentazione). Log: `out\u35\build-pgo.log`
+  (`build-pgo-first.log` la prima parte).
+- **NRO B** [PC, verificata sul file]: `theft4-ultimate-u35-pgo.nro`, **71.440.581 byte**, SHA-256
+  `2f33f30ccf1aaaa9a17679759df929fba2bc72e405fae4bc75f0ab99bb31f304` (uguale a `renut.nro` della build), NACP
+  "Theft4-NX U35 - PGO" / "Theft4-NX" / `0.7.0-u35`, LTO + PGO use; 33 shader host, pacchetto GLSL 2.017.600 byte,
+  cache DKSH `uam110-sw8-bnx4`. L'ELF contiene lo stamp, `t4_restore_clear_skip`, `t4_restore_elide`,
+  `t4_color_handover_off`, `t4_bench_plan_u35` e i nomi dei preset U35. Manifest `ultimate-manifests/switch-u35pgo.json`.
+- Pacchetto `out/console-runs/u35` (`assemble_u35.py`): A = U34 PGO (`f25f3cd3…`), B = U35; toml COPY_TO_SD / EXTRA /
+  GIOCARE (`config_check` PASS), ELF e mappe in `elf-A` / `elf-B`, `LEGGIMI-U35.txt` con byte e SHA-256.
 - Dopo il link: `package_switch.py --build ultimate/app/out/switch-pgo --out out/console-runs/u35pgo-base --manifest
   docs/switch-port/ultimate-manifests/switch-u35pgo.json`, poi `tools/ultimate/run_packages/u35/assemble_u35.py`
   (controlla nomi NACP diversi, LTO e PGO in entrambe, scrive `LEGGIMI-U35.txt` con byte e SHA-256).
 
-### 21.7 La prova U35 (pacchetto pronto tranne la NRO)
+### 21.7 La prova U35 (pacchetto pronto)
 
 Un solo `gta4.toml` (COPY_TO_SD) per tre avvii, ~25 minuti, clock standard, portatile:
 1. **A** (U34 PGO, `f25f3cd3…`): U25audio, U34mixR, U25audio (2:30-5:00).
@@ -2707,8 +2716,8 @@ default del codice con `gpu_ms` non peggiore, audio ≥ 99,9 %, p95 non peggiore
 |---|---|---|---|---|---|---|
 | PGO (G6) | sì | U34 | — | sì | sì | **−13,3 %** |
 | layout mixR (T6) | sì | U34 (preset) | `test_bench_plan` | sì | sì | **−6,5 %** (un segmento) |
-| R15 restore skip | sì | sì | `run_all` | sì (link da fare) | no | no |
-| R16 restore elide | sì | sì | `run_all` | sì (link da fare) | no | no |
-| R17 hand-over off | sì | sì | `run_all` | sì (link da fare) | no | no |
-| D3 toml A/B/A | sì | sì | `config_check` | sì (link da fare) | no | — |
+| R15 restore skip | sì | sì | `run_all` | sì (NRO U35) | no | no |
+| R16 restore elide | sì | sì | `run_all` | sì (NRO U35) | no | no |
+| R17 hand-over off | sì | sì | `run_all` | sì (NRO U35) | no | no |
+| D3 toml A/B/A | sì | sì | `config_check` | sì (NRO U35) | no | — |
 | XMA, FPCR, layout codice, VS solo posizione | sì | no (già fatto o senza margine, §21.2) | — | — | — | — |
