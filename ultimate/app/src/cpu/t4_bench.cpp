@@ -61,6 +61,10 @@ REXCVAR_DEFINE_INT32(t4_bench_origin_draws, 0, "Theft4/Bench",
                      "seconds in a row with N or more draws a frame (loading screens: a few); 300 s without it, the "
                      "first frame (a warning)")
     .range(0, 100000);
+REXCVAR_DEFINE_INT32(t4_bench_origin_fps, 40, "Theft4/Bench",
+                     "t4_bench_origin_draws: a gameplay second also has at most this many frames (the loading screen "
+                     "runs at 60)")
+    .range(1, 1000);
 // U38: the plan's delay after the gameplay entry (t4_bench_origin_draws), a key of its own: a toml read by an older NRO
 // too keeps t4_bench_auto_after_s for that one (counted from its first frame).
 REXCVAR_DEFINE_INT32(t4_bench_play_after_s, 120, "Theft4/Bench",
@@ -379,7 +383,11 @@ void PlanTick(uint64_t now) {
         static uint64_t play_ns = 0, run_from = 0, last_draws = 0, last_frames = 0;
         if (!play_ns) {
           const uint64_t d = g_draws.load(std::memory_order_relaxed), f = g_render_frames.load(std::memory_order_relaxed);
-          const bool busy = f > last_frames && d - last_draws >= uint64_t(need) * (f - last_frames);
+          // U39: and at most t4_bench_origin_fps frames that second. U38's console run: the entry was taken 2.0 s after
+          // the first frame, in the loading screen (its draws counted over 300 a frame), which runs at 60 fps; the
+          // street runs under 30.
+          const uint64_t frames = f - last_frames, max_fps = uint64_t(std::max(1, int(REXCVAR_GET(t4_bench_origin_fps))));
+          const bool busy = frames && frames <= max_fps && d - last_draws >= uint64_t(need) * frames;
           last_draws = d, last_frames = f;
           run_from = busy ? (run_from ? run_from : now) : 0;
           if (run_from && now - run_from >= 2000000000ull) {
