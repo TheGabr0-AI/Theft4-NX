@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 805c13c",
+ "tree": "WORKTREE of 57f17eb",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -6956,6 +6956,71 @@
    "value": "true",
    "source": "cpp"
   },
+  "sasrt_rt2_color_alias_memo": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_drop_throttle": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_held_export_bitmap": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_pages_tail": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_readable_memo": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_repeat_ring": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_ring_prefetch": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt2_texture_memo_two_way": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt3_depth_bias_fields": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt3_surface_memo_256": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt4_export_reads_fast": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt4_push_runs_merged": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_rt4_state_id_crc": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "sasrt_rt_cached_export_seeds": {
    "type": "bool",
    "value": "true",
@@ -7244,6 +7309,16 @@
   "t4_core_xma_decoder": {
    "type": "int",
    "value": "0",
+   "source": "cpp"
+  },
+  "t4_gpu_binning": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "t4_gpu_lazy_depth": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "t4_menu_open_after_s": {

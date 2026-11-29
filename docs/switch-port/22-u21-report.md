@@ -2851,3 +2851,131 @@ più stretta; **non 24 fps**. Il lavoro grosso che resta è nel renderer caldo (
   × 2), GIOCARE (A U25audio, B U36), `LEGGIMI-U36.txt` con byte e SHA-256.
 - **Non verificato sulla console:** tutto il §22.4 tranne T6. Primo rischio: l'avvio con i dati su blocchi da 2 MB (il
   LEGGIMI dice come spegnerli con `ssasr_code_blocks_data = false`).
+
+## 23. U37 (2026-11-28): U36 letta, il port 260 della base, il tiled cache di Maxwell e la decompressione lazy della depth dal vivo, un NRO per rifare la PGO
+
+### 23.1 La sessione U36 [SW, `out/console-runs/u36`, CSV, segmenti, `renut_*.log`, `rex_profile*.log` letti]
+
+Cinque `renut_*.log` (cinque avvii) e undici segmenti nel CSV:
+
+| log | avvio | ora | segmenti | note |
+|---|---|---|---|---|
+| `renut_001.log` | A (`9cea638bd445+u34pgo`) | 23:14:26 | nessuno completo | un segmento iniziato alle 23:16:56, chiuso prima della fine: avvio con il problema ai controller |
+| `renut_002.log` | A | 23:17:42 | nessuno | 1.007 byte: chiuso dopo ~10 s |
+| `renut_003.log` | **A, il riferimento** | 23:18:09 | 1-3 (23:20:21-23:22:49) | il primo avvio rimasto 4:40 in strada |
+| `renut_004.log` | B (`843fa169834c+u36`) | 23:23:17 | 4-8 | |
+| `renut_005.log` | A di nuovo | 23:29:51 | 9-11 | la A finale del piano A/B/A |
+
+Nel CSV non c'è nessun segmento dei due avvii falliti (il benchmark scrive una riga solo a segmento finito): i
+segmenti 1-3 sono solo di `renut_003`, senza mescolare avvii.
+
+| seg | avvio | preset effettivo | fps | ms | p95 | p99 | GPU | render | draw | core 0-3 % | audio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | A1 | U25audio | 16,77 | 59,62 | 65,41 | 68,62 | 49,22 | 25,43 | 3261 | 94/87/89/79 | 100 |
+| 2 | A1 | U34mixR | 17,33 | 57,69 | 61,96 | 63,79 | 49,26 | 25,00 | 3155 | 92/84/82/96 | 100 |
+| 3 | A1 | U25audio | 16,75 | 59,72 | 66,02 | 68,83 | 48,70 | 23,95 | 3051 | 93/87/89/78 | 100 |
+| 4 | B | U36base | 16,95 | 58,99 | 65,60 | 68,67 | 49,99 | 24,46 | 3294 | 94/88/90/80 | 100 |
+| 5 | B | U36 | 17,18 | 58,22 | 62,40 | 65,41 | 49,95 | 23,95 | 3196 | 92/84/82/96 | 100 |
+| 6 | B | U36smaa | 16,79 | 59,56 | 64,03 | 65,65 | **52,72** | 23,71 | 3091 | 92/83/82/96 | 100 |
+| 7 | B | U36 | 16,63 | 60,14 | 64,72 | 66,98 | 49,87 | 23,24 | 3065 | 92/84/82/96 | 100 |
+| 8 | B | U36base | 15,92 | 62,81 | 69,71 | 73,71 | 49,39 | 22,61 | 2968 | 94/87/88/79 | 100 |
+| 9 | A3 | U25audio | 17,51 | 57,10 | 63,04 | 66,03 | 49,27 | 25,11 | 3199 | 94/87/89/79 | 100 |
+| 10 | A3 | U34mixR | 18,07 | 55,33 | 59,80 | 62,09 | 48,93 | 24,65 | 3106 | 91/84/81/96 | 100 |
+| 11 | A3 | U25audio | 16,74 | 59,73 | 66,46 | 71,39 | 48,77 | 23,69 | 3031 | 94/87/88/79 | 100 |
+
+- **I preset sono stati applicati:** le opzioni stampate all'inizio di ogni segmento cambiano esattamente come previsto
+  (seg 5: mixer 0→2, RAGE Audio 3→1, hand-over off, resolve-come-clear on; seg 6: solo SMAA; seg 7: SMAA di nuovo off;
+  seg 8: tutto come seg 4). Tutte le chiavi dei preset sono live (lette a ogni uso o a ogni frame); MSAA (`msaa_level`)
+  è l'unica letta all'avvio, ed è fuori dai preset.
+- **Mixer sul core 3 (quinta e sesta conferma):** A1 −3,3 % ms (p95 −5,7 %, p99 −7,2 %), A3 −5,3 % (p95 −7,6 %, p99
+  −9,6 %), B (U36 contro U36base, coppie simmetriche) −2,8 % (p95 −6,1 %, p99 −7,0 %). Sei avvii su sei a favore.
+- **NRO U36 contro U34 (stesse fasce orarie):** 2:00 58,99 contro 59,62 ms (−1,1 %), 2:50 58,22 contro 57,69 (+0,9 %):
+  uguali entro il rumore. I dati e il bss su blocchi da 2 MB (port 373/387) non danno una differenza misurabile.
+- **Il picco a 2:50 e il 4:30 che non lo ripete:** seg 5 e seg 7 hanno opzioni identiche (diff vuoto a parte SMAA, spento
+  di nuovo) e la GPU uguale (49,95 / 49,87 ms); cambia il gioco: i draw scendono in tutto l'avvio (3294 → 2968), il frame
+  sale (58,99 → 62,81 ms tra i due U36base, +3,8 ms). La stessa deriva c'è nella A3 (57,10 → 59,73 ms tra i due
+  U25audio, +2,6 ms), non nella A1 (59,62 → 59,72). I segmenti 7-8 (4:30-6:10) sono più tardi di qualsiasi segmento
+  della A (che finisce a 4:30). Clock fissi per tutta la sessione (CPU 1020, GPU 460,8 MHz in ogni riga di
+  `rex_profile`), SoC 46-52 °C: niente limitazione termica. **Conclusione: il picco a 2:50 è reale nel segmento ma non
+  è attribuibile a U36; il calo dopo 4:30 è una deriva della scena dentro l'avvio (misurata anche in A3), con causa non
+  determinabile dai log** (nessuna ora del gioco, campionatore spento). Per questo U37 usa un piano simmetrico.
+- **Resolve-come-clear (port 378):** 0 eventi (il contatore scrive la prima occorrenza: nessuna riga). **Hand-over
+  spento:** GPU 49,95 contro 49,99 ms (seg 5 contro 4): il −1,3 ms della U35 non si ripete. Nessuno dei due è vantaggioso
+  in GTA IV: U37fast li lascia fuori; U37risk tiene l'hand-over spento come variabile.
+
+### 23.2 SMAA e MSAA [codice + log]
+
+- **SMAA viene applicato davvero:** la riga `[renut] SMAA (banjo_renut_smaa, ...)` dice 132 / 169 / 171 / 167 / 167
+  frame ogni 10 s nel seg 6 (tutti i frame; 0 prima e dopo). Percorso nel codice: `CompositePs` riconosce
+  `CC0C2F3146CCC96E` (le varianti della pipeline nel `deko3d_variants.txt` della sessione: `targets 1 format0 10`,
+  cioè R16G16B16A16_FLOAT, un formato che `SmaaRunLocked` accetta), `draw.cpp` lo chiama subito dopo il draw del
+  composite e prima di qualsiasi draw successivo (l'HUD), una volta a frame; i tre passaggi scrivono il target del
+  composite (rosso, verde e blu); nessun passaggio successivo lo riscrive per intero (il resolve verso il front buffer lo
+  copia). **Costo: GPU +2,8 ms** (52,72 contro 49,9), frame invariato (la CPU limita). Perché non si vede: da
+  dimostrare. Ipotesi (non verificata): il target è un 16F e i valori potrebbero non essere nello spazio gamma per cui
+  la soglia di luma 0,1 di SMAA è fatta, quindi pochi bordi trovati. U37: il segmento U37smaa salva ogni 15 s le due
+  immagini (`banjo_renut_diag_smaa_compare_s = 15`, `capturas/smaa_NNN_off.tga` e `_on.tga`) e il log scrive quanti
+  pixel SMAA ha cambiato. SMAA resta fuori dal preset principale.
+- **MSAA 2x viene applicato ai target ma non migliora l'immagine finale in modo visibile:** `msaa_level` lo legge
+  `surfaces.cpp` alla creazione dei target e può solo abbassare i campioni che GTA IV chiede; con 1 (il default della
+  prova) i target MSAA del gioco sono a 1 campione, con 2 il G-buffer resta 2x. La lista delle pipeline cresce (2,21
+  contro 1,95 MB) e la GPU sale a 53,0 / 53,8 ms contro 49,9 (+3,1 / +3,9 ms, un avvio a parte). GTA IV fa la luce in
+  differita sul G-buffer risolto: i bordi della geometria guadagnano poco. **Escluso:** costo senza beneficio visibile.
+
+### 23.3 La base: cosa entra in U37 [codice, base `origin/main` b724b9f6]
+
+- **Port 260 (base 1a886e40, sasrt-nx's render-thread rounds 2-4): integrato.** Merge a tre vie di `render_thread.cpp`,
+  `draw.cpp`, `surfaces.cpp/.h`, `sasrt_gpu_round.cpp/.h`, `xmemory.cpp/.h`: pulito tranne un blocco in
+  `RenderStateIdLocked`, risolto tenendo la parola della firma con il gamma e il bias dei target di Theft4 (U18,
+  `sig[7]`) in tutte e due le funzioni di hash (la CRC32C della base già la include; nella moltiplicazione 7 → 8 parole).
+  13 elementi, ognuno con la sua chiave, accesi come nella base: drop throttle, coda NEON di PagesClean, prefetch del
+  ring, memo della leggibilità (con la generazione degli accessi della SDK), memo delle texture a due vie, repeat ring,
+  bitmap degli export, memo degli alias di colore, memo delle superfici a 256, depth bias, push uniti, id dello stato con
+  CRC32C, export sul fast path. Misura della base: 1-3 % del render thread a round (altro gioco). Esclusi dallo stesso
+  commit i port 256-259 (core dei compile, carry della DRS, stub, codec dei media); tolta la funzione del 257 rimasta
+  senza chiamante.
+- **Port 316 (deadpool, render thread):** dentro il commit unico 284-333 (0b55adf1): non separabile in questo ciclo.
+- **Port 375 (host50) e 377 (loads):** 866b3dc8 ha 28 blocchi in conflitto nella prova a secco (draw.cpp 6, queued.cpp 5, switch_code_blocks.cpp 4, ...) e il 375
+  dipende dagli offset del device del gioco di ssasr: rimandati, non dichiarati fatti.
+- **Port 270-271 (memoria):** un blocco in conflitto in `surfaces.cpp`; **282:** due (`blur_small_alloc.cpp`,
+  `plume_deko3d.cpp`). Sono correzioni di robustezza della memoria (nessun errore di memoria nei log U34-U36): rimandati.
+
+### 23.4 Gli interventi U37 [implementato; PC: test; Switch: compilato]
+
+| # | file / funzione | prima | dopo | perché | rischio |
+|---|---|---|---|---|---|
+| P1 | port 260 (sopra) | i 13 elementi assenti | accesi in ogni preset della NRO B | CPU del render thread | medio: codice nuovo nel percorso caldo, profilo PGO non suo |
+| G1 | `sasrt_gpu_round.cpp` `LatchNow` / `RefreshEffective` / `PollT4Live`, `banjo_renut_tuning.cpp` `StatsRenderThreadFrame` | `sasrt_gpu_tiled_cache` e `sasrt_gpu_lazy_depth_resolve` solo dal toml all'avvio (spenti) | latched disponibili, accesi dal vivo da `t4_gpu_binning` / `t4_gpu_lazy_depth` una volta a frame sul render thread (dove l'A/B applica le sue metà) | G-buffer e luci additive sono il caso del tiled cache (tw2de_nx: GPU 40,4 → 36 ms, +5 % fps; vivapinata-nx più lento: va misurato sul gioco) | alto: mai visto su GTA IV; spento di default |
+| S2 | `gta4_debug_options.cpp/.h`, `bench_plan.h` | preset fino a U36smaa | U37base (31) = U25audio, U37fast (32) = U34mixR, U37risk (33) = U37fast + G1 + hand-over spento, U37smaa (34) = U37fast + SMAA | il piano della prova | — |
+| T1 | pacchetto | — | piano B simmetrico (risk, base, fast, base, risk, smaa) prima della A; catture SMAA | la deriva dentro l'avvio misurata in U36 | — |
+
+Profilo PGO: la NRO B usa il profilo della U33 (`ultimate/pgo-inplace`, 562 oggetti). Le funzioni che il port 260 ha
+cambiato perdono il loro profilo (GCC lo scarta per il checksum del CFG, `-Wno-coverage-mismatch`); le altre lo
+tengono (il profilo è per nome). Per questo il pacchetto porta anche **la NRO di addestramento** (`build_switch.bat
+pgogen`, stesso commit): 12-15 minuti di gioco in strada scrivono `pgo/banjo_pgo_<N>.stream`, `ultimate/tools/pgo_merge.py`
+li fonde nel profilo nuovo, e il ciclo successivo compila con quello.
+
+### 23.5 Stime [stima, nessuna misura]
+
+- P1: −0,5 / −1 ms di CPU del render thread su ~24 ms (1-3 % a round, tre round, misura di un altro gioco); sul frame
+  meno, finché i core restano pieni.
+- G1: da −0 a −5 ms di GPU (tw2de −10 %, vivapinata peggio); sul frame conta solo quando la CPU scende sotto la GPU, ma
+  riduce anche la banda della memoria condivisa con la CPU.
+- 24 fps: non raggiungibili con questa build. CPU ~57-59 ms e GPU ~49 ms a frame: servono −17 ms di CPU **e** −8 ms di GPU.
+
+### 23.6 Test, build, pacchetto [PC, Switch toolchain]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 31-34). `config_check`: PASS, 0 avvisi; dalla U36 (0a0a907) **15 chiavi nuove** (i 13 `sasrt_rt*` del port 260, on; `t4_gpu_binning`, `t4_gpu_lazy_depth`, off), **0 default effettivi cambiati**; snapshot aggiornato. I due toml del pacchetto: PASS.
+- **NRO B** (`build_switch.bat pgo`, 410 passi, il link LTO compreso; 0 avvisi di profilo non corrispondente): `57f17eb5f279+u37`, 71.571.653 byte, SHA-256 `71221dcf22017e361febc432e8d0f1123e6ab66c3797f7a2d9162786588049aa`, NACP "Theft4-NX U37 - PGO", `0.7.0-u37`, LTO e `BANJO_PGO=use` (il profilo U33). Nell'ELF: lo stamp, `t4_gpu_binning`, `t4_gpu_lazy_depth`, `U37risk`, `U37smaa`, `sasrt_rt4_state_id_crc`, la riga "U37 live GPU items".
+- NRO A: la U34 PGO, `9cea638bd445+u34pgo`, SHA-256 `f25f3cd36ad9e8d6f9935b3b18798d602b6dad6e4bb9b9281b637a12319b625f`.
+- **NRO T** (`build_switch.bat pgogen`, stesso commit, senza LTO, `BANJO_PGO=generate`): `57f17eb5f279+u37pgogen`, 100.083.909 byte, SHA-256 `24b35ff12d8e970a25bf3488d2994d905d1aa8c2223c7d1be96b2b66f7059540`, NACP "Theft4-NX U37 - PGO training", `0.7.0-u37pgogen`.
+- Pacchetto `out/console-runs/u37` (`tools/ultimate/run_packages/u37/assemble_u37.py`, toml da `make_tomls.py`): COPY_TO_SD (A, B, il toml della prova), GIOCARE, PGO_TRAINING, `LEGGIMI-U37.txt`, `SHA256SUMS.txt`, `package.json`; manifest `ultimate-manifests/switch-u37pgo.json`.
+- **Non verificato sulla Switch:** niente di U37. Rischi: il tiled cache sull'immagine di GTA IV (U37risk), il port 260 nel percorso caldo, il profilo PGO vecchio per le funzioni cambiate.
+
+### 23.7 La prova U37 (pacchetto pronto)
+
+Un toml per due avvii, B prima: B `U37risk, U37base, U37fast, U37base, U37risk, U37smaa` (2:00-7:00, coppie
+simmetriche contro la deriva; catture SMAA ogni 15 s nell'ultima fascia), poi A `U25audio, U34mixR, U25audio`.
+Facoltativo, dopo: 12-15 minuti di gioco con la NRO T per il profilo PGO nuovo. Se U37risk rompe l'immagine o
+si blocca, il LEGGIMI dice quale riga cambiare per tornare a U37base/U37fast.
+

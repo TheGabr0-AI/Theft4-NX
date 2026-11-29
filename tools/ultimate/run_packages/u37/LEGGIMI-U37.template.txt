@@ -1,0 +1,96 @@
+Theft4-NX U37 - prova sulla console (2 avvii obbligatori, circa 13 minuti; 1 facoltativo di addestramento PGO).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 23 (U37); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+NOVITA': si parte con la NRO B (U37), poi la A. Niente prova MSAA (U36: costa 3-4 ms di GPU e non si vedeva).
+I segmenti partono a 2:00: devi essere nella strada entro 2:00.
+
+Un solo gta4.toml per i due avvii (ogni NRO legge le sue righe, non copiare niente in mezzo):
+ B (U37):                   U37risk | U37base | U37fast | U37base | U37risk | U37smaa
+      U37base = le impostazioni della U34 (il riferimento dentro l'avvio)
+      U37fast = il mixer sul core 3 con RAGE Audio sui core 0-2 (confermato in tutti gli avvii U34-U36)
+      U37risk = U37fast + tiled cache di Maxwell (binning) + decompressione lazy della depth + colour hand-over spento:
+                la configurazione con piu' potenziale sulla GPU, mai provata con GTA IV. GUARDA l'immagine in queste fasce.
+      U37smaa = U37fast + SMAA; in questa fascia il gioco salva ogni 15 s due immagini (senza e con SMAA) in
+                sdmc:/switch/theft4-ultimate/capturas/ (smaa_NNN_off.tga e _on.tga): servono a dimostrare se SMAA cambia
+                davvero i bordi. Un piccolo scatto ogni 15 s e' normale.
+      In tutte le fasce della B sono attivi i 13 interventi sul render thread della base (port 260): non cambiano dentro
+      l'avvio, si confrontano con la A.
+ A (U34 PGO, la baseline):  U25audio | U34mixR (mixer sul core 3) | U25audio
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u37
+NRO A:  theft4-ultimate-u34-pgo.nro   nome "Theft4-NX U34 - PGO"    versione 0.7.0-u34pgo  (la stessa della U34-U36)
+        {BYTES_A} byte, SHA-256 {SHA_A}
+        build {STAMP_A}
+NRO B:  theft4-ultimate-u37-pgo.nro   nome "Theft4-NX U37 - PGO"    versione 0.7.0-u37
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+[[PGO]]NRO T:  theft4-ultimate-u37-pgo-training.nro   nome "Theft4-NX U37 - PGO training"   (solo per l'addestramento PGO)
+        {BYTES_T} byte, SHA-256 {SHA_T}
+        build {STAMP_T}
+[[/PGO]]
+Impostazioni della prova (gta4.toml di COPY_TO_SD): 720p, frame_cap Off, msaa 1, risoluzione dinamica spenta, benchmark
+automatico da 120 s a segmenti di 45 s (5 s di assestamento prima di ciascuno), campionatore delle funzioni spento.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz. Niente overclock. Modalita' PORTATILE, come U31-U36.
+
+===================================================================================================================
+PRIMA (una volta sola, con la scheda SD nel PC)
+===================================================================================================================
+ 1. Sulla SD, in sdmc:/switch/theft4-ultimate/, rinomina la cartella  logs  in  logs-U36-fine .
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U36 (theft4-ultimate-u36-pgo.nro). LASCIA
+    theft4-ultimate-u34-pgo.nro .
+ 3. Copia TUTTO il contenuto di  ...\u37\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (le due NRO e il gta4.toml della prova). NON cancellare deko3d_shaders.bin, pipeline_list.bin o la cartella renut.
+    La NRO A e' la stessa di prima: se la copia chiede di sovrascriverla va bene.
+ 4. Il forwarder "Theft4-NX U34 - PGO" va bene per A. Crea un forwarder nuovo:
+      B: deve chiamarsi "Theft4-NX U37 - PGO"   (Title ID diverso da quelli di prima)
+
+Durante le prove NON aprire il menu del gioco e cerca di NON morire. Cronometro: "da quando avvii la NRO".
+Stessa strada e stessa inquadratura di U24-U36, telecamera ferma. I controller collegati PRIMA di avviare.
+Un avvio fallito (controller, caricamento) va chiuso subito, prima di 2:00: cosi' non lascia segmenti nel log.
+
+===================================================================================================================
+AVVIO 1: NRO B ("Theft4-NX U37 - PGO"), circa 7 minuti e mezzo
+===================================================================================================================
+ 1. Avvia, FAI PARTIRE IL CRONOMETRO, carica il salvataggio, vai nella strada entro 2:00.
+ 2. Da 2:00 a 7:00 fermo. Il gioco cambia da solo:
+      2:00-2:50 U37risk | 2:50-3:40 U37base | 3:40-4:30 U37fast | 4:30-5:20 U37base | 5:20-6:10 U37risk | 6:10-7:00 U37smaa
+    GUARDA nelle due fasce U37risk (2:00-2:50 e 5:20-6:10): difetti nuovi? (rettangoli o quadrati sbagliati, ombre o
+    luci a blocchi, sfarfallii, oggetti che spariscono). Se ne vedi, annota il minuto e cosa.
+    In ogni fascia annota anche fps percepiti, rumore dell'immagine, insegne e vetri. ASCOLTA l'audio.
+ 3. A 7:10 chiudi (HOME, X).
+
+ Se B si blocca o si chiude durante una fascia U37risk: annota il minuto. Poi nel gta4.toml della SD cambia la riga
+      t4_bench_plan_u35 = "U37risk,U37base,U37fast,U37base,U37risk,U37smaa"
+ in   t4_bench_plan_u35 = "U37base,U37fast,U37base,U37fast,U37base,U37smaa"
+ e la riga  t4_preset_u35 = "U37risk"  in  t4_preset_u35 = "U37base" , e rifai B una volta.
+ Se B non parte o si chiude subito all'avvio: aggiungi la riga  ssasr_code_blocks_data = false  e riprova una volta.
+
+===================================================================================================================
+AVVIO 2: NRO A ("Theft4-NX U34 - PGO"), circa 5 minuti
+===================================================================================================================
+ 1. Avvia, cronometro, strada entro 2:00.
+ 2. Da 2:00 a 4:30 fermo:  2:00-2:50 normale | 2:50-3:40 mixer sul core 3 | 3:40-4:30 normale.
+ 3. A 4:40 chiudi (HOME, X).
+
+ Se un avvio si chiude, muori o cambi zona: annota il minuto e rifai quell'avvio alla fine (i log restano tutti).
+[[PGO]]
+===================================================================================================================
+FACOLTATIVO MA IMPORTANTE: ADDESTRAMENTO PGO (NRO T, circa 15 minuti, DOPO gli avvii 1 e 2)
+===================================================================================================================
+ Serve a rifare il profilo PGO sul codice U37 (quello attuale e' della U33): il prossimo ciclo lo usa.
+ 1. Copia  ...\u37\PGO_TRAINING\theft4-ultimate-u37-pgo-training.nro  in  sdmc:/switch/theft4-ultimate/ e crea il
+    forwarder "Theft4-NX U37 - PGO training". Copia anche  ...\u37\GIOCARE\gta4.toml  sopra
+    sdmc:/switch/theft4-ultimate/gta4.toml  (nessun benchmark).
+ 2. Avvia T e GIOCA normalmente per almeno 12 minuti in strada: cammina, guida, un po' di traffico e di persone, giorno
+    e sera se capita. Niente menu, niente filmati lunghi. Sara' piu' lenta della B: e' normale (conta ogni funzione).
+ 3. Esci con HOME (il profilo si salva ogni 2 minuti e quando il gioco perde il fuoco), aspetta 5 secondi, poi X.
+ 4. Con la SD nel PC copia la cartella  sdmc:/switch/theft4-ultimate/pgo  in  ...\u37\ .
+[[/PGO]]
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia in  ...\u37\  le cartelle  sdmc:/switch/theft4-ultimate/logs  e  sdmc:/switch/theft4-ultimate/capturas
+   e il file  deko3d.log .
+ - Per giocare: copia  ...\u37\GIOCARE\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml . Con B parte in U37fast;
+   per SMAA metti  t4_preset_u35 = "U37smaa" , per la configurazione aggressiva  t4_preset_u35 = "U37risk" .
+ - Scrivimi le note: fps percepiti per fascia, difetti nelle fasce U37risk, audio, crash, SMAA (6:10-7:00).
