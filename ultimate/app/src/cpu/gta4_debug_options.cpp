@@ -26,7 +26,8 @@ const char* PresetName(int preset) {
                                        "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
                                        "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
                                        "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa",
-                                       "U38base", "U38fast", "U38risk", "U38stream"};
+                                       "U38base", "U38fast", "U38risk", "U38stream",
+                                       "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -72,6 +73,14 @@ std::vector<Option> Make() {
                "[RAGE] pgStreamer::Worker (reads and LZX decompression). On core 3 the game threads at 0x3B are not "
                "time-sliced: the streamer waits behind any of them. 0x2E: right below the mixer, above them.",
                {}});
+  // U39: live (gta4_threads.cpp); only the U39hr / U39aggressive presets set them (below).
+  o.push_back({"t4_prio_host_render", "CPU and scheduling", "Renut render thread priority",
+               {{"base 0x2C", "-1"}, {"0x3A", "58"}}, 0, false,
+               "Renut's render thread. Base: 0x2C, above every game thread (it preempts the main thread on core 1); "
+               "0x3A: the main thread's.",
+               {}});
+  o.push_back({"t4_core_host_render", "CPU and scheduling", "Renut render thread cores", CoreChoices(), 0, false,
+               "Renut's render thread: base core 1 only; cores 0-2 let the kernel place it.", {}});
   o.push_back({"switch_yield_backoff", "CPU and scheduling", "Spin-wait backoff", OnOff(), 0, false,
                "Guest spin waits sleep 100 us after 16 quick yields, giving the core to the thread they wait for.",
                {}});
@@ -344,6 +353,18 @@ std::vector<Option> Make() {
     if (key == "rex_io_window_lazy") x.preset[kU38Stream] = x.preset[kU38Fast] = x.preset[kU38Risk] = "true";
     if (key == "t4_color_handover_off") x.preset[kU38Fast] = x.preset[kU38Risk] = "true";
     if (key == "t4_core_xma_decoder") x.preset[kU38Risk] = "2";
+  }
+  // U39 (gta4_debug_options.h): U39base on U25audio; the others on U38risk, the best of U38's console run.
+  for (Option& x : o) {
+    x.preset[kU39Base] = x.preset[kU25Audio];
+    x.preset[kU39Fast] = x.preset[kU39Aggressive] = x.preset[kU39Jobs] = x.preset[kU39Hr] = x.preset[kU38Risk];
+    const std::string_view key = x.key;
+    if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers")
+      x.preset[kU39Jobs] = x.preset[kU39Aggressive] = "58";
+    if (key == "t4_prio_host_render") x.preset[kU39Hr] = x.preset[kU39Aggressive] = "58";
+    if (key == "t4_core_host_render") x.preset[kU39Hr] = x.preset[kU39Aggressive] = "1";
+    x.preset[kU39Prof] = x.preset[kU39Aggressive];
+    if (key == "switch_profile_stacks") x.preset[kU39Prof] = "true";
   }
   return o;
 }

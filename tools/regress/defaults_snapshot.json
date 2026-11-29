@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of ccce0e6",
+ "tree": "WORKTREE of 1e8a255",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -7286,6 +7286,11 @@
    "value": "0",
    "source": "cpp"
   },
+  "t4_core_host_render": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
   "t4_core_log_writer": {
    "type": "int",
    "value": "0",
@@ -7362,6 +7367,11 @@
    "source": "cpp"
   },
   "t4_prio_anim_workers": {
+   "type": "int",
+   "value": "-1",
+   "source": "cpp"
+  },
+  "t4_prio_host_render": {
    "type": "int",
    "value": "-1",
    "source": "cpp"

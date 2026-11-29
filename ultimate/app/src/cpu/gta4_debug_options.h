@@ -20,8 +20,14 @@ enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
-  kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream, kPresetCount
+  kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream,
+  kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kPresetCount
 };
+// U39 (docs/switch-port/22 section 25): U39base = U25audio (the reference); U39fast = U38risk (U38's console run: -7.3 %
+// against U38base; the XMA decoder on core 3 alone -5.2 %); U39jobs = U39fast + the task and animation workers at the
+// main thread's 0x3A (U27 rejected it on saturated cores; U38risk leaves cores 0-2 at 81-88 %); U39hr = U39fast + Renut's
+// render thread as a game thread (0x3A, cores 0-2, instead of 0x2C on core 1); U39aggressive = both; U39prof =
+// U39aggressive + the stack sampler (the functions' CPU time, not the PGO arcs; the segment's own fps are not compared).
 // U38 (docs/switch-port/22 section 24): U38base = U25audio (the in-launch reference, no streaming change); U38stream =
 // U38base + the streaming items (t4_prio_streamer 0x2E: above core 3's other game threads; rex_io_window_lazy: read-ahead
 // windows taken on sequential reads, filled through the range cache); U38fast = U34mixR's layout + the colour hand-over

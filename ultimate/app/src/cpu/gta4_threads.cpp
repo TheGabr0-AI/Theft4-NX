@@ -63,6 +63,15 @@ T4_CORE_KEY(log_writer, "The log writer thread");
 // U18-U25 it takes ~0.50 (2.67 ms a 5.33 ms block). gta4_xaudio_supervisor_core3 (U17, read at start) stays as it was.
 T4_CORE_KEY(mixer, "GTA IV's XAudio supervisor thread, the mixer (entry 0x82169400, priority 0x2D, ~50 % of a core)");
 
+// U39 (doc 22 section 25): Renut's render thread, which the base pins to core 1 at 0x2C. U38's console run: the XMA
+// decoder (0x2B, ~10 % of a core) moved off cores 0-2 took 5.2 % off the frame (U38risk against U38fast), more than its
+// CPU share: a thread above the game's 0x3A preempts the main thread wherever it wakes. The render thread is the next
+// such thread (40-47 % of core 1); these keys try it at the game's priority and on cores 0-2.
+T4_CORE_KEY(host_render, "Renut's render thread (base: core 1 only, 0x2C; 40-47 % of that core in the street)");
+REXCVAR_DEFINE_INT32(t4_prio_host_render, -1, "Theft4/Threads",
+                     "Renut's render thread's host priority (Switch): -1 the base's 0x2C (above every game thread), 58 "
+                     "(0x3A) the main thread's. Applied at once")
+    .range(-1, 0x3B);
 REXCVAR_DEFINE_INT32(t4_prio_main, -1, "Theft4/Threads",
                      "GTA IV's main thread's host priority (Switch): -1 the base's 0x3B (time-sliced with every game "
                      "thread), 0x38-0x3A runs it before them. Applied at once")
@@ -112,7 +121,8 @@ int CoreModeOf(Role r) {
     case Role::kHostBackground: return REXCVAR_GET(t4_core_renut_bg);
     case Role::kHostLog: return REXCVAR_GET(t4_core_log_writer);
     case Role::kMixer: return REXCVAR_GET(t4_core_mixer);  // U33
-    default: return 0;  // main, render, XAudio's other threads, Renut's render thread: never moved by the layout
+    case Role::kHostRender: return REXCVAR_GET(t4_core_host_render);  // U39
+    default: return 0;  // main, render, XAudio's other threads: never moved by the layout
   }
 }
 
@@ -122,6 +132,7 @@ int PriorityOf(Role r) {
   if (r == Role::kTaskWorker) return REXCVAR_GET(t4_prio_task_workers);
   if (r == Role::kAnimWorker) return REXCVAR_GET(t4_prio_anim_workers);
   if (r == Role::kStreamer) return REXCVAR_GET(t4_prio_streamer);  // U38
+  if (r == Role::kHostRender) return REXCVAR_GET(t4_prio_host_render);  // U39
   return -1;
 }
 
@@ -238,13 +249,14 @@ std::string LayoutSummary() {
   std::string s = fmt::format(
       "keys: streamer {} diskcache {} rage_audio {} audio_update {} task_workers {} anim_workers {} path_server {} "
       "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} mixer {} prio_main {} prio_render {} "
-      "prio_task_workers {} prio_anim_workers {} prio_streamer {}",
+      "prio_task_workers {} prio_anim_workers {} prio_streamer {} host_render {} prio_host_render {}",
       REXCVAR_GET(t4_core_streamer), REXCVAR_GET(t4_core_diskcache), REXCVAR_GET(t4_core_rage_audio),
       REXCVAR_GET(t4_core_audio_update), REXCVAR_GET(t4_core_task_workers), REXCVAR_GET(t4_core_anim_workers),
       REXCVAR_GET(t4_core_path_server), REXCVAR_GET(t4_core_particles), REXCVAR_GET(t4_core_guest_misc),
       REXCVAR_GET(t4_core_xma_decoder), REXCVAR_GET(t4_core_uam), REXCVAR_GET(t4_core_renut_bg),
       REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_core_mixer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render),
-      REXCVAR_GET(t4_prio_task_workers), REXCVAR_GET(t4_prio_anim_workers), REXCVAR_GET(t4_prio_streamer));
+      REXCVAR_GET(t4_prio_task_workers), REXCVAR_GET(t4_prio_anim_workers), REXCVAR_GET(t4_prio_streamer),
+      REXCVAR_GET(t4_core_host_render), REXCVAR_GET(t4_prio_host_render));
 #if REX_PLATFORM_SWITCH
   s += " | applied:";
   for (const ThreadInfo& t : Snapshot())
