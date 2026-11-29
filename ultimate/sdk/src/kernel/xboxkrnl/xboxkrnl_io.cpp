@@ -279,9 +279,11 @@ void MaybeSummaryIo(uint64_t now_us) {
   REXKRNL_INFO(
       "[io] paths: {} resolved without touching the SD, {} stats, {} directory sweeps ({} entries "
       "in the tree); window: {} hits / {} fills / {} direct, {:.1f} MB from RAM, {} "
-      "files with a window",
+      "files with a window; lazy windows (rex_io_window_lazy) {} live, {} taken so far, {} fills from the range "
+      "cache so far",
       d.misses_in_dry, d.stats_in_sd, d.swept_in_sd, paths.inputs_in_tree, d.hits,
-      d.filled, d.direct, d.bytes_ram / (1024.0 * 1024.0), window.live_windows);
+      d.filled, d.direct, d.bytes_ram / (1024.0 * 1024.0), window.live_windows, window.lazy_live,
+      window.lazy_taken, window.fills_from_ranges);
   // culdcept-nx (2026-11-20): since startup.
   const auto keep = rex::filesystem::ReadStatsKeepOpen();
   REXKRNL_INFO(

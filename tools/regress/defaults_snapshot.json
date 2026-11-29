@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 57f17eb",
+ "tree": "WORKTREE of ccce0e6",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -6371,6 +6371,21 @@
    "value": "128",
    "source": "cpp"
   },
+  "rex_io_window_lazy": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "rex_io_window_lazy_kb": {
+   "type": "int",
+   "value": "512",
+   "source": "cpp"
+  },
+  "rex_io_window_lazy_max": {
+   "type": "int",
+   "value": "64",
+   "source": "cpp"
+  },
   "rexcrt_heap_enable": {
    "type": "bool",
    "value": "false",
@@ -7206,6 +7221,11 @@
    "value": "0",
    "source": "cpp"
   },
+  "t4_bench_origin_draws": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
   "t4_bench_plan": {
    "type": "string",
    "value": "\"\"",
@@ -7214,6 +7234,11 @@
   "t4_bench_plan_u35": {
    "type": "string",
    "value": "\"\"",
+   "source": "cpp"
+  },
+  "t4_bench_play_after_s": {
+   "type": "int",
+   "value": "120",
    "source": "cpp"
   },
   "t4_bench_sampler": {
@@ -7347,6 +7372,11 @@
    "source": "cpp"
   },
   "t4_prio_render": {
+   "type": "int",
+   "value": "-1",
+   "source": "cpp"
+  },
+  "t4_prio_streamer": {
    "type": "int",
    "value": "-1",
    "source": "cpp"

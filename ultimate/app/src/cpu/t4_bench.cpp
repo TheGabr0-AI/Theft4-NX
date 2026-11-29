@@ -53,6 +53,19 @@ REXCVAR_DEFINE_INT32(t4_bench_auto_after_s, 0, "Theft4/Bench",
                      "t4_bench_auto_seconds; 0: off (segments from the debug menu only). With t4_bench_plan: when the "
                      "plan starts (60 s when 0)")
     .range(0, 3600);
+// U38 (doc 22 section 24): U37's B launch had its first frame 59 s after the start (the DKSH cache's walk) and ~55 s of
+// loading screen at 60 fps after it (a few draws a frame): its "120 s" began after ~64 s of play. With this key the plan
+// counts from the gameplay's entry instead: the first second of 3 in a row with at least this many draws a frame.
+REXCVAR_DEFINE_INT32(t4_bench_origin_draws, 0, "Theft4/Bench",
+                     "t4_bench_plan's origin: 0 the game's first frame; N the entry into gameplay, the first of 3 "
+                     "seconds in a row with N or more draws a frame (loading screens: a few); 300 s without it, the "
+                     "first frame (a warning)")
+    .range(0, 100000);
+// U38: the plan's delay after the gameplay entry (t4_bench_origin_draws), a key of its own: a toml read by an older NRO
+// too keeps t4_bench_auto_after_s for that one (counted from its first frame).
+REXCVAR_DEFINE_INT32(t4_bench_play_after_s, 120, "Theft4/Bench",
+                     "With t4_bench_origin_draws: the plan starts this many seconds after the gameplay's entry")
+    .range(0, 3600);
 REXCVAR_DEFINE_INT32(t4_bench_auto_seconds, 60, "Theft4/Bench",
                      "The automatic segment's length (t4_bench_auto_after_s), and each segment's of t4_bench_plan")
     .range(5, 3600);
@@ -359,9 +372,33 @@ void PlanTick(uint64_t now) {
       return;
     }
     case Plan::kWaitStart: {
-      const uint64_t first = g_first_frame_ns.load(std::memory_order_relaxed);
-      const int after = REXCVAR_GET(t4_bench_auto_after_s) > 0 ? REXCVAR_GET(t4_bench_auto_after_s) : 60;
-      if (!first || now - first < uint64_t(after) * 1000000000ull) return;
+      uint64_t first = g_first_frame_ns.load(std::memory_order_relaxed);
+      if (!first) return;
+      // U38: t4_bench_origin_draws, the entry into gameplay (draws a frame, from the render thread's counters).
+      if (const int need = REXCVAR_GET(t4_bench_origin_draws); need > 0) {
+        static uint64_t play_ns = 0, run_from = 0, last_draws = 0, last_frames = 0;
+        if (!play_ns) {
+          const uint64_t d = g_draws.load(std::memory_order_relaxed), f = g_render_frames.load(std::memory_order_relaxed);
+          const bool busy = f > last_frames && d - last_draws >= uint64_t(need) * (f - last_frames);
+          last_draws = d, last_frames = f;
+          run_from = busy ? (run_from ? run_from : now) : 0;
+          if (run_from && now - run_from >= 2000000000ull) {
+            play_ns = run_from;
+            REXLOG_INFO("[bench] gameplay entered {:.1f} s after the first frame (t4_bench_origin_draws {}): the plan "
+                        "starts {} s after it", double(play_ns - first) / 1e9, need, REXCVAR_GET(t4_bench_play_after_s));
+          } else if (now - first >= 300000000000ull) {
+            play_ns = first;
+            REXLOG_WARN("[bench] no gameplay entry seen in 300 s (t4_bench_origin_draws {}): the plan counts from the "
+                        "first frame", need);
+          } else {
+            return;
+          }
+        }
+        if (now - play_ns < uint64_t(REXCVAR_GET(t4_bench_play_after_s)) * 1000000000ull) return;
+      } else {
+        const int after = REXCVAR_GET(t4_bench_auto_after_s) > 0 ? REXCVAR_GET(t4_bench_auto_after_s) : 60;
+        if (now - first < uint64_t(after) * 1000000000ull) return;
+      }
       p.step = 0;
       PlanApply(0);
       p.at_ns = now + uint64_t(REXCVAR_GET(t4_bench_warmup_s)) * 1000000000ull;

@@ -25,7 +25,8 @@ const char* PresetName(int preset) {
                                        "VoiceFast", "Profile", "U24base", "U25audio", "U25cpu", "U25all",
                                        "U27jobs",   "U27anim", "U28resolve", "U33mix3", "U33mix3p",
                                        "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
-                                       "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa"};
+                                       "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa",
+                                       "U38base", "U38fast", "U38risk", "U38stream"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -64,6 +65,12 @@ std::vector<Option> Make() {
   o.push_back({"t4_prio_anim_workers", "CPU and scheduling", "Animation workers priority", PrioChoices(), 0, false,
                "crmtScheduler workers (the main thread waits ~10 ms a frame for them in U26). Base: 0x3B; 0x3A: the "
                "main thread's.",
+               {}});
+  // U38: live (gta4_threads.cpp); only the U38 streaming presets set it (below).
+  o.push_back({"t4_prio_streamer", "CPU and scheduling", "Streamer priority", {{"base 0x3B", "-1"}, {"0x2E", "46"}}, 0,
+               false,
+               "[RAGE] pgStreamer::Worker (reads and LZX decompression). On core 3 the game threads at 0x3B are not "
+               "time-sliced: the streamer waits behind any of them. 0x2E: right below the mixer, above them.",
                {}});
   o.push_back({"switch_yield_backoff", "CPU and scheduling", "Spin-wait backoff", OnOff(), 0, false,
                "Guest spin waits sleep 100 us after 16 quick yields, giving the core to the thread they wait for.",
@@ -137,6 +144,11 @@ std::vector<Option> Make() {
                true, "Host allocations up to 512 bytes from per-thread free lists instead of the system's lock.", {}});
   o.push_back({"banjo_xma_frame_cache", "Memory and caches", "XMA frame cache", OnOff(), 0, true,
                "Decoded XMA frames kept and answered again (~94 % of the frames in the street).", {}});
+  // U38: live (host_path_file.cpp reads it at each read); only the U38 streaming presets set it (below).
+  o.push_back({"rex_io_window_lazy", "Memory and caches", "Read-ahead on sequential reads", OffOn(), 0, false,
+               "A file's read-ahead window taken at its second sequential small read (not at open: the first 16 files "
+               "held every window), given back when it stops paying, and filled through the range cache.",
+               {}});
   o.push_back(Header("Audio"));
   o.push_back({"gta4_hand_biquad", "Audio", "Native filter (biquad)", OnOff(), 0, true,
                "The mixer's filter 828C2D28 as an exact native (MAX-B: no measured change).", {}});
@@ -322,6 +334,16 @@ std::vector<Option> Make() {
     if (key == "t4_gpu_binning" || key == "t4_gpu_lazy_depth" || key == "t4_color_handover_off")
       x.preset[kU37Risk] = "true";
     if (key == "banjo_renut_smaa") x.preset[kU37Smaa] = "true";
+  }
+  // U38 (gta4_debug_options.h): U38base / U38stream on U25audio's layout, U38fast / U38risk on U34mixR's.
+  for (Option& x : o) {
+    x.preset[kU38Base] = x.preset[kU38Stream] = x.preset[kU25Audio];
+    x.preset[kU38Fast] = x.preset[kU38Risk] = x.preset[kU34MixR];
+    const std::string_view key = x.key;
+    if (key == "t4_prio_streamer") x.preset[kU38Stream] = x.preset[kU38Fast] = x.preset[kU38Risk] = "46";
+    if (key == "rex_io_window_lazy") x.preset[kU38Stream] = x.preset[kU38Fast] = x.preset[kU38Risk] = "true";
+    if (key == "t4_color_handover_off") x.preset[kU38Fast] = x.preset[kU38Risk] = "true";
+    if (key == "t4_core_xma_decoder") x.preset[kU38Risk] = "2";
   }
   return o;
 }

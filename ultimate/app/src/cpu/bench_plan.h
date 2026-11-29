@@ -19,13 +19,14 @@ inline int PresetIndex(std::string_view name) {
   // U25: U24base 12, U25audio 13, U25cpu 14, U25all 15. U27: U27jobs 16, U27anim 17. U28: U28resolve 18.
   // U33: U33mix3 19, U33mix3p 20. U34: U34mixR 21, U34fpcr3 22, U34cap10 23.
   // U35: U35base 24, U35safe 25, U35aggr 26, U35nohand 27. U36: U36base 28, U36 29, U36smaa 30.
-  // U37: U37base 31, U37fast 32, U37risk 33, U37smaa 34.
+  // U37: U37base 31, U37fast 32, U37risk 33, U37smaa 34. U38: U38base 35, U38fast 36, U38risk 37, U38stream 38.
   static const char* const kKeys[] = {"baseline", "cpu", "cpuaudio", "gpu", "full", "audionx", "cpuaudionx",
                                       "fpcraudio", "fpcrall", "u22audio", "voicefast", "profile",
                                       "u24base", "u25audio", "u25cpu", "u25all", "u27jobs", "u27anim", "u28resolve",
                                       "u33mix3", "u33mix3p", "u34mixr", "u34fpcr3", "u34cap10",
                                       "u35base", "u35safe", "u35aggr", "u35nohand", "u36base", "u36", "u36smaa",
-                                      "u37base", "u37fast", "u37risk", "u37smaa"};
+                                      "u37base", "u37fast", "u37risk", "u37smaa",
+                                      "u38base", "u38fast", "u38risk", "u38stream"};
   for (int i = 0; i < int(sizeof(kKeys) / sizeof(kKeys[0])); ++i)
     if (k == kKeys[i]) return i;
   return -1;

@@ -364,12 +364,32 @@ void LoadCache() {
       // went after such a record, where the next start's walk never found them: Ryujinx runs 20-22 compiled the same
       // ~30 shaders on every start.
       long at = sizeof(head);
+      // Theft4-NX U38 (doc 22 section 24): the records' heads through a 4 MB buffer. Before, a seek and three small
+      // reads a record: every seek dropped stdio's buffer, so one SD read a record. U37 console, 9,373 records: 52.1 s
+      // at the session's first start (the SD cold), 2.6 s at the next ones; that was the "minute" before the
+      // disclaimer. Now about one read per 4 MB of the file.
+      std::vector<char> walk(size_t(4) << 20);
+      long walk_at = 0;
+      size_t walk_len = 0;
+      auto head_at = [&](long pos, char (&out)[16]) {
+        if (pos < walk_at || pos + 16 > walk_at + long(walk_len)) {
+          if (std::fseek(c.file, pos, SEEK_SET) != 0) return false;
+          walk_len = std::fread(walk.data(), 1, walk.size(), c.file);
+          walk_at = pos;
+          if (walk_len < 16) return false;
+        }
+        std::memcpy(out, walk.data() + (pos - walk_at), 16);
+        return true;
+      };
       for (;;) {
         uint64_t key;
         uint32_t size, magic;
-        if (at + 16 > length || std::fseek(c.file, at, SEEK_SET) != 0 || std::fread(&key, sizeof(key), 1, c.file) != 1 ||
-            std::fread(&size, sizeof(size), 1, c.file) != 1 || std::fread(&magic, sizeof(magic), 1, c.file) != 1)
+        char rec[16];
+        if (at + 16 > length || !head_at(at, rec))
           break;
+        std::memcpy(&key, rec, 8);
+        std::memcpy(&size, rec + 8, 4);
+        std::memcpy(&magic, rec + 12, 4);
         if (size < 64 || size > (16u << 20) || at + 12 + long(size) > length || magic != kDkshMagic)
           break;
         c.index[key] = {at + 12, size};

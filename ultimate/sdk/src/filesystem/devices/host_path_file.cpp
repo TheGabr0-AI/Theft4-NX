@@ -48,6 +48,31 @@ REXCVAR_DEFINE_INT32(masseffect_io_windows_max, 16, "Filesystem",
                      "Maximum number of files with read-ahead at the same time.");
 
 /*
+ * Theft4-NX U38 (docs/switch-port/22 section 24): read-ahead windows taken where the reads are sequential.
+ *
+ * GTA IV on the console (U37 logs, `[io]` lines): in the street 67-77 % of its reads start where the previous one of the
+ * same file ended, mostly 32 KB pieces of the .img archives, at ~8 ms each (B: 220 reads, 8 MB, 1,868 ms in 15 s) and the
+ * window above served none of them ("window: 0 hits / 0 fills / 300 direct"). The windows are decided at open with a cap
+ * of 16: the game keeps its archives open for the whole session, the first 16 files opened at start took every slot and
+ * kept it after their audit turned them off, so no archive opened later ever had one.
+ *
+ * With this key a read-only file takes a window (its own cap, rex_io_window_lazy_max) at its second small read in a
+ * row that follows the previous one; afterwards a window is filled only by a sequential read (a random read goes to the
+ * disk as before, no amplification); the audit's failure gives the slot back for good; and a fill of a file with a range
+ * cache id is looked up there first and stored there after (the game rereads 20-80 % of its bytes: a zone's archive
+ * pieces again on coming back), so a reread run costs a memcpy. Same bytes in every case: read-only files only.
+ */
+REXCVAR_DEFINE_BOOL(rex_io_window_lazy, false, "Filesystem",
+                    "Read-ahead windows taken at a file's sequential small reads (not at open), given back when they "
+                    "stop paying, filled through the range cache (masseffect_io_ranges_mb). Read at each read");
+REXCVAR_DEFINE_INT32(rex_io_window_lazy_kb, 512, "Filesystem",
+                     "rex_io_window_lazy: one window's size in KB (requests up to a quarter of it use the window)")
+    .range(64, 4096);
+REXCVAR_DEFINE_INT32(rex_io_window_lazy_max, 64, "Filesystem",
+                     "rex_io_window_lazy: files with such a window at the same time")
+    .range(1, 1024);
+
+/*
  * Split large direct reads into pieces of this many MB. 0 = a single call.
  *
  * The worst case measured is a pread() of 19,932,032 bytes that takes 261.5 ms (there are 7 reads
@@ -204,6 +229,8 @@ std::atomic<uint64_t> g_filled{0};
 std::atomic<uint64_t> g_direct{0};
 std::atomic<uint64_t> g_bytes_ram{0};
 std::atomic<int64_t> g_live_windows{0};
+std::atomic<int64_t> g_lazy_live{0};  // U38: rex_io_window_lazy's windows now
+std::atomic<uint64_t> g_lazy_taken{0}, g_fills_from_ranges{0};
 
 // Above this it does not pay off: the request is already large and the window would only add an extra copy.
 constexpr size_t kSubmissionMaxFraction = 4;  // request <= window/4
@@ -640,6 +667,10 @@ StatsWindow ReadStatsWindow() {
   e.bytes_ram = g_bytes_ram.load(std::memory_order_relaxed);
   int64_t live = g_live_windows.load(std::memory_order_relaxed);
   e.live_windows = live > 0 ? static_cast<uint64_t>(live) : 0;
+  const int64_t lazy = g_lazy_live.load(std::memory_order_relaxed);
+  e.lazy_live = lazy > 0 ? static_cast<uint64_t>(lazy) : 0;
+  e.lazy_taken = g_lazy_taken.load(std::memory_order_relaxed);
+  e.fills_from_ranges = g_fills_from_ranges.load(std::memory_order_relaxed);
   return e;
 }
 
@@ -670,6 +701,7 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
   if (file_handle_ && entry && entry->is_read_only() && !wants_write) {
     trace_tag_ = startup_trace::OnOpen(static_cast<HostPathDevice*>(entry->device()), entry->path());
   }
+  lazy_eligible_ = file_handle_ && entry && entry->is_read_only() && !wants_write;  // U38: rex_io_window_lazy
   if (file_handle_ && kb > 0 && entry && entry->is_read_only() && !wants_write) {
     const int64_t max = REXCVAR_GET(masseffect_io_windows_max);
     if (g_live_windows.fetch_add(1, std::memory_order_relaxed) < max) {
@@ -685,6 +717,9 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
 HostPathFile::~HostPathFile() {
   if (counted_window_) {
     g_live_windows.fetch_sub(1, std::memory_order_relaxed);
+  }
+  if (lazy_window_) {
+    g_lazy_live.fetch_sub(1, std::memory_order_relaxed);
   }
   // culdcept-nx (2026-11-20, filesystem_keep_open): a read-only open of a read-only device leaves its handle parked for
   // the next open of the same file (HostPathEntry::Park).
@@ -754,13 +789,31 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
   size_t read = 0;
   ++filled_window_;
   g_filled.fetch_add(1, std::memory_order_relaxed);
-  if (!file_handle_->Read(byte_offset, window_.data(), window_size_, &read)) {
+  // U38 (rex_io_window_lazy): a lazy window's fill through the exact-range cache: the same file, offset and size.
+  const bool via_ranges = lazy_window_ && cache_id_ && EligibleRange(window_size_);
+  std::shared_ptr<const std::vector<uint8_t>> cached;
+  if (via_ranges) cached = SearchRange(cache_id_, byte_offset, uint32_t(window_size_));
+  if (cached) {
+    read = std::min(cached->size(), window_size_);
+    std::memcpy(window_.data(), cached->data(), read);
+    g_ranges_hits.fetch_add(1, std::memory_order_relaxed);
+    g_ranges_bytes_ram.fetch_add(read, std::memory_order_relaxed);
+    g_fills_from_ranges.fetch_add(1, std::memory_order_relaxed);
+  } else if (!file_handle_->Read(byte_offset, window_.data(), window_size_, &read)) {
     // Real error. The window is turned off and the normal path answers.
+    if (lazy_window_) {
+      DropLazyWindow(true);
+      return false;
+    }
     window_bytes_ = 0;
     active_window_ = false;
     window_.clear();
     window_.shrink_to_fit();
     return false;
+  } else if (via_ranges && read) {
+    g_ranges_failures.fetch_add(1, std::memory_order_relaxed);
+    g_ranges_bytes_disk.fetch_add(read, std::memory_order_relaxed);
+    SaveRange(cache_id_, byte_offset, uint32_t(window_size_), window_.data(), read);
   }
 
   // What was read is valid whether or not it covers the request: they are real bytes of the file and
@@ -777,6 +830,10 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
      * only add an extra trip per read: it is turned off for this file.
      */
     if (++short_window_ >= 4) {
+      if (lazy_window_) {
+        DropLazyWindow(true);
+        return false;
+      }
       active_window_ = false;
       window_bytes_ = 0;
       window_.clear();
@@ -791,6 +848,20 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
   *out_status = X_STATUS_SUCCESS;
   g_bytes_ram.fetch_add(request, std::memory_order_relaxed);
   return true;
+}
+
+// U38 (rex_io_window_lazy): the lazy window off, its memory and its slot given back; for_good: not taken again (the
+// audit or the file system said it does not pay).
+void HostPathFile::DropLazyWindow(bool for_good) {
+  active_window_ = false;
+  window_bytes_ = 0;
+  window_.clear();
+  window_.shrink_to_fit();
+  if (lazy_window_) {
+    lazy_window_ = false;
+    g_lazy_live.fetch_sub(1, std::memory_order_relaxed);
+  }
+  lazy_off_ = lazy_off_ || for_good;
 }
 
 /*
@@ -860,7 +931,30 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
     }
     return X_STATUS_SUCCESS;
   }
-  if (active_window_ && request && request <= window_size_ / kSubmissionMaxFraction) {
+  // U38 (rex_io_window_lazy, at the top of this file): take a lazy window at a file's second small read in a row, or
+  // give it back when the key went off while the game runs.
+  const size_t prev_end = last_end_;
+  last_end_ = byte_offset + request;
+  if (lazy_window_ && !REXCVAR_GET(rex_io_window_lazy)) {
+    DropLazyWindow(false);
+  } else if (!active_window_ && lazy_eligible_ && !lazy_off_ && request && byte_offset == prev_end &&
+             REXCVAR_GET(rex_io_window_lazy)) {
+    const size_t size = size_t(REXCVAR_GET(rex_io_window_lazy_kb)) * 1024u;
+    if (request <= size / kSubmissionMaxFraction) {
+      if (g_lazy_live.fetch_add(1, std::memory_order_relaxed) < REXCVAR_GET(rex_io_window_lazy_max)) {
+        window_size_ = size;
+        window_bytes_ = 0;
+        filled_window_ = window_hits_ = short_window_ = 0;
+        active_window_ = lazy_window_ = true;
+        g_lazy_taken.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        g_lazy_live.fetch_sub(1, std::memory_order_relaxed);  // over the cap
+      }
+    }
+  }
+  if (active_window_ && request && request <= window_size_ / kSubmissionMaxFraction &&
+      (!lazy_window_ || byte_offset == prev_end ||
+       (window_bytes_ && byte_offset >= window_start_ && byte_offset + request <= window_start_ + window_bytes_))) {
     // The request falls entirely within what is already in RAM.
     if (window_bytes_ && byte_offset >= window_start_ &&
         byte_offset + request <= window_start_ + window_bytes_) {
@@ -872,6 +966,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
       return X_STATUS_SUCCESS;
     }
 
+    // (U38: a lazy window gets here only for a sequential read: a random one goes to the disk below, unamplified.)
     X_STATUS state = X_STATUS_SUCCESS;
     const bool served = FillWindow(byte_offset, request, buffer, out_bytes_read, &state);
 
@@ -881,7 +976,9 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      * sequentially and the window is pure cost: it is turned off for this file. This prevents a
      * repeat of the measured case where 4.1 MB of SD reads served 0.3 MB without anyone noticing.
      */
-    if (active_window_ && filled_window_ >= 8 && window_hits_ < filled_window_) {
+    if (active_window_ && lazy_window_ && filled_window_ >= 8 && window_hits_ < filled_window_) {
+      DropLazyWindow(++lazy_strikes_ >= 4);  // U38: taken again at a later sequential pair, three times
+    } else if (active_window_ && filled_window_ >= 8 && window_hits_ < filled_window_) {
       active_window_ = false;
       window_bytes_ = 0;
       window_.clear();

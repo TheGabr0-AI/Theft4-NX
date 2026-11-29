@@ -20,8 +20,13 @@ enum Preset {
   kBaseline = 0, kCpu, kCpuAudio, kGpu, kFull, kAudioNx, kCpuAudioNx, kFpcrAudio, kFpcrAll, kU22Audio, kVoiceFast,
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
-  kU37Base, kU37Fast, kU37Risk, kU37Smaa, kPresetCount
+  kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream, kPresetCount
 };
+// U38 (docs/switch-port/22 section 24): U38base = U25audio (the in-launch reference, no streaming change); U38stream =
+// U38base + the streaming items (t4_prio_streamer 0x2E: above core 3's other game threads; rex_io_window_lazy: read-ahead
+// windows taken on sequential reads, filled through the range cache); U38fast = U34mixR's layout + the colour hand-over
+// off + the streaming items; U38risk = U38fast + the XMA decoder on core 3 (off cores 0-2, where its 0x2B preempts the
+// main thread).
 // U37 (docs/switch-port/22 section 23): U37base = U25audio (the U34 PGO NRO's settings, the in-launch reference);
 // U37fast = U34mixR's thread layout (better in five of five launches U34-U36); U37risk = U37fast + t4_gpu_binning
 // (Maxwell's tiled cache) + t4_gpu_lazy_depth + t4_color_handover_off; U37smaa = U37fast + SMAA. Port 260's render-thread

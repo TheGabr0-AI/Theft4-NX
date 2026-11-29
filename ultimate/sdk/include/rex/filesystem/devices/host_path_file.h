@@ -37,6 +37,10 @@ struct StatsWindow {
   uint64_t direct = 0;
   uint64_t bytes_ram = 0;
   uint64_t live_windows = 0;
+  // Theft4-NX U38 (rex_io_window_lazy): windows taken on a sequential read, live now, and fills the range cache served.
+  uint64_t lazy_taken = 0;
+  uint64_t lazy_live = 0;
+  uint64_t fills_from_ranges = 0;
 };
 StatsWindow ReadStatsWindow();
 
@@ -147,6 +151,14 @@ class HostPathFile : public File {
   uint32_t window_hits_ = 0;
   bool active_window_ = false;
   bool counted_window_ = false;
+  // Theft4-NX U38 (rex_io_window_lazy): a read-only file that may take a window at a sequential read; the window it
+  // took (its slot counted in the lazy cap); turned off by the audit for good; the end of the previous read.
+  void DropLazyWindow(bool for_good);
+  bool lazy_eligible_ = false;
+  bool lazy_window_ = false;
+  bool lazy_off_ = false;
+  uint32_t lazy_strikes_ = 0;  // audits failed: the fourth turns it off for good
+  size_t last_end_ = SIZE_MAX;
   // File id inside the RAM cache (0 = this file is not cached). See
   // masseffect_io_cache_mb.
   uint32_t cache_id_ = 0;
