@@ -3157,3 +3157,70 @@ copiati: da verificare sulla SD).
 
 La prova: B (U38) con il piano dall'ingresso in gioco + 120 s: `U38risk, U38base, U38fast, U38stream, U38fast, U38base, U38risk` (2:00-7:50 di gioco, ogni coppia centrata sulla quarta fascia), poi A (U34) da 175 s dopo il suo primo frame: `U25audio, U34mixR, U25audio`. Facoltativo, dopo: l'addestramento con la NRO T e il suo toml (U38stream, nessun benchmark), in quattro fasi (a piedi tra la gente, in auto per più quartieri, azione, interni).
 
+## 25. U39 (2026-11-29): U38 letta (il decoder XMA fuori dai core del gioco −5,2 %), i thread sopra il gioco come leva, il render thread di Renut, il profilo dalla sessione U38
+
+### 25.1 La sessione U38 [SW, `out/console-runs/u38`, CSV, `renut_*.log`, `rex_profile*.log` letti]
+
+B `renut_001.log` (13:58:08, `e143f42bf641+u38`), A `renut_002.log` (U34, un solo segmento: l'avvio è stato chiuso dopo
+il primo), T `PGO_TRAINING` (13:17-13:37, `+u38pgogen`).
+
+| seg | preset | fps | ms | p95 | p99 | GPU | render | draw | core 0-3 % | audio |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | U38risk | 18,33 | 54,55 | 58,41 | 60,22 | 49,02 | 24,67 | 3339 | 88/81/84/99 | 99,81 |
+| 2 | U38base | 17,17 | 58,23 | 64,43 | 68,30 | 48,97 | 24,12 | 3304 | 93/88/89/79 | 100 |
+| 3 | U38fast | 17,37 | 57,57 | 62,52 | 64,94 | 48,26 | 22,67 | 3101 | 92/84/81/96 | 100 |
+| 4 | U38stream | 16,78 | 59,58 | 67,23 | 71,19 | 48,04 | 22,18 | 3013 | 93/88/89/79 | 100 |
+| 5 | U38fast | 16,94 | 59,05 | 63,67 | 66,27 | 48,43 | 22,03 | 2971 | 92/82/81/95 | 100 |
+| 6 | U38base | 16,39 | 61,02 | 68,31 | 73,54 | 48,08 | 21,72 | 2909 | 94/89/90/80 | 100 |
+| 7 | U38risk | 17,87 | 55,95 | 65,70 | 73,18 | 47,03 | 21,88 | 2869 | 88/81/84/99 | 99,98 |
+| 8 | A U25audio | 16,96 | 58,97 | 65,71 | 69,07 | 48,64 | 23,90 | 3083 | 93/87/88/79 | 100 |
+
+- **Coppie centrate sul seg 4:** U38risk 55,25 ms contro U38base 59,63 (**−7,3 %**, p95 −7,9 %); U38fast 58,31
+  (−2,2 %); **U38risk contro U38fast −5,2 %: l'unica differenza è il decoder XMA sul core 3**; U38stream contro U38base
+  −0,1 %: lo streaming nuovo non cambia il frame.
+- **Perché lo XMA pesa più della sua CPU (~10 % di un core):** a 0x2B è sopra il thread principale (0x3A) e si sveglia
+  ~1500 volte al secondo (`[xma] kicks`): ogni sveglia sui core 0-2 interrompe il gioco. Con lo XMA sul core 3 i core
+  0-2 scendono all'81-88 %: il gioco ha **margine di CPU sui core 0-2 e il frame resta a 55 ms**: il limite è la catena
+  delle dipendenze (attese dei lavori, del render thread), non il volume di CPU.
+- **GPU 47-49 ms contro un frame di 55:** il prossimo 10 % di CPU arriva al muro della GPU (~20 fps).
+- **Avvio:** indice DKSH in 2,2 s dall'inizio del log (U37: 52,1 s). **Ingresso in gioco: preso 2,0 s dopo il primo
+  frame, sbagliato** (il caricamento supera i 300 draw a frame del contatore del benchmark): il piano è partito come in
+  U37. Corretto in U39 (25.3).
+- **Letture:** le finestre pigre lavorano (in auto 300-600 letture servite dalla RAM ogni 15 s, 154 finestre prese,
+  fino a 348 riempimenti dalla cache per intervalli); le letture restano 140-190 ms per MB guidando. Secondario per il frame.
+- **Training U38:** il toml giusto (mixer `mask 0x7`, streamer 0x2E), audio 99,99 %, 16 minuti, 12,3 fps medi (codice
+  strumentato). **Profilo pulito**: usato per la U39.
+- **Il profilo U37 nella B di U38:** U38base 58,23 contro A 58,97 alla stessa ora (−1,3 %): entro il rumore.
+
+### 25.2 Dove va il frame [profilo del training U38 come archi, `out/u39/pgo_rank_u38t.txt`; CSV per il tempo]
+
+Archi (non tempo): filtro voce 5,8 %, `FastDrawLocked` 5,2 %, routing del mixer `sub_8216D7E0` 4,9 %, riverbero 4,6 %,
+`PushFloatConstants` 1,8 %, limiter 1,6 %, `PrefetchDeltaLines` 1,6 %; poi copie del gioco (`sub_828A0A38`,
+`sub_8289F7A8`, `sub_82178398`, `sub_827A52D8`, `sub_8294E390`) ~0,8-1,2 % ciascuna. Tempo (CSV, % di un core per
+ruolo in U38risk): thread principale 59-62, task worker 52-53 (tre), mixer 48-49, render thread del gioco 43-47,
+Renut 39-45, RAGE Audio 22-26. **Per il tempo per funzione serve il campionatore: U39prof (25.3) lo dà dalla console.**
+
+### 25.3 Interventi U39 [implementato; PC: test; Switch: compilato]
+
+| file, funzione | prima | dopo | perché | rischio |
+|---|---|---|---|---|
+| `gta4_threads.cpp` | il render thread di Renut fuori dal layout (core 1, 0x2C) | chiavi live `t4_prio_host_render` (-1 / 58 = 0x3A), `t4_core_host_render` | 25.1: un thread sopra 0x3A sui core 0-2 interrompe il gioco (XMA: −5,2 %); Renut usa il 40-47 % del core 1 | GPU servita più tardi (la GPU è vicina al frame); attese sui lock di Renut |
+| preset | U38 | **U39base** = U25audio; **U39fast** = U38risk; **U39jobs** = + worker dei lavori e delle animazioni a 0x3A; **U39hr** = + Renut a 0x3A sui core 0-2; **U39aggressive** = entrambi; **U39prof** = U39aggressive + campionatore | U27 respinse i worker a 0x3A con i core saturi: ora i core 0-2 hanno margine | U39jobs: i worker davanti a RAGE Audio e allo streamer |
+| `t4_bench.cpp` | ingresso in gioco = ≥ N draw a frame | anche ≤ `t4_bench_origin_fps` (40) frame in quel secondo | 25.1 | — |
+| profilo PGO | `pgo-u37-trn` | `ultimate/pgo-u38-trn` (flusso del training U38, cartella riscritta, `pgo_merge.py`; `pgo-inplace` e `pgo-u37-trn` verificati invariati) | profilo pulito | — |
+
+**Valutato e non fatto in U39:** riscritture native e approssimazioni del mixer (riverbero a metà frequenza, filtro voce
+saltato a taglio alto) e della simulazione (NPC/traffico lontani): senza il tempo per funzione e senza i punti
+d'ingresso di `CPopulation`/`CPed` nel codice ricompilato sarebbero scelte alla cieca; U39prof misura il tempo.
+
+### 25.4 Build e prova [pacchetto]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 39-44 e il piano U39). `config_check`: PASS, 0 avvisi; da U38 (1e8a255) **3 chiavi nuove** (`t4_prio_host_render` -1, `t4_core_host_render` 0, `t4_bench_origin_fps` 40), **0 default effettivi cambiati**; snapshot aggiornato (1567 chiavi). I due toml del pacchetto: PASS.
+- **NRO B** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate/pgo-u38-trn`, 482 passi, il link LTO compreso): `54fb6b62fdab+u39`, 71.297.221 byte, SHA-256 `88e56f91ff18b27d7a139fdaaa61e2cc7c89016208c435f5ce524b12bf4012ca`, NACP "Theft4-NX U39 - PGO", `0.7.0-u39`, LTO e `BANJO_PGO=use` con il profilo della sessione U38. Nell'ELF: lo stamp, `t4_prio_host_render`, `t4_core_host_render`, `U39aggressive`, `U39prof`, `t4_bench_origin_fps`.
+- NRO A: la U34 PGO, `9cea638bd445+u34pgo`, SHA-256 `f25f3cd36ad9e8d6f9935b3b18798d602b6dad6e4bb9b9281b637a12319b625f` (non legge le chiavi `*_u35`: un toml per due).
+- NRO T (addestramento PGO): non compilata (il profilo U38 è pulito e recente).
+- Pacchetto `out/console-runs/u39` (`tools/ultimate/run_packages/u39/assemble_u39.py`, toml da `make_tomls.py`).
+- **Non verificato sulla Switch:** niente di U39.
+
+La prova: B (U39) dall'ingresso in gioco (≥ 500 draw a frame **e** ≤ 40 frame in quel secondo) + 120 s: `U39aggressive, U39base, U39fast, U39jobs, U39hr, U39fast, U39base, U39aggressive, U39prof` (2:00-9:30 di gioco; le coppie aggressive/base/fast centrate su U39jobs-U39hr), poi facoltativa A (U34) da 175 s dopo il suo primo frame: `U25audio, U34mixR, U25audio`. **Atteso, non misurato:** con la GPU a 47-49 ms il tetto è ~20 fps; U39prof dà il tempo per funzione su cui scegliere le riscritture native della U40.
+
