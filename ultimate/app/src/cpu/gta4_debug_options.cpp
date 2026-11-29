@@ -401,11 +401,13 @@ std::vector<Option> Make() {
     if (key == "switch_profile_stacks") x.preset[kU39Prof] = "true";
   }
   // U40 (gta4_debug_options.h): base = U39base held at 720; fast = U39fast + the dynamic resolution on 40 ms; aggressive
-  // = U39aggressive + the dynamic resolution on 34 ms + the kick submits; prof = aggressive + the GPU and CPU profiles.
+  // = U39fast's layout (U39: aggressive's 0x3A render thread and workers -0.6 % on the mean, p95 +3.6 %, Renut's render
+  // thread 28.1 ms against 22.4) + the dynamic resolution on 34 ms + the kick submits + the light-flicker barrier; prof =
+  // aggressive + the GPU and CPU profiles.
   for (Option& x : o) {
     x.preset[kU40Base] = x.preset[kU39Base];
     x.preset[kU40Fast] = x.preset[kU39Fast];
-    x.preset[kU40Aggressive] = x.preset[kU39Aggressive];
+    x.preset[kU40Aggressive] = x.preset[kU39Fast];
     const std::string_view key = x.key;
     if (key == "t4_drs_budget_ms") {
       x.preset[kU40Base] = "999";

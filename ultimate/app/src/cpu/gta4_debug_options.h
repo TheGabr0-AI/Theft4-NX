@@ -27,8 +27,9 @@ enum Preset {
 // U40 (docs/switch-port/22 section 26): U40base = U25audio at 720 lines (the reference; with the test toml's dynamic
 // resolution held at its top: t4_drs_budget_ms 999); U40fast = U39fast (U38risk's layout: U39's console run put fast,
 // jobs, hr and aggressive within 0.6 % of each other) + the dynamic resolution 540-720 on a 40 ms GPU budget (the render
-// thread's busy time as its CPU side, not the game thread's waits); U40aggressive = U40fast on a 34 ms budget + U39's
-// workers and Renut's render thread at 0x3A + the kick submits + t4_vs_tex_barrier_depth_draws (the street lights'
+// thread's busy time as its CPU side, not the game thread's waits); U40aggressive = U40fast on a 34 ms budget (U39fast's
+// thread layout: U39aggressive's 0x3A render thread and workers gave -0.6 % and a worse p95) + the kick submits +
+// t4_vs_tex_barrier_depth_draws (the street lights'
 // flicker candidate); U40fast and U40aggressive also put the mixer at 0x2A (t4_prio_mixer); U40prof = U40aggressive + the GPU's time by kind of work
 // (renut_gpu_profile) + the stack sampler: the plan's last segment, not compared.
 // U39 (docs/switch-port/22 section 25): U39base = U25audio (the reference); U39fast = U38risk (U38's console run: -7.3 %
