@@ -3224,3 +3224,85 @@ d'ingresso di `CPopulation`/`CPed` nel codice ricompilato sarebbero scelte alla 
 
 La prova: B (U39) dall'ingresso in gioco (≥ 500 draw a frame **e** ≤ 40 frame in quel secondo) + 120 s: `U39aggressive, U39base, U39fast, U39jobs, U39hr, U39fast, U39base, U39aggressive, U39prof` (2:00-9:30 di gioco; le coppie aggressive/base/fast centrate su U39jobs-U39hr), poi facoltativa A (U34) da 175 s dopo il suo primo frame: `U25audio, U34mixR, U25audio`. **Atteso, non misurato:** con la GPU a 47-49 ms il tetto è ~20 fps; U39prof dà il tempo per funzione su cui scegliere le riscritture native della U40.
 
+## 26. U40 (2026-11-29): U39 letta (i thread esauriti, la GPU ferma a 49 ms), la risoluzione dinamica che in GTA IV non scendeva mai, il mixer sopra il decoder XMA, il candidato del lampeggio delle luci
+
+### 26.1 La sessione U39 [SW, `out/console-runs/u39`, CSV, `renut_001.log`, `rex_profile.prev.log` letti]
+
+B `54fb6b62fdab+u39` (segmenti 1-9), A U34 (segmento 10). Medie per preset (le coppie centrate sul segmento 4,5):
+
+| preset | seg | ms | contro U39base | p95 | p99 | GPU | render | audio % | main % | Renut % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| U39base | 2, 7 | 61,30 | — | 68,61 | 71,52 | 49,08 | 22,25 | 100,00 | 57,5 | 36,3 |
+| U39fast | 3, 6 | 58,43 | −4,7 % | 62,11 | 65,11 | 48,72 | 22,39 | 99,31 | 61,0 | 38,5 |
+| U39aggressive | 1, 8 | 58,08 | −5,3 % | 64,33 | 70,35 | 49,89 | 28,12 | 98,97 | 61,0 | 43,0 |
+| U39jobs | 4 | 58,05 | −5,3 % | 63,94 | 67,40 | 49,67 | 23,09 | 99,60 | 62,8 | 39,9 |
+| U39hr | 5 | 58,46 | −4,6 % | 62,54 | 64,74 | 49,58 | 25,08 | 99,94 | 61,7 | 39,4 |
+| U39prof | 9 | 61,71 | (campionatore) | 68,84 | 73,06 | 48,15 | 27,19 | 98,95 | 62,4 | 38,8 |
+| A U25audio | 10 | 60,11 | — | 67,31 | 70,73 | 49,43 | 23,86 | 100,00 | 56,1 | 39,5 |
+
+- **U39fast conferma U38risk:** −4,7 % sulla media, **p95 −9,5 %**.
+- **I thread sono esauriti:** U39jobs −0,65 %, U39hr +0,05 %, U39aggressive −0,59 % contro U39fast: rumore. Aggressive
+  peggiora le code (p95 +3,6 %, p99 +8 %) e il render thread di Renut (28,1 ms a frame contro 22,4: a 0x3A sui core 0-2
+  aspetta il gioco). **Il piazzamento U39fast è quello da tenere**; aggressive non è il migliore e U40 non lo usa.
+- **Profilo U38 (PGO3):** A (U34) 60,11 ms al segmento 10 contro U39base 61,30: entro la deriva dell'avvio; neutro.
+- **Audio:** 100 % con il mixer sui core 0-2 (base, A), **98,6-99,9 % con mixer e decoder XMA entrambi sul core 3**
+  (fast, aggressive, prof): sul core 3 il decoder (0x2B) è sopra il mixer (0x2D) e si sveglia ~1.500 volte al secondo, e
+  il ring cleaner di Renut gira lì a 0x2D. È il breve gracchiamento riferito della U39.
+- **Il frame è della GPU:** GPU 48-50 ms in ogni preset; "input → presente" 29 ms ma "input → GPU finita" 82 ms: il frame
+  inviato aspetta in coda dietro il precedente; l'invio a pezzi (`banjo_deko3d_kick_submit`) è spento, il frame va alla
+  GPU intero alla presentazione. Le attese del gioco sul renderer: ~2,5 ms a frame (fence).
+- **Campionatore (U39prof, `out/u40/samples.txt`, simboli dell'ELF B):** il thread principale è **piatto** (nessuna
+  funzione sopra il 2,6 % dei suoi campioni) e sta nel kernel il 37-40 % del tempo; il mixer: routing `sub_8216D7E0`
+  34 %, riverbero 15 %, `sub_82185E38` 10 %, biquad 9 %, `sub_82178398` 8 %, limiter 4 %; Renut: `FastDrawLocked` 21 % (+3
+  % la copia `.constprop`), `WholeGeometryTry` 9 %, `PushFloatConstants` 8 %; task worker: `sub_8294E390` 28 %; animazioni:
+  `sub_827A52D8` 19 %, `sub_823E61F0` 17 %. Nessuna funzione del thread principale vale una riscrittura nativa: il suo
+  tempo è distribuito su centinaia di funzioni del gioco.
+
+### 26.2 Dove va la GPU [profilo per tipo di lavoro U33 in strada, 48,8 ms; codice]
+
+Resolve di colore 7,4 ms (9,8 M pixel: ~10 schermi a frame), ombre 1280x1280 5,8 ms (1.824 draw senza pixel shader),
+passaggi a schermo intero 1280x720 ~14,5 ms (`B3D10598` 4,3, `7B14CAC2` 3,6, `CC0C2F31` 2,9, `A11692B3` 1,5,
+`1A6669BB` 1,1, ...), resolve di depth 1,9, G-buffer e trasparenti il resto. **In Renut la risoluzione dinamica scala i
+target 1280x720** (`SurfaceRenderScale`: G-buffer, luci, composite, i loro resolve); i buffer di post-process di metà
+schermo o meno (bloom, DOF, SSAO) e la mappa delle ombre restano alla loro misura. ~25-30 ms dei 49 scalano con i pixel
+[stima dal profilo]; a 540 righe (0,5625 dei pixel) il risparmio atteso è 10-13 ms di GPU [stima, da misurare].
+
+**Perché in GTA IV non scendeva mai [codice]:** `sasrt_dynamic_cpu_aware` (acceso) alza il budget al tempo "CPU" del
+frame quando è più lungo: il massimo tra il render thread (22 ms) e `frame_stats::cpu_ms` = il frame del thread di gioco
+meno le sue attese sulle fence (~2,5 ms). In GTA IV il thread di gioco aspetta i suoi worker e il suo render thread
+(37-40 % nel kernel), attese che lì non sono tolte: budget ~55 ms contro una GPU di 49 → mai un passo giù. In U16-D
+(14 cambi) la GPU era dominata dal ripristino della depth in nove passaggi; da allora la regola è rimasta e la chiave del
+toml "da giocare" non faceva niente.
+
+### 26.3 Interventi U40 [implementato; PC: test; Switch: compilato]
+
+| file, funzione | prima | dopo | perché | rischio |
+|---|---|---|---|---|
+| `render/surfaces.cpp` `NoteGpuFrameForDynamicResolution` | budget `banjo_renut_dynamic_gpu_ms` alzato dal tempo del thread di gioco | chiavi live `t4_drs_budget_ms` (0 = il toml, 999 = mai giù) e `t4_drs_cpu_mode` (1 = solo il render thread) | 26.2 | difetti a 540-684 righe (mai visti in uso: la DRS non è mai scesa dalla U17) |
+| `cpu/t4_bench.cpp` | — | colonna `lines` (altezza 3D media del segmento, per frame GPU) in coda al CSV e nel `seg_*.txt` | misura la DRS fascia per fascia | — |
+| `backend/video.cpp` | `banjo_deko3d_kick_submit` letto all'avvio | `t4_kick_submit_hold` live (lo stesso percorso della metà spenta dell'A/B 179) | la GPU parte prima nel frame | banjo c41: −2,3 % in un altro gioco |
+| `cpu/gta4_threads.cpp` | mixer 0x2D sotto il decoder XMA 0x2B sul core 3 | `t4_prio_mixer` live (42 = 0x2A); il ritorno a −1 rimette la priorità che il thread aveva prima della prima modifica (il mixer è registrato a 0x3B e prende 0x2D dopo) | 26.1 audio | lo XMA più in ritardo (il 90 % dalla sua cache) |
+| `render/textures.cpp` `VertexTextureBarrierLocked` | la barriera dei vertex shader che leggono texture conta solo i cambi di layout | `t4_vs_tex_barrier_depth_draws` live: anche un draw che scrive depth conta, il vertex shader successivo aspetta | il test di visibilità delle luci di GTA IV (`vs_44297F746E7C4B27`, cinque letture della depth attorno a ogni luce) leggeva una depth scritta da draw senza barriera dopo di loro: **candidato** del lampeggio di lampioni e insegne | barriere Primitives in più (contate nel log) |
+| preset | U39 | **U40base** = U39base con la DRS tenuta a 720; **U40fast** = U39fast + DRS 40 ms (render thread come lato CPU) + mixer 0x2A; **U40aggressive** = U40fast con DRS 34 ms + kick submit + la barriera candidata; **U40prof** = aggressive + `renut_gpu_profile` 10 s + campionatore | 26.1 | — |
+
+**Valutato e non fatto in U40 [codice, dati]:**
+- Riscritture native del thread principale: il suo profilo è piatto (26.1); nessuna funzione vale da sola più del 2,6 %.
+- LOD della simulazione (NPC, traffico, fisica): nel codice ricompilato non ci sono simboli né punti d'ingresso noti di
+  `CPopulation`/`CPed`/`CVehicle`; una modifica alla cieca del gioco rischia il gameplay senza un guadagno misurabile
+  finché il frame è della GPU.
+- Mixer nativo con NEON (routing `sub_8216D7E0`, 34 % del mixer): il mixer è sul core 3, fuori dal percorso critico del
+  frame; il problema audio misurato era la priorità (sopra), non la CPU.
+- Formati più leggeri (`renut_post_process_precision = "Game"`) e il limite dell'anisotropia: letti all'avvio, non
+  confrontabili nello stesso avvio; da provare dopo la DRS.
+- Profilo PGO nuovo: le funzioni calde sono le stesse della U39 (codice del gioco invariato); `pgo-u38-trn` resta.
+
+### 26.4 Build e prova [pacchetto]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 45-48 e il piano U40). `config_check`: PASS, 0 avvisi; da U39 (54fb6b6) **5 chiavi nuove** (`t4_drs_budget_ms` 0, `t4_drs_cpu_mode` -1, `t4_kick_submit_hold` false, `t4_prio_mixer` -1, `t4_vs_tex_barrier_depth_draws` false), **0 default effettivi cambiati**; snapshot aggiornato (1572 chiavi). I due toml del pacchetto: PASS. Prima del build: i file cambiati compilati con il compilatore della Switch (`-fsyntax-only`, i comandi di ninja).
+- **NRO B** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate/pgo-u38-trn`, 39 passi incrementali, il link LTO compreso): `20e0c94a3b6f+u40`, 71.461.061 byte, SHA-256 `7edf337b94c5aa16d97b9bfc158a0d61b44eedcc6501d3e7d0b1e764c3d9684b`, NACP "Theft4-NX U40 - PGO", `0.7.0-u40`, LTO e `BANJO_PGO=use`. Nell'ELF: lo stamp, `t4_drs_budget_ms`, `t4_drs_cpu_mode`, `t4_kick_submit_hold`, `t4_prio_mixer`, `t4_vs_tex_barrier_depth_draws`, `U40aggressive`, `U40prof`.
+- Nessuna NRO A in questo pacchetto: il riferimento è U40base nello stesso avvio (il toml accende la DRS e il kick submit, letti all'avvio, che una NRO vecchia non saprebbe trattenere).
+- Pacchetto `out/console-runs/u40` (`tools/ultimate/run_packages/u40/assemble_u40.py`, toml da `make_tomls.py`).
+- **Non verificato sulla Switch:** niente di U40. Nessun guadagno è dichiarato: la DRS è la leva più grande ma non è mai stata misurata in GTA IV a risoluzione ridotta dopo il ripristino in due passaggi (U17).
+
+La prova: un avvio, dall'ingresso in gioco + 120 s, 10 s di assestamento e 45 s per fascia: `U40aggressive, U40base, U40fast, U40aggressive, U40fast, U40base, U40aggressive, U40prof` (2:00-9:20 di gioco; ogni preset centrato sulla quarta fascia). Da leggere: ms, p95, p99, GPU e `lines` per preset; l'audio; le barriere di FL1 nel log; il profilo GPU per tipo di lavoro a risoluzione ridotta (U40prof: che cosa scala e che cosa no); le note dell'utente su nitidezza e lampeggio.
+

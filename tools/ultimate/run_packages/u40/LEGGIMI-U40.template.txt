@@ -1,0 +1,68 @@
+Theft4-NX U40 - prova sulla console (1 avvio di circa 10 minuti, una sola NRO).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 26 (U40); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+COSA SI PROVA
+ La U39 ha mostrato che spostare i thread non da' piu' nulla (fast, jobs, hr, aggressive entro lo 0,6 %) e che la GPU
+ resta a 48-50 ms a frame: il frame e' fermo li'. La risoluzione dinamica (540-720 righe di 3D, HUD sempre a 720)
+ esisteva ma in GTA IV NON SCENDEVA MAI (un errore nel suo budget). La U40 la fa funzionare davvero:
+      U40base       = le impostazioni della U34 a 720 righe fisse (il riferimento dentro l'avvio)
+      U40fast       = i thread di U39fast + risoluzione dinamica con 40 ms di GPU al massimo + mixer sopra il decoder XMA
+                      (contro il breve gracchiamento della U39)
+      U40aggressive = U40fast con 34 ms di GPU al massimo (scende fino a 540) + invio della GPU a pezzi durante il frame
+                      + una correzione candidata del lampeggio di lampioni e insegne
+      U40prof       = U40aggressive + misura del tempo GPU per tipo di lavoro (ultima fascia: piu' lenta, normale)
+ Nelle fasce fast e aggressive l'immagine 3D e' MENO NITIDA (meno righe): e' voluto. Il menu e l'HUD restano a 720.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u40
+NRO B:  theft4-ultimate-u40-pgo.nro   nome "Theft4-NX U40 - PGO"    versione 0.7.0-u40
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+[[PGO]][[/PGO]]
+Impostazioni della prova: 720p, frame_cap Off, msaa 1, risoluzione dinamica ACCESA (540-720; U40base la tiene a 720),
+segmenti di 45 s (10 s di assestamento prima di ciascuno). Clock standard (CPU 1020, GPU 460.8, memoria 1331.2 MHz),
+modalita' PORTATILE.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U39-fine  e  pgo  in  pgo-U39-fine  (se c'e').
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U39 (theft4-ultimate-u39-pgo.nro). La NRO U34 puo' restare.
+ 3. Copia TUTTO il contenuto di  ...\u40\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (NON cancellare deko3d_shaders.bin, pipeline_list.bin, la cartella renut).
+ 4. Crea il forwarder  "Theft4-NX U40 - PGO"  (Title ID nuovo).
+ Questo gta4.toml e' per la NRO U40: NON avviare altre NRO con questo file (per giocare con le vecchie rimetti il loro).
+
+Durante la prova NON aprire il menu del gioco, cerca di NON morire, stessa strada e stessa inquadratura di sempre,
+telecamera ferma, DI SERA o di NOTTE se puoi (lampioni e insegne accesi). Controller collegati PRIMA di avviare.
+
+CRONOMETRO: parte quando il caricamento finisce e controlli il personaggio (tempo di gioco). Il gioco riconosce da solo
+quel momento.
+
+===================================================================================================================
+AVVIO UNICO: NRO "Theft4-NX U40 - PGO", circa 9 minuti e mezzo di gioco + l'avvio
+===================================================================================================================
+ 1. Avvia, carica il salvataggio, CRONOMETRO quando controlli il personaggio, vai nella strada entro 2:00.
+ 2. Da 2:00 a 9:20 fermo. Il gioco cambia da solo (i primi 10 s di ogni fascia servono ad assestarsi):
+      2:00-2:55 aggressive | 2:55-3:50 base | 3:50-4:45 fast | 4:45-5:40 aggressive | 5:40-6:35 fast
+      6:35-7:30 base | 7:30-8:25 aggressive | 8:25-9:20 prof (piu' lenta: normale)
+    Annota per fascia:
+      - fps percepiti;
+      - NITIDEZZA: l'immagine in fast/aggressive e' accettabile? HUD, radar e scritte leggibili?
+      - LAMPEGGIO di lampioni, insegne, vetri delle auto: c'e' in base? c'e' in aggressive? (la correzione candidata e'
+        solo in aggressive e prof: se li' sparisce o cala, abbiamo trovato la causa);
+      - audio: gracchiamenti? in quale fascia?
+      - difetti grafici nuovi (righe, bordi sbagliati, ombre o luci spostate) a risoluzione ridotta: annota il minuto.
+ 3. A 9:30 chiudi (HOME, X).
+
+ Se si blocca o crasha: annota il minuto, poi nel gta4.toml della SD sostituisci
+      t4_bench_plan_u35 = "U40aggressive,U40base,U40fast,U40aggressive,U40fast,U40base,U40aggressive,U40prof"
+ con  t4_bench_plan_u35 = "U40fast,U40base,U40fast,U40base,U40fast"
+ e   t4_preset_u35 = "U40aggressive"  con  t4_preset_u35 = "U40fast" , e rifai l'avvio una volta.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - SD nel PC: copia in  ...\u40\  la cartella  sdmc:/switch/theft4-ultimate/logs  e il file  deko3d.log .
+ - Per giocare: copia  ...\u40\GIOCARE\gta4.toml  sopra quello della SD: parte in U40fast (risoluzione dinamica 540-720
+   con 40 ms di GPU). Se l'immagine ti sembra troppo morbida o vedi difetti metti  banjo_renut_dynamic_resolution = false .
+ - Scrivimi: fps percepiti per fascia, nitidezza, lampeggio (base contro aggressive), audio, difetti, crash.
