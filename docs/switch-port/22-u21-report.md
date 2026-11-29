@@ -2979,3 +2979,181 @@ simmetriche contro la deriva; catture SMAA ogni 15 s nell'ultima fascia), poi A 
 Facoltativo, dopo: 12-15 minuti di gioco con la NRO T per il profilo PGO nuovo. Se U37risk rompe l'immagine o
 si blocca, il LEGGIMI dice quale riga cambiare per tornare a U37base/U37fast.
 
+## 24. U38 (2026-11-29): U37 e la sua sessione di addestramento lette, lo streaming affamato sul core 3, il minuto prima del disclaimer, un profilo PGO nuovo
+
+### 24.1 La sessione U37 [SW, `out/console-runs/u37`, CSV, segmenti, `renut_*.log`, `rex_profile*.log` letti]
+
+Tre avvii: B `renut_001.log` (11:18:59-11:27:05, `57f17eb5f279+u37`), A `renut_002.log` (11:29:24-11:34:07, U34 PGO),
+T `PGO_TRAINING/logs/renut_001.log` (11:37:32-11:52:26, `57f17eb5f279+u37pgogen`). **La cartella `u37/MSAA` indicata
+nel prompt non esiste** (nessuna prova MSAA in U37, come da piano). Nessun avvio fallito nel CSV.
+
+| seg | avvio | preset effettivo | fps | ms | p95 | p99 | GPU | render | draw | core 0-3 % | audio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | B | U37risk | 17,46 | 57,26 | 60,61 | 63,35 | 51,70 | 28,65 | 3247 | 91/85/81/95 | 100 |
+| 2 | B | U37base | 16,72 | 59,82 | 65,94 | 70,30 | 49,81 | 27,64 | 3129 | 93/87/89/79 | 100 |
+| 3 | B | U37fast | 16,49 | 60,66 | 65,45 | 68,26 | 50,04 | 27,42 | 3040 | 92/85/83/97 | 99,95 |
+| 4 | B | U37base | 15,83 | 63,19 | 69,34 | 72,94 | 49,72 | 26,82 | 2971 | 94/87/89/79 | 100 |
+| 5 | B | U37risk | 16,72 | 59,80 | 64,06 | 66,19 | 51,06 | 26,67 | 2920 | 91/84/83/94 | 100 |
+| 6 | B | U37smaa | 16,47 | 60,71 | 65,05 | 67,43 | 52,80 | 26,14 | 2850 | 91/83/82/96 | 100 |
+| 7 | A | U25audio | 16,68 | 59,94 | 66,28 | 68,92 | 49,44 | 25,47 | 3259 | 94/88/89/80 | 100 |
+| 8 | A | U34mixR | 17,82 | 56,13 | 61,08 | 62,74 | 48,95 | 24,98 | 3132 | 91/84/83/96 | 100 |
+| 9 | A | U25audio | 16,28 | 61,43 | 69,03 | 71,78 | 48,68 | 23,50 | 3018 | 95/88/90/81 | 100 |
+
+- **Preset applicati:** le opzioni stampate a ogni segmento cambiano come previsto (seg 1 e 5: binning, depth lazy,
+  hand-over off, mixer 2 / RAGE Audio 1; seg 6: solo SMAA in più di U37fast).
+- **Coppie simmetriche (B, centrate sul seg 3):** U37risk 58,53 ms contro U37base 61,51 (**−4,8 %**, p95 −7,8 %);
+  U37fast 60,66 (−1,4 %, p95 −3,2 %). GPU: U37risk 51,38 contro 49,77 ms (**+1,6 ms**): il tiled cache costa GPU, non
+  ne fa risparmiare; il guadagno del frame viene dalla parte CPU (hand-over spento o variazione). SMAA: GPU +2,8 ms
+  (52,80), frame invariato.
+- **A (U34):** U34mixR −7,5 % (p95 −9,7 %) contro la media dei due U25audio: settima conferma del mixer sul core 3.
+- **NRO U37 contro U34 alla stessa ora e con lo stesso preset:** non c'è una fascia con lo stesso preset alla stessa
+  ora; i due riferimenti (B 59,82/63,19, A 59,94/61,43) sono uguali entro la deriva: **port 260 + profilo U33 = U34**.
+- **Worker:** task worker 49-53 % in tutto (tre thread), RAGE Audio 25-38 %, streamer 0,1-1,9 %, mixer 46-49 %.
+- **Avvio di B: il "minuto"** è misurato. `renut_001.log`: 11:18:59 inizio, **52,1 s di silenzio** nel log dentro la
+  lettura della cache DKSH (`deko3d_shaders.bin`, 9373 varianti, 23,7 MB), primo frame 11:19:58; poi ~55 s di schermata
+  di caricamento a 60 fps; gioco da ~11:20:55. A e T, subito dopo: la stessa lettura 2,6 s. Causa nel codice:
+  `LoadCache` faceva un `fseek` e tre `fread` piccoli per record, e ogni `fseek` svuota il buffer di stdio: 9373
+  letture SD sparse, ~5,5 ms l'una a SD fredda (prima esecuzione della sessione), 0,28 ms dopo. **Il piano di U37 partiva
+  quindi dopo ~64 s di gioco, non 120**: i 120 s si contavano dal primo frame (logo e caricamento compresi).
+
+### 24.2 Streaming [SW: righe `[io]` dei tre log; codice: `host_path_file.cpp`, `gta4_threads.cpp`, preset]
+
+La catena, con dove i log la misurano:
+1. **Richiesta** (thread principale di GTA IV, la coda di pgStreamer): non misurata.
+2. **Lettura SD** (i due thread `[RAGE] pgStreamer::Worker`, `NtReadFile` → `HostPathFile::ReadSync` → `pread`):
+   misurata (`[io] 15 s`: letture, MB, ms dentro le letture, la peggiore; `SLOW` > 8 ms; `(REREAD)`).
+3. **Decompressione LZX** (stesso thread streamer): CPU dello streamer 0,1-1,9 % di un core nei segmenti B e A.
+4-6. **Elaborazione, allocazione, preparazione** (stesso thread, poi il thread principale): non misurate.
+7. **Upload GPU**: Renut carica una texture al primo uso (hash della memoria guest): `textures: 599 checks proven, 8
+   hashed`, nessuna attesa.
+8. **Attivazione nel mondo** (thread principale): non misurata.
+
+Cosa dicono i numeri:
+- **Il collo di bottiglia è l'attesa dentro le letture, non la banda né la decompressione.** In strada il gioco legge
+  poco (2-12 MB ogni 15 s, 0,2-0,8 MB/s) ma con **~8 ms per lettura** da 32 KB (B 11:24:07: 220 letture, 8 MB, 1868 ms;
+  A 11:33:17: 392, 12,2 MB, 3080 ms). Lo streamer usa poca CPU: aspetta.
+- **Il 67-77 % delle letture è sequenziale** (`[io] ranges: ... sequential`), il **20-80 % dei byte è riletto**
+  (`already read before`), ma la finestra di read-ahead non serve nulla in gioco (`window: 0 hits / 0 fills / 300
+  direct`): le finestre si decidono all'apertura con un limite di 16, il gioco tiene aperti i suoi archivi per tutta la
+  sessione, e i primi 16 file aperti all'avvio hanno preso tutti i posti tenendoli anche dopo che l'audit li aveva spenti.
+  La cache per intervalli (64 MB) ha una soglia di 256 KB: le letture da 32 KB non ci entrano (`47 below the floor`).
+- **Lo streamer affamato sul core 3.** Il layout CPU+audio (alla base di U25audio e di tutti i preset successivi) mette
+  lo streamer sul core 3 (chiave 2) a 0x3B, con disk cache, path server, log, uam e lavori di Renut; U34mixR ci ha
+  aggiunto il mixer (0x2D, metà core). Sul core 3 i thread di gioco a 0x3B non sono a tempo (la priorità di preemption è
+  quella di sistema): la ripresa di una lettura aspetta qualunque 0x3B in corsa e il mixer. Misura, la stessa fase (il
+  caricamento della strada e i due intervalli da 15 s dopo): **B (U37risk, mixer sul core 3) 77,7 / 19,3 / 24,9 MB in
+  4356 / 5431 / 5272 ms, peggiori 69 / 236 / 355 ms; A (U25audio, mixer fuori) 87,6 / 23,0 / 40,9 MB in 4191 / 1929 /
+  3530 ms, peggiori 40 / 32 / 29 ms**: dopo il caricamento B impiega 212-281 ms per MB, A 84-86 (circa tre volte meno),
+  e le letture peggiori di B sono 7-12 volte più lunghe.
+
+**L'addestramento PGO (T), 15 minuti:**
+
+| seg | preset | fps | ms | p95 | over 100 ms | GPU | render | draw | core 3 % | audio |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | U37risk | 11,03 | 90,66 | 113,20 | 130 | 50,89 | 77,66 | 3912 | 99,6 | 81,46 |
+| 2 | U37base | 8,98 | 111,41 | 135,69 | 311 | 40,86 | 63,38 | 2999 | 95,3 | 99,95 |
+| 3 | U37fast | 17,45 | 57,31 | 77,30 | 3 | 36,84 | 39,46 | **1740** | 99,7 | 84,43 |
+| 4 | U37base | 16,74 | 59,73 | 79,94 | 3 | 43,88 | 41,86 | **1695** | 89,1 | 100 |
+| 5 | U37risk | 11,79 | 84,85 | 104,36 | 48 | 46,07 | 68,79 | 3144 | 99,6 | 84,92 |
+| 6 | U37smaa | 16,61 | 60,21 | 69,03 | 8 | 50,37 | 53,82 | 2408 | 99,7 | 85,17 |
+
+- **T ha girato con il toml della prova** (i segmenti `U37B` con il piano U37risk...U37smaa), non con quello di GIOCARE
+  indicato dal LEGGIMI: il mixer sul core 3 per quattro fasce su sei.
+- **NRO T contro B:** stesso commit, stesse priorità e stesso layout, stesso toml; differenze: niente LTO, contatori su
+  ogni arco (`-fprofile-generate -fprofile-update=single`), 100 MB contro 71,6. Il codice strumentato è più lento
+  ovunque: render thread di Renut 53-78 ms a frame contro 26-29, `host_render` 56-89 % di un core, mixer 55-66 %.
+- **Audio disturbato:** 81-85 % dei blocchi consegnati nelle fasce con il mixer sul core 3 (core 3 al 99,6-99,7 %),
+  99,95-100 % nelle due U37base: il mixer strumentato non sta nel core 3.
+- **Strada sparita, texture e NPC mancanti, caricamenti lenti:** dentro le letture fino a **14,7 s per 15 s**
+  (11:41:29-11:42:31: 107-224 letture, 1,6-5,4 MB), letture singole fino a **6,3 s** (11:50:14) e 2,5 s (11:41:45); i
+  draw scendono a 1695-1740 nei seg 3-4 (il mondo non c'era: meno oggetti da disegnare, per questo quelle due fasce
+  "vanno" a 17 fps). Stessa causa della B, amplificata: streamer a 0x3B sul core 3 saturo.
+- **Shader:** 12 compilazioni uam in T (16,1 s in media, in background, aggiunte alla cache DKSH della SD), 0 in B.
+- **Il profilo:** `pgo/banjo_pgo_1.stream` (8,5 MB, 562 oggetti, una sessione, del build T). Rappresenta il codice
+  del renderer, dell'audio e del gioco in strada; sottorappresenta gli NPC e il traffico (mondo incompleto per minuti),
+  sovrarappresenta lo streaming. Con `-fprofile-partial-training` (già nelle opzioni) le funzioni mai eseguite non
+  diventano "fredde". **Usato per la B di U38, con questi limiti scritti; il prossimo profilo con una sessione a fasi
+  e il toml giusto (24.6).** Un solo gioco, una sola sessione: nessun profilo di altri giochi mescolato.
+
+### 24.3 Dove va la CPU [il flusso PGO di T letto come profilo d'esecuzione: `out/u38/pgo_rank2.py`]
+
+Il flusso contiene, per ogni funzione, i contatori degli archi eseguiti; l'id della funzione è il `profile_id` di GCC
+(pubbliche: CRC32 del nome assembler; statiche: CRC32 di file assoluto, nome e oggetto senza `.obj`, formula trovata
+per prova su `draw.cpp`: 183 statiche; le copie del gioco: il file è `generated/hot/n_<ID>.h`). Nomi trovati per il
+54,4 % dei conteggi. Sono archi eseguiti, non tempo.
+
+| quota | funzione | modulo |
+|---|---|---|
+| 6,1 % | `FastDrawLocked` | Renut, `draw.cpp` (19,4 % in tutto) |
+| 5,0 % | `theft4::anx::VoiceFilterRow<2, true>` (filtro voce NEON) | mixer |
+| 4,4 % | `sub_8216D7E0` (copia calda: il routing del mixer XAudio, 22,5 % del mixer nel devlog 16) | mixer |
+| 4,0 % | riverbero RAGE nativo (`n_rage_reverb_exact`, 828C6740) | mixer |
+| 2,1 % | `PushFloatConstants` | Renut |
+| 1,7 % | `PrefetchDeltaLines` | Renut, `queued.cpp` (7,2 % in tutto) |
+| 1,5 % | limiter RAGE nativo (828C5A58) | mixer |
+| 0,7-0,8 % ciascuna | `sub_82185E38` (mixer), `sub_82178398`, `sub_828A0A38`, `sub_827A52D8`, `sub_8294E390` | gioco |
+| 0,8-0,9 % ciascuna | `RenderStateIdLocked`, `FillTextures`, `SetLoopConstants`, `ShaderRegisters` | Renut |
+
+Copie calde del gioco ~45 % (mixer compreso), renderer ~31 %, **mixer ~16 %** (routing, filtro voce, riverbero, limiter,
+`sub_82185E38`). La CPU è satura (360 % di 400 % nei segmenti): non c'è un singolo punto che da solo dia il 30 %. La
+leva più concentrata è il mixer: occupa metà del core 3, dove servono spazio lo streamer (24.2), RAGE Audio e il decoder
+XMA; un mixer più leggero (per esempio il riverbero a metà frequenza, il filtro voce saltato per le voci a filtro
+neutro) libera core 3 e poi, spostando lì RAGE Audio, i core del gioco. È il primo candidato del ciclo successivo:
+richiede l'ascolto sulla console e non è in U38.
+
+### 24.4 Pipeline shader [codice + log]
+
+- **PC:** gli shader Xenos (microcodice del 360) sono tradotti offline in GLSL (`deko3d_glsl.bin`, nella NRO) e
+  compilati offline per Maxwell in DKSH da `tools/ultimate/gta4_dksh_cache.py` con uam (il compilatore GLSL di deko3d,
+  tag `uam110-sw8-bnx4`): `deko3d_shaders.bin`, 9373 varianti, 23,7 MB, specifico per Maxwell e per quel tag.
+- **Switch:** le varianti mancanti si compilano in background sul thread `uam compile` (core 3), mentre i draw usano la
+  variante generica (B: 3478 stadi in generica nel frattempo, 1163 letti dalla cache in background, **0 draw in attesa**),
+  e si **aggiungono alla stessa cache sulla SD** (persistente: T ne ha aggiunte 12). `pipeline_list.bin` (2,2 MB) elenca
+  gli stati delle pipeline per ricostruirle all'avvio (`rnbg pipeline prebuild worker`).
+- **Ricompilazioni inutili, stutter da compilazione:** nessuna nei log B/A (0 compilazioni, 0 attese). La sola cosa da
+  correggere era la lettura dell'indice della cache all'avvio (24.1, corretta in U38). Spostare altra compilazione sulla
+  Switch non ha vantaggi: tutto è già precompilato sul PC e persistente.
+
+### 24.5 Interventi U38 [implementato; PC: test; Switch: compilato]
+
+| file, funzione | prima | dopo | perché | rischio | test |
+|---|---|---|---|---|---|
+| `gta4_threads.cpp`, `PriorityOf` | streamer a 0x3B | chiave live `t4_prio_streamer` (-1 / 46 = 0x2E) | 24.2: le letture aspettano dietro i thread 0x3B e il mixer sul core 3 | lo streamer (~2-12 % di un core) davanti agli altri 0x3B del core 3 | `run_all` |
+| `host_path_file.cpp`, `ReadSync` / `FillWindow` / `DropLazyWindow` | finestre decise all'apertura, 16 in tutto, mai restituite | `rex_io_window_lazy` (live): finestra da 512 KB (`rex_io_window_lazy_kb`) presa alla seconda lettura sequenziale, fino a 64 file (`_max`), riempita solo da letture sequenziali, restituita quando l'audit fallisce (definitivamente alla quarta), riempimenti cercati e salvati nella cache per intervalli | 24.2: 67-77 % sequenziale a ~8 ms per 32 KB; 20-80 % di riletture | stessi byte (solo file di sola lettura); RAM: 32 MB di finestre al massimo, cache intervalli 192 MB nel toml | `run_all`; log `[io] ... lazy windows` |
+| `xboxkrnl_io.cpp` | — | la riga `[io] paths/window` conta finestre pigre e riempimenti dalla cache | verifica sul log | — | — |
+| `banjo_renut_deko3d.cpp`, `LoadCache` | `fseek` + 3 `fread` per record | intestazioni lette da un buffer di 4 MB | 24.1: 52,1 s a SD fredda | nessuno (stessa logica di troncamento) | sulla console: il numero di varianti deve restare 9373 |
+| `t4_bench.cpp`, `PlanTick` | piano contato dal primo frame | `t4_bench_origin_draws` (ingresso in gioco: 3 s di fila con ≥ N draw a frame; 300 s senza: primo frame), `t4_bench_play_after_s`; riga `[bench] gameplay entered` | 24.1: piano a ~64 s di gioco | nessuno (la A non la legge) | `run_all` |
+| `gta4_debug_options.*`, `bench_plan.h` | preset fino a U37 | U38base (35), U38fast (36), U38risk (37), U38stream (38) | 24.6 | — | `test_bench_plan` |
+| `build_switch.bat` | profilo sempre `pgo-inplace` | `THEFT4_PGO_DIR` (vuoto: `pgo-inplace`, passato sempre) | il profilo nuovo senza toccare quello U33 | — | configure: `banjo: PGO use (.../pgo-u37-trn)` |
+| profilo PGO | U33 (`pgo-inplace`, 562 .gcda del 26/11) | `ultimate/pgo-u37-trn`: il flusso di T con il nome della cartella riscritto (`pgo-inplace` → `pgo-u37-trn`, stessa lunghezza), `pgo_merge.py` | il codice di U37/U38 (port 260 nel renderer) con il suo profilo | profilo con i limiti di 24.2 | `pgo-inplace` verificato identico (hash) dopo il merge |
+
+Preset (tutti live): **U38base** = U25audio (riferimento); **U38stream** = U38base + streamer 0x2E + finestre pigre;
+**U38fast** = U34mixR + hand-over spento + streaming; **U38risk** = U38fast + decoder XMA sul core 3 (a 0x2B oggi
+interrompe il thread principale sui core 0-2: ~7-10 % di un core spostato; rischio audio). Tiled cache e depth lazy
+fuori da U38 (U37: +1,6 ms di GPU, nessun guadagno proprio). SMAA fuori (le catture U37smaa non sono tornate nei file
+copiati: da verificare sulla SD).
+
+**Valutato e non implementato in U38, con il motivo:**
+- Approssimazioni della simulazione (NPC, traffico, fisica, IA lontani): nessun punto d'ingresso noto nel codice
+  ricompilato del gioco; servirebbe prima il reverse engineering di `CPopulation` / `CPed` (funzioni non ancora
+  identificate nelle copie calde). Non tentato alla cieca.
+- Luci, ombre, riflessi meno frequenti: la GPU non limita oggi (frame 57-63 ms contro GPU 49-52); un risparmio di GPU
+  non cambia il frame finché la CPU non scende sotto ~50 ms. Stesso motivo per il DRS: **esiste e funziona su deko3d
+  nel codice (port 52 di sasrt-nx, `banjo_renut_dynamic_resolution`, passi a multipli di 36 righe, 5 s tra i cambi, budget
+  alzato al tempo della CPU); è di sola lettura all'avvio**, quindi in GIOCARE (540-720 righe = 75-100 %) e non nella
+  prova a risoluzione fissa. Non verificato su GTA IV.
+- Riscrittura nativa di funzioni del gioco: le più calde sono già copie localizzate; senza i nomi delle statiche degli
+  shard (24.3) la scelta sarebbe alla cieca.
+- Port della base 316, 375/377, 270-271, 282: stessi conflitti di U37 (23.3), invariati.
+
+### 24.6 La prova U38 e l'addestramento [pacchetto]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 35-38). `config_check`: PASS, 0 avvisi; da U37 (ccce0e6) **6 chiavi nuove** (`t4_prio_streamer`, `rex_io_window_lazy`, `_kb`, `_max`, `t4_bench_origin_draws`, `t4_bench_play_after_s`), **0 default effettivi cambiati**; snapshot aggiornato. I tre toml del pacchetto: PASS.
+- **NRO B** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate/pgo-u37-trn`, 685 passi, il link LTO compreso): `e143f42bf641+u38`, 71.403.717 byte, SHA-256 `f85e85ec87bd700f43b39eea620ecb66bd3c7994df83e43b050b386e4875ad81`, NACP "Theft4-NX U38 - PGO", `0.7.0-u38`, LTO e `BANJO_PGO=use` con il profilo della sessione U37.
+- NRO A: la U34 PGO, `9cea638bd445+u34pgo`, SHA-256 `f25f3cd36ad9e8d6f9935b3b18798d602b6dad6e4bb9b9281b637a12319b625f` (non legge le chiavi `*_u35`: un toml per due).
+- **NRO T** (`build_switch.bat pgogen`, stesso commit): `e143f42bf641+u38pgogen`, 100.104.389 byte, SHA-256 `ea47eded18489b0c96b12a34a45b951f0aae790b5b99e77fd2acbb0c7ee522ec`, NACP "Theft4-NX U38 - PGO training", `0.7.0-u38pgogen`.
+- Pacchetto `out/console-runs/u38` (`tools/ultimate/run_packages/u38/assemble_u38.py`, toml da `make_tomls.py`).
+- **Non verificato sulla Switch:** niente di U38.
+
+La prova: B (U38) con il piano dall'ingresso in gioco + 120 s: `U38risk, U38base, U38fast, U38stream, U38fast, U38base, U38risk` (2:00-7:50 di gioco, ogni coppia centrata sulla quarta fascia), poi A (U34) da 175 s dopo il suo primo frame: `U25audio, U34mixR, U25audio`. Facoltativo, dopo: l'addestramento con la NRO T e il suo toml (U38stream, nessun benchmark), in quattro fasi (a piedi tra la gente, in auto per più quartieri, azione, interni).
+
