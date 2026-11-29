@@ -1,0 +1,72 @@
+Theft4-NX U41 - prova sulla console (2 avvii: ~10 minuti + ~4 minuti, una sola NRO).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 27 (U41); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+COSA SI PROVA
+ La U40 ha mostrato che a 540 righe la GPU (43 ms) resta ferma ~12 ms di ogni frame da 55 ms e che i quattro core sono
+ all'83-97 %: ora il limite e' la CPU (il gioco, i suoi thread di lavoro, i due thread di rendering, l'audio). Ogni auto e
+ ogni pedone costano lavoro su tutti i thread e sulla GPU. La U41 prova a dimezzare la popolazione della citta':
+      U41base       = 720 righe fisse, popolazione normale (il riferimento dentro l'avvio)
+      U41fast       = come U40fast: risoluzione dinamica 540-720 (40 ms di GPU) + i thread di U39fast + mixer sopra l'XMA
+      U41aggressive = U41fast + META' del traffico, delle auto parcheggiate e dei pedoni (si vede: e' voluto)
+      U41prof       = U41aggressive + misure (ultima fascia: piu' lenta, normale)
+ La popolazione cambia piano piano (le auto e le persone spariscono quando non le guardi): i primi 20 s di ogni fascia
+ servono ad assestarsi. Tolti dalla U40aggressive: l'invio a pezzi e la barriera del lampeggio (nessun guadagno, il
+ lampeggio c'era ancora).
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u41
+NRO B:  theft4-ultimate-u41-pgo.nro   nome "Theft4-NX U41 - PGO"    versione 0.7.0-u41
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+[[PGO]][[/PGO]]
+Impostazioni: 720p, frame_cap Off, msaa 1, risoluzione dinamica ACCESA (540-720; U41base la tiene a 720), segmenti di
+40 s (20 s di assestamento prima di ciascuno). Clock standard (CPU 1020, GPU 460.8, memoria 1331.2 MHz), PORTATILE.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U40-fine  e  pgo  in  pgo-U40-fine  (se c'e').
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U40 (theft4-ultimate-u40-pgo.nro).
+ 3. Copia TUTTO il contenuto di  ...\u41\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (NON cancellare deko3d_shaders.bin, pipeline_list.bin, la cartella renut).
+ 4. Crea il forwarder  "Theft4-NX U41 - PGO"  (Title ID nuovo).
+ Questo gta4.toml e' per la NRO U41: NON avviare altre NRO con questo file.
+
+Durante le prove NON aprire il menu del gioco, cerca di NON morire, stessa strada e stessa inquadratura di sempre,
+telecamera ferma, possibilmente alla stessa ora del gioco della U40. Controller collegati PRIMA di avviare.
+CRONOMETRO: parte quando il caricamento finisce e controlli il personaggio (il gioco riconosce da solo quel momento).
+
+===================================================================================================================
+AVVIO 1: la prova, circa 10 minuti di gioco
+===================================================================================================================
+ 1. Avvia, carica il salvataggio, CRONOMETRO quando controlli il personaggio, vai nella strada entro 2:00.
+ 2. Da 2:00 a 10:00 fermo. Il gioco cambia da solo:
+      2:00-3:00 aggressive | 3:00-4:00 base | 4:00-5:00 fast | 5:00-6:00 aggressive | 6:00-7:00 fast
+      7:00-8:00 base | 8:00-9:00 aggressive | 9:00-10:00 prof (piu' lenta: normale)
+    Annota per fascia: fps percepiti; quanta gente e quante auto vedi (aggressive deve averne circa la meta'); se la
+    citta' in aggressive ti sembra accettabile o troppo vuota; audio; difetti; il lampeggio di lampioni e insegne.
+ 3. A 10:10 chiudi (HOME, X).
+ 4. SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/logs  in  ...\u41\logs-1 , poi sulla SD rinominala
+    logs-U41-1 .
+
+ Se si blocca o crasha: annota il minuto; nel gta4.toml della SD sostituisci
+      t4_bench_plan_u35 = "U41aggressive,U41base,U41fast,U41aggressive,U41fast,U41base,U41aggressive,U41prof"
+ con  t4_bench_plan_u35 = "U41fast,U41base,U41fast,U41base"   e   t4_preset_u35 = "U41aggressive"  con
+ t4_preset_u35 = "U41fast" , e rifai l'avvio una volta.
+
+===================================================================================================================
+AVVIO 2: la diagnosi, circa 4 minuti di gioco
+===================================================================================================================
+ Serve a vedere CHI aspetta CHI nel frame, quali shader della GPU non scalano a 540 righe, e quanto costa meno il mixer
+ se il gioco mixa in stereo invece che in 5.1. E' piu' lenta: normale.
+ 1. Copia  ...\u41\DIAGNOSI\gta4.toml  sopra quello della SD.
+ 2. Avvia, stessa strada, CRONOMETRO, fermo da 2:00 a 4:00. Ascolta l'audio: e' in stereo dal gioco; dimmi se suona
+    diverso (piu' piatto, voci mancanti, volumi strani).
+ 3. A 4:10 chiudi. SD nel PC: copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u41\logs-2  e il file  deko3d.log .
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Per giocare: copia  ...\u41\GIOCARE\gta4.toml  sopra quello della SD: parte in U41fast. Se la citta' a meta'
+   ti va bene e vuoi piu' fps, nel toml metti  t4_preset_u35 = "U41aggressive" .
+ - Scrivimi: fps percepiti per fascia, la citta' in aggressive (accettabile?), audio (avvio 1 e avvio 2), lampeggio,
+   difetti, crash.

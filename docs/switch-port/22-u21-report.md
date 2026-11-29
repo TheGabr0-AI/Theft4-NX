@@ -3306,3 +3306,101 @@ toml "da giocare" non faceva niente.
 
 La prova: un avvio, dall'ingresso in gioco + 120 s, 10 s di assestamento e 45 s per fascia: `U40aggressive, U40base, U40fast, U40aggressive, U40fast, U40base, U40aggressive, U40prof` (2:00-9:20 di gioco; ogni preset centrato sulla quarta fascia). Da leggere: ms, p95, p99, GPU e `lines` per preset; l'audio; le barriere di FL1 nel log; il profilo GPU per tipo di lavoro a risoluzione ridotta (U40prof: che cosa scala e che cosa no); le note dell'utente su nitidezza e lampeggio.
 
+## 27. U41 (2026-11-29): U40 letta (la DRS scende davvero a 540, ma la GPU non è più il limite), la popolazione di GTA IV dimezzabile dal vivo, un avvio di diagnosi
+
+### 27.1 La sessione U40 [SW, `out/console-runs/u40`, CSV, `renut_001.log`, `rex_profile.log`, `banjo_profiler.log` letti]
+
+B `20e0c94a3b6f+u40`, un avvio, 8 segmenti. Medie per preset:
+
+| preset | seg | ms | fps | p95 | p99 | GPU | render (Renut) | righe 3D | audio % |
+|---|---|---|---|---|---|---|---|---|---|
+| U40base | 2, 6 | 61,13 | 16,4 | 67,28 | 71,36 | 48,80 | 26,59 | 720 | 100 |
+| U40fast | 3, 5 | 55,28 | 18,1 | 65,34 | 75,72 | 43,15 | 30,13 | 540 | 100 |
+| U40aggressive | 1, 4 | 55,57 | 18,0 | 71,01 | 80,47 | 45,59 | 34,90 | 540 | 100 |
+| U40aggressive | 7 | 61,53 | 16,3 | 83,45 | 95,57 | 42,20 | 35,16 | 555 | 100 (stallo di 1,64 s) |
+| U40prof | 8 | 62,03 | (misura) | 84,53 | 101,15 | 42,42 | 35,46 | 544 | 100 |
+
+- **La DRS funziona:** in fast e aggressive l'altezza media è **540 righe** (il minimo): il budget di 40 ms non è mai
+  raggiunto. **GPU −5,65 ms (−11,6 %)** a 540 contro 720 nello stesso avvio, per il 56 % dei pixel.
+- **fast contro base −9,6 %** sulla media (16,4 → 18,1 fps), ma due effetti insieme: il layout di U39fast valeva
+  −4,7 % nella U39; la DRS ~−5 %. p95 −2,9 %, **p99 +6 %** (code più lunghe a 540).
+- **aggressive = fast** sulla media (55,57 contro 55,28 senza il segmento 7), **GPU +2,4 ms** (kick submit + ~100
+  barriere a frame di FL1), code peggiori, attese del thread di gioco sulle fence ~9,5 ms a frame contro 3-4 in fast.
+  **KS1 e FL1 → N.** L'utente: il lampeggio di insegne, vetri e luci c'è ancora in aggressive: FL1 non è la causa.
+- **Audio 100 % in tutti i segmenti** (mixer a 0x2A sopra il decoder XMA): il gracchiamento della U39 non si è ripetuto
+  (AU1 → C).
+
+### 27.2 Che cosa scala con la risoluzione e che cosa no [profilo GPU U33 a 720 contro U40prof a 540]
+
+| lavoro | U33, 720 righe | U40prof, 540 righe |
+|---|---|---|
+| draw 1280x720 / 960x540 colore+depth (G-buffer, luci, passaggi a schermo intero) | 22,75 ms (804 draw) | **23,44 ms** (769 draw) |
+| resolve di colore | 7,43 | 3,97 |
+| ombre (1280² → 960²) | 6,73 (1.973 draw) | 5,47 (1.685 draw) |
+| `B3D10598` e il ripristino (colore) | 4,31 | 3,28 |
+| resolve di depth | 1,91 | 1,04 |
+| present + upscale | 1,25 | 1,89 |
+
+**Il passaggio principale non scala** (22,7 → 23,4 ms) benché a 720 fosse fatto per due terzi di passaggi a schermo
+intero (`7B14CAC2` 3,6, `CC0C2F31` 2,9, luci `E500863C` 2,8, volumi 2,4 ms...). Scalano i resolve e le ombre (meno draw).
+Nello stesso avvio U40: solo ~13 ms dei 49 di GPU a 720 sono proporzionali ai pixel. La scena (sera, U40) non è quella
+del profilo U33 e il profilo U40 non ha la suddivisione per shader (letta solo all'avvio): **l'avvio 2 della U41 la
+misura a 540 con i contatori dei pixel** (se i passaggi a schermo intero ombreggiano ancora 0,92 M pixel, la DRS non li
+riduce davvero; se ne ombreggiano 0,52 M, il loro costo non viene dai pixel: banda contesa con la CPU, U34 FLICKER: a 10
+fps la GPU scende di 4,7 ms).
+
+### 27.3 Dove sta il limite adesso [SW, CSV U38-U40, censimento delle attese U27]
+
+- A 540 righe **la GPU lavora 43 ms in un frame di 55**: è ferma ~22 % del tempo. Il frame è della CPU.
+- **I quattro core sono occupati all'83-97 %** (fast: 88 / 83 / 84 / 97 %): ~3,3 core di lavoro a frame (gioco 31,7 ms,
+  render di Renut 26,7, mixer 26, RenderThread del gioco 24,4, worker dei lavori 31, RAGE Audio 13, animazioni 11).
+- **Thread principale + RenderThread del gioco = 95-110 % di un core in tutti i 26 segmenti U38-U40**: lavorano quasi
+  uno dopo l'altro. Il codice di GTA IV è asincrono (`sub_82192C28`: il thread principale aspetta la fine del frame
+  precedente all'inizio, `sub_82193000` il RenderThread aspetta il via; il flag di modo sincrono `+4040` resta 0, si
+  cambia solo da un widget di debug). Il censimento U27 diceva: il RenderThread aspetta il via del thread principale il
+  46 % del tempo; il thread principale aspetta i suoi worker. Il percorso critico è **il thread principale e i lavori
+  che aspetta**, rallentati da tutto ciò che occupa i core (i thread di rendering sono sopra i worker).
+- Conseguenza: altra GPU tolta da sola non porta a 23-27 fps; servono meno lavoro CPU (−25 % circa per 40 ms) **e** la
+  GPU sotto i 40 ms. La leva che toglie lavoro a tutti i thread insieme è la quantità di mondo simulato e disegnato.
+
+### 27.4 Interventi U41 [implementato; PC: test; Switch: compilato]
+
+| file, funzione | prima | dopo | perché | rischio |
+|---|---|---|---|---|
+| `cpu/gta4_population.cpp` (nuovo) | i moltiplicatori di densità del gioco com'erano | `t4_density_traffic`, `_parked`, `_peds`, `_scenario` live (1 = la console): a ogni frame la richiesta del gioco × la chiave | 27.3: ogni auto e pedone costa IA, animazione, fisica, visibilità, draw su ogni thread e sulla GPU | città più vuota (voluto); la popolazione segue in secondi |
+| `cpu/t4_bench.cpp` | — | chiama la popolazione a ogni frame; il `seg_*.txt` scrive "richiesta → effettiva" per canale | prova che la chiave agisce | — |
+| preset | U40 | **U41base** = U40base; **U41fast** = U40fast; **U41aggressive** = U40fast a 34 ms + popolazione 0,5; **U41prof** = aggressive + profili | 27.1: tolti kick submit e FL1 | — |
+
+**Come sono stati trovati i moltiplicatori [codice].** Un'altra ricompilazione di GTA IV (LibertyRecomp, USA TU8,
+`glue/rexglue-sdk-main/gta4-recomp/src/gta4_population_hooks.cpp` nel repository) documenta i suoi: i setter dei
+comandi di script (uno scrive lo stesso argomento nei due globali dei veicoli, poi uno ciascuno, a 0x20 e 0x18 byte) e
+i setter dei pedoni (ambientali, poi scenario corrente/prossimo, a 0x10). I suoi indirizzi non esistono in questo
+eseguibile (EU); le stesse forme e le stesse distanze sì: `sub_8255E240/E260/E278` → auto **0x82A2FC30**, parcheggiate
+**0x82A2FC34** (lette da `sub_8232BAA8`, `sub_8232BCC8`, `sub_8232DED8` / `sub_821CC588`, azzerate all'avvio da
+`sub_8232A278`); `sub_8238AC90` → pedoni **0x82A30E74** (letti da `sub_821CD2C8`), `sub_8238ACA0` → scenario
+**0x82A30E78 / 0x82A30E7C** (letti da `sub_8238B278`), tutti e tre azzerati da `sub_8238C9B8`. I setter sono anche
+copiati inline altrove, quindi la chiave agisce sul valore in memoria (una volta a frame), non sui setter; prima della
+prima scrittura le parole dei setter sono confrontate in memoria (un altro eseguibile lascia la funzione spenta, nel
+log). La distanza di disegno dello stesso port (`flt_82A931BC`) non ha un corrispondente sicuro qui: non toccata.
+
+**L'avvio 2 (DIAGNOSI)**, lo stesso NRO con quello che si legge solo all'avvio: `t4_wait_census` (chi aspetta chi, con
+chi lo sveglia: il percorso critico del frame), il profilo GPU per shader con i contatori dei pixel a 540 righe, e
+`audio_speaker_config = 1` (il gioco mixa per due canali invece di 5.1: i ms a blocco del mixer contro l'avvio 1).
+
+**Valutato e non fatto [codice, dati]:**
+- Altre riduzioni della GPU (ombre a frequenza ridotta, resolve, upscale nel present): a 540 la GPU non è il limite;
+  aspettano la suddivisione per shader dell'avvio 2.
+- Riscritture native: il thread principale resta piatto; `sub_8294E390` (28 % dei worker, la visibilità con i piani
+  del frustum) è una funzione di 2.111 righe già nella copia calda: non riscrivibile senza una prova sulla console.
+- Isolare il thread principale su un core, il RenderThread sotto i worker: posizionamento, esaurito dalla U39; dopo il
+  censimento.
+
+### 27.5 Build e prova [pacchetto]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 49-52 e il piano U41). `config_check`: PASS, 0 avvisi; da U40 (b05f2b3) **4 chiavi nuove** (`t4_density_traffic`, `_parked`, `_peds`, `_scenario`, tutte 1.0), **0 default effettivi cambiati**; snapshot aggiornato (1576 chiavi). I tre toml del pacchetto: PASS.
+- **NRO B** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate/pgo-u38-trn`, 11 passi incrementali, il link LTO compreso): `cda3ea427a0c+u41`, 71.481.541 byte, SHA-256 `6e6544198dc66269cb709e5e39921e63461d794bf93181273e398c7c2d9c3dd7`, NACP "Theft4-NX U41 - PGO", `0.7.0-u41`, LTO e `BANJO_PGO=use`. Nell'ELF: lo stamp, `t4_density_traffic`, `U41aggressive`, `[population]`.
+- Pacchetto `out/console-runs/u41` (`tools/ultimate/run_packages/u41/assemble_u41.py`, toml da `make_tomls.py`): COPY_TO_SD (avvio 1), DIAGNOSI (avvio 2), GIOCARE.
+- **Non verificato sulla Switch:** niente di U41, nemmeno che le parole dei setter in memoria siano quelle attese (il log dice `[population] the density setters found` oppure `another executable`).
+
+Avvio 1: dall'ingresso in gioco + 120 s, 20 s di assestamento e 40 s per fascia: `U41aggressive, U41base, U41fast, U41aggressive, U41fast, U41base, U41aggressive, U41prof` (2:00-10:00). Avvio 2: `U41prof` due volte con il censimento delle attese, il profilo GPU per shader e il mix stereo (2:00-4:00). Da leggere: ms, p95, p99, GPU, `lines` e "population at the end" per preset; il censimento (`[waits]`: chi aspetta chi nel frame); il profilo per shader a 540 con i pixel; `mixer_ms_block` dell'avvio 2 contro l'1; le note dell'utente sulla città dimezzata.
+
