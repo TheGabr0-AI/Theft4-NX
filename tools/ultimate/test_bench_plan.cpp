@@ -91,6 +91,11 @@ int main() {
   CHECK(PresetIndex("U41prof") == 52);
   CHECK((ParsePlan("U41aggressive,U41base,U41fast,U41aggressive,U41fast,U41base,U41aggressive,U41prof") ==
          std::vector<int>{51, 49, 50, 51, 50, 49, 51, 52}));
+  CHECK(PresetIndex("U42base") == 53);  // U42
+  CHECK(PresetIndex("u42fast") == 54);
+  CHECK(PresetIndex("U42aggressive") == 55);
+  CHECK((ParsePlan("U42aggressive,U42base,U42fast,U42aggressive,U42fast,U42base,U42aggressive") ==
+         std::vector<int>{55, 53, 54, 55, 54, 53, 55}));
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);

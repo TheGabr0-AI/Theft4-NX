@@ -29,7 +29,8 @@ const char* PresetName(int preset) {
                                        "U38base", "U38fast", "U38risk", "U38stream",
                                        "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
                                        "U40base", "U40fast", "U40aggressive", "U40prof",
-                                       "U41base", "U41fast", "U41aggressive", "U41prof"};
+                                       "U41base", "U41fast", "U41aggressive", "U41prof",
+                                       "U42base", "U42fast", "U42aggressive"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -444,6 +445,17 @@ std::vector<Option> Make() {
     x.preset[kU41Prof] = x.preset[kU41Aggressive];
     if (key == "switch_profile_stacks") x.preset[kU41Prof] = "true";
     if (key == "renut_gpu_profile") x.preset[kU41Prof] = "10";
+  }
+  // U42 (gta4_debug_options.h): the population at 1 in all three (U41's presets leave t4_density_* at their default 1
+  // except aggressive and prof, which U42 does not inherit).
+  for (Option& x : o) {
+    x.preset[kU42Base] = x.preset[kU41Base];
+    x.preset[kU42Fast] = x.preset[kU42Aggressive] = x.preset[kU41Fast];
+    const std::string_view key = x.key;
+    if (key == "t4_drs_budget_ms") x.preset[kU42Aggressive] = "34";
+    if (key == "t4_prio_main") x.preset[kU42Aggressive] = "57";
+    if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers") x.preset[kU42Aggressive] = "58";
+    if (key == "t4_prio_render") x.preset[kU42Aggressive] = "-1";  // its own 0x3B (registered there)
   }
   return o;
 }

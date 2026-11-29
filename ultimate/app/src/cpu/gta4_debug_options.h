@@ -22,9 +22,15 @@ enum Preset {
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
   kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream,
   kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kU40Base, kU40Fast, kU40Aggressive, kU40Prof,
-  kU41Base, kU41Fast, kU41Aggressive, kU41Prof,
+  kU41Base, kU41Fast, kU41Aggressive, kU41Prof, kU42Base, kU42Fast, kU42Aggressive,
   kPresetCount
 };
+// U42 (docs/switch-port/22 section 28): the population at the console's density in all three (t4_density_* 1).
+// U42base = U41base (720 lines); U42fast = U41fast (the dynamic resolution at 540, U39fast's layout, the mixer at 0x2A);
+// U42aggressive = U42fast on a 34 ms budget + the frame's critical path first (U41's wait census: the main thread
+// waits ~24 % of its time for the task workers' jobs and ~13 % for the animation workers, while GTA IV's render thread
+// waits ~30 % for the main thread's kick): the main thread at 0x39, the task and animation workers at 0x3A, the render
+// thread back to 0x3B, below them.
 // U41 (docs/switch-port/22 section 27): U41base = U40base (720 lines, the reference); U41fast = U40fast, what U40's run
 // confirmed (the dynamic resolution at 540 on a 40 ms budget, U39fast's layout, the mixer at 0x2A); U41aggressive =
 // U41fast on a 34 ms budget + GTA IV's population at half its density (t4_density_*: traffic, parked cars, ambient and
