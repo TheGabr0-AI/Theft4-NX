@@ -3404,3 +3404,101 @@ chi lo sveglia: il percorso critico del frame), il profilo GPU per shader con i 
 
 Avvio 1: dall'ingresso in gioco + 120 s, 20 s di assestamento e 40 s per fascia: `U41aggressive, U41base, U41fast, U41aggressive, U41fast, U41base, U41aggressive, U41prof` (2:00-10:00). Avvio 2: `U41prof` due volte con il censimento delle attese, il profilo GPU per shader e il mix stereo (2:00-4:00). Da leggere: ms, p95, p99, GPU, `lines` e "population at the end" per preset; il censimento (`[waits]`: chi aspetta chi nel frame); il profilo per shader a 540 con i pixel; `mixer_ms_block` dell'avvio 2 contro l'1; le note dell'utente sulla città dimezzata.
 
+## 28. U42 (2026-11-29): U41 letta (la popolazione a metà vale −11,7 %, il percorso critico è il thread principale che aspetta i suoi worker, `sub_8294E390` è la collisione e non la visibilità), la popolazione originale in tutti i preset
+
+### 28.1 La sessione U41 [SW, `out/console-runs/u41` avvio 1 e `DIAGNOSI`, CSV, `seg_*.txt`, `renut_001.log`, `rex_profile.log` letti]
+
+B `cda3ea427a0c+u41`. Avvio 1, medie per preset (il preset attivo e la popolazione per segmento dal `seg_*.txt`:
+"traffic 1.00 -> 0.50" in aggressive e prof, "1.00 -> 1.00" in base e fast; le parole dei setter sono state trovate,
+`[population] the density setters found`):
+
+| preset | seg | popolazione | ms | fps | p95 | p99 | max | GPU | righe | audio % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| U41base | 2, 6 | 1,0 | 61,84 | 16,2 | 69,62 | 75,60 | 146 | 49,39 | 720 | 99,93-100 |
+| U41fast | 3, 5 | 1,0 | 53,45 | 18,7 | 64,09 | 76,70 | 259 | 42,59 | 540 | 100 |
+| U41aggressive | 1, 4, 7 | 0,5 | 47,17 | 21,2 | 57,13 | 67,71 | 559 | 42,76 | 540 | 100 |
+| U41prof | 8 | 0,5 | 45,28 | (campionatore) | 54,01 | 63,03 | 70 | 41,91 | 540 | 100 |
+
+- **Gli effetti separati:** fast contro base −13,6 % (il layout di U39fast, ~−5 %, e la DRS a 540, la GPU −6,8 ms);
+  **aggressive contro fast −11,7 % (+13 % di fps) dalla sola popolazione** (stessa DRS a 540: il budget di 34 contro
+  40 ms non cambia nulla, entrambe al minimo). Il thread principale 31,2 → 25,4 ms a frame, i worker dei lavori 25,2 →
+  20,9. Con la popolazione a metà il frame (47 ms) è quasi alla GPU (42,8): l'unica configurazione vicina ai 23 fps.
+- Gli scatti di aggressive (234 e 559 ms) sono lo streaming della popolazione che cambia a ogni fascia.
+- **Avvio 2 (DIAGNOSI, U41prof due volte, popolazione 0,5, censimento e profili accesi):** 22,4 e 20,7 fps, non
+  confrontabili (misure accese).
+- **Stereo (`audio_speaker_config = 1`): nessun effetto.** Mixer 2,42-2,43 ms a blocco contro 2,38-2,52 dell'avvio 1:
+  GTA IV continua a mixare in 5.1.
+
+### 28.2 Chi aspetta chi [SW, `t4_wait_census`, DIAGNOSI, 11 blocchi da 10 s nei due segmenti]
+
+| thread | attesa | su chi |
+|---|---|---|
+| thread principale (id 4) | **395 ms/s** | worker dei lavori 7/8/9 (`WaitForMultiple`, ~2 a frame ciascuno) **~238 ms/s**; worker delle animazioni 17/18/19 ~128 ms/s; RenderThread 26 ms/s |
+| RenderThread del gioco (id 10) | **300 ms/s** | il via del thread principale (`sub_82193000`, il semaforo +4020) |
+| worker dei lavori (7, 8, 9) | ~765 ms/s ciascuno | svegliati dal thread principale ~750 volte al secondo ciascuno |
+
+**Il percorso critico è il thread principale: il suo lavoro (~57 % del tempo) più l'attesa dei lavori che affida ai
+worker (~24 %) e alle animazioni (~13 %).** Il RenderThread ha margine (aspetta il 30 %). Le catene dei chiamanti sono
+vuote in questa build (le copie calde tengono `r1` in un registro locale e non scrivono la catena dei frame): solo chi
+sveglia chi.
+
+### 28.3 La funzione del 28 % [codice: `sub_8294E390`, 859 istruzioni PPC; campioni DIAGNOSI]
+
+Non è la visibilità: è il **supporto della collisione** (GJK) di RAGE. Uno `switch` su 13 tipi di forma (sfera,
+capsula, box, poliedro...) e, per i poliedri, un ciclo che cerca il vertice di massimo prodotto scalare lungo una
+direzione su vertici quantizzati a 16 bit (`lvlx`/`lvrx`, `vupkhsh`, `vcfsx`, `vmaddfp`, `vmsum3fp128`, `vcmpgtfp`,
+`vsel`; quattro vertici per giro). Nei campioni della DIAGNOSI è il 16 % dei worker dei lavori (28 % nella U39), poi
+`sub_82221530` 10 %, `sub_821C2D10` 7 %, `sub_82954120` 5 % (il chiamante della GJK). Il ciclo dei vertici ha già
+avuto la fusione dei caricamenti `lvlx`/`lvrx` (G4, −15/−20 % a vertice) e quella senza controllo (G5, worker −9 %). Una
+riscrittura nativa esatta deve rifare in NEON le stesse operazioni nello stesso ordine (le stesse regole della copia
+calda) e deve scegliere lo stesso vertice in caso di parità (il primo massimo, `vcmpgtfp` stretto): non fatta in U42
+senza un test di equivalenza sulla console.
+
+### 28.4 La GPU per shader a 540 righe [SW, DIAGNOSI con i contatori; contro U33 a 720]
+
+| shader / lavoro | 540 (U41, sera) | pixel | 720 (U33) | pixel |
+|---|---|---|---|---|
+| luci locali `E500863C` (additive) | **5,12 ms**, 17,5 draw | 1,29 M (2,5 schermi) | 2,92 | 0,87 M |
+| ombre, VS `606CAAE1` senza pixel shader | 3,90 ms, 1.788 draw | — | 5,78 (1.877 draw) | — |
+| luce del sole `7B14CAC2` | 3,02 | 0,48 M | 3,61 | 0,92 M |
+| copia + ripristino `B3D10598` | 2,81 | 1,91 M | 4,31 | 3,69 M |
+| G-buffer `A802D336` | 2,42, 333 draw | 1,05 M | 1,72 | 0,50 M |
+| composite `CC0C2F31` | 2,21 | 0,48 M | 2,88 | 0,92 M |
+| resolve 1280x720 (due formati) | 2,36 | 3,88 M | 7,43 (tutti) | 9,83 M |
+| `A11692B3` | 1,43 | 0,48 M | 1,52 | 0,92 M |
+
+I passaggi a schermo intero scalano, ma meno dei pixel (`7B14CAC2` 3,9 → 6,3 ns a pixel, `A11692B3` 1,6 → 3,0): il
+loro costo non è nei pixel (letture delle texture di ingresso, banda contesa con la CPU). La scena di sera ha molte più
+luci: `E500863C` è il primo costo GPU di notte. Il riflesso dell'ambiente (192x192, 175 draw, 0,38 ms) e dell'acqua
+(240x135, 42 draw, 0,54 ms) sono piccoli.
+
+### 28.5 Interventi U42 [implementato; PC: test; Switch: compilato]
+
+| file | prima | dopo | perché | rischio |
+|---|---|---|---|---|
+| `cpu/gta4_debug_options.*` preset | U41 | **U42base** = U41base; **U42fast** = U41fast; **U42aggressive** = U42fast a 34 ms + thread principale 0x39, worker dei lavori e delle animazioni 0x3A, RenderThread 0x3B; **popolazione 1 in tutti e tre** | 28.2: i worker che il thread principale aspetta stavano sotto il RenderThread, che ha margine | il RenderThread in ritardo (il thread principale aspetterebbe il semaforo +4024); RAGE Audio sotto tutti (audio) |
+| `t4_density_*` | U41aggressive a 0,5 | spente in ogni preset, chiavi restano | richiesta dell'utente: la popolazione non si tocca | — |
+
+**Valutato e non fatto in U42 [codice, dati]:**
+- Il riflesso dell'ambiente ogni due frame (l'altro port lo fa ogni 6): 0,4 ms di GPU e ~3 % dei draw; poco guadagno per
+  un rischio di difetti nei target dell'EDRAM.
+- Ombre ogni due frame, ombre dei draw piccoli, luci saltate: cambiano l'immagine (l'altro port: "le ombre non si
+  riducono").
+- Il thread principale che esegue lui stesso i lavori mentre aspetta (un quarto worker): l'indice condiviso
+  `0x83130250` e il pezzo `*0x82A939D4` lo permetterebbero, ma `sub_828E1F68` riceve il contesto del worker (possibili dati
+  per worker): da verificare prima.
+- La GJK in NEON (28.3); il mixer (stereo senza effetto, nessuna funzione nuova dopo le native U18).
+
+### 28.6 Build e prova [pacchetto]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 53-55 e il piano U42). `config_check`: PASS, 0 avvisi; **0 chiavi nuove, 0 default effettivi cambiati** (solo preset). I due toml del pacchetto: PASS.
+- **NRO B** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate/pgo-u38-trn`, 10 passi incrementali, il link LTO compreso): `5870dffebf03+u42`, 71.481.541 byte, SHA-256 `f530487ac75d6681694bc01ebba30dc5942787a7f44ffca78f1f120906ed8afd`, NACP "Theft4-NX U42 - PGO", `0.7.0-u42`, LTO e `BANJO_PGO=use`. Nell'ELF: lo stamp, `U42aggressive`.
+- Pacchetto `out/console-runs/u42` (`tools/ultimate/run_packages/u42/assemble_u42.py`, toml da `make_tomls.py`): COPY_TO_SD (un avvio), GIOCARE.
+- **Non verificato sulla Switch:** niente di U42. Atteso con la popolazione originale: U42fast come U41fast (~18,7 fps); U42aggressive da misurare. **I 23 fps con la popolazione originale non sono raggiunti da nulla di misurato finora** (28.7).
+
+Avvio unico: dall'ingresso in gioco + 120 s, 10 s di assestamento e 45 s per fascia: `U42aggressive, U42base, U42fast, U42aggressive, U42fast, U42base, U42aggressive` (2:00-8:25). Da leggere: ms, p95, p99, GPU, la CPU per thread, l'audio (RAGE Audio sotto tutti in aggressive) e gli scatti.
+
+### 28.7 Quanto manca ai 23 fps con la popolazione originale [stima dai dati U41]
+
+U41fast: 53,45 ms (18,7 fps), GPU 42,6 ms. Per 43,5 ms (23 fps) servono **−10 ms sul percorso critico del thread principale** (lavoro proprio ~31 ms, attese dei worker ~20 ms a frame) e poi la GPU sotto i ~40 ms. La popolazione a metà ne toglie 6. Le leve rimaste, in ordine di resa stimata: i lavori dei worker (collisione GJK, `sub_8294E390` e i suoi chiamanti) più veloci o eseguiti anche dal thread principale; le attese dei worker accorciate (PR2); il thread di rendering di Renut (~29 ms a frame sul core 1, sopra il gioco); le luci locali di notte sulla GPU (`E500863C`, 5,1 ms).
+

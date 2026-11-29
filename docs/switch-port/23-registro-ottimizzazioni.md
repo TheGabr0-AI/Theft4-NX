@@ -111,8 +111,11 @@ bassa (un avvio, o dentro il rumore), nessuna (non misurato).
 | FL1 | Barriera dei vertex shader che leggono texture anche dopo i draw che scrivono depth: `t4_vs_tex_barrier_depth_draws` (U40, live) | immagine | **U40: ~100 barriere a frame (il log: 10.000 ogni ~5,5 s), l'utente: il lampeggio di insegne, vetri e luci resta in aggressive; GPU +2,4 ms con KS1** | `run_all` PASS | fnxf_xiii (port 161) | ~1-2 ms di GPU | — | media | **N** → non è la causa del lampeggio; fuori dai preset U41 |
 | BN2 | L'altezza 3D media del segmento nel CSV (`lines`, U40) | misura | — | `run_all` PASS | — | — | — | — | **C** |
 
-| PO1 | La popolazione di GTA IV per chiavi live: `t4_density_traffic`, `_parked`, `_peds`, `_scenario` (richiesta del gioco × chiave, una volta a frame; U41) | CPU, GPU, tutto | da misurare (U41aggressive a 0,5 contro U41fast a 1); il `seg_*.txt` scrive richiesta → effettiva | `run_all` PASS, `config_check` PASS | LibertyRecomp (USA TU8): 0,4-0,45 di default su telefoni e Switch | — | città più vuota; la popolazione segue in secondi | — | **CAND** → U41aggressive |
-| DG1 | Avvio di diagnosi: `t4_wait_census`, profilo GPU per shader con contatori a 540 righe, `audio_speaker_config = 1` (U41) | misura, audio | da leggere (il percorso critico del frame; che cosa non scala a 540; ms a blocco del mixer in stereo) | `config_check` PASS | U26-U27 (censimento delle attese) | profili accesi | — | — | **diagnosi** |
+| PO1 | La popolazione di GTA IV per chiavi live: `t4_density_traffic`, `_parked`, `_peds`, `_scenario` (richiesta del gioco × chiave, una volta a frame; U41) | CPU, GPU, tutto | **U41: aggressive (0,5) contro fast (1,0) −11,7 % ms (18,7 → 21,2 fps), p95 −10,9 %; thread principale 31,2 → 25,4 ms a frame, worker 25,2 → 20,9; scatti fino a 559 ms al cambio di fascia; setter trovati** | `run_all` PASS, `config_check` PASS | LibertyRecomp: 0,4-0,45 | — | città più vuota | alta (tre segmenti contro due) | **C, riserva** → spenta in tutti i preset U42 per scelta dell'utente (la popolazione non si tocca); per un futuro obiettivo di 30 fps |
+| DG1 | Avvio di diagnosi: `t4_wait_census`, profilo GPU per shader con contatori a 540 righe, `audio_speaker_config = 1` (U41) | misura, audio | **U41: il thread principale aspetta i worker dei lavori ~24 % e delle animazioni ~13 %, il RenderThread aspetta il via ~30 %; `E500863C` 5,1 ms di notte; stereo senza effetto sul mixer (2,42 ms a blocco)** | `config_check` PASS | U26-U27 | profili accesi | — | alta | **C** → letto (doc 22 §28) |
+
+| AS1 | Il gioco che mixa in stereo (`audio_speaker_config = 1`, U41 DIAGNOSI) | audio, CPU | **U41: mixer 2,42-2,43 ms a blocco contro 2,38-2,52 in 5.1: nessun effetto** | — | blur-nx | — | — | alta | **N** |
+| PR2 | Il percorso critico prima: thread principale 0x39, worker dei lavori e delle animazioni 0x3A, RenderThread 0x3B (U42aggressive, live) | thread | da misurare (U42aggressive contro U42fast); diverso da T3/J2 (worker 0x3A con il RenderThread anch'esso a 0x3A) | `run_all` PASS | — | — | RenderThread in ritardo; RAGE Audio sotto tutti | — | **CAND** → U42aggressive |
 
 ## Cronologia delle decisioni
 
@@ -184,3 +187,7 @@ bassa (un avvio, o dentro il rumore), nessuna (non misurato).
   non scala e a 540 la GPU è ferma ~22 % del frame: il limite è la CPU (quattro core all'83-97 %, thread principale e
   RenderThread quasi in serie). KS1 e FL1 N (il lampeggio resta), AU1 C. U41: la popolazione del gioco dal vivo (PO1),
   l'avvio di diagnosi (DG1).
+- U42 (lettura di U41, doc 22 §28): la popolazione a metà vale −11,7 % (PO1 C, ma spenta per scelta: riserva per i 30
+  fps); il percorso critico è il thread principale che aspetta i suoi worker; `sub_8294E390` è la collisione (GJK), non
+  la visibilità; lo stereo non cambia il mixer (AS1 N). U42: popolazione originale ovunque, il percorso critico prima in
+  aggressive (PR2).
