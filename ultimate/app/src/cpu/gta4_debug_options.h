@@ -22,8 +22,14 @@ enum Preset {
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
   kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream,
   kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kU40Base, kU40Fast, kU40Aggressive, kU40Prof,
+  kU41Base, kU41Fast, kU41Aggressive, kU41Prof,
   kPresetCount
 };
+// U41 (docs/switch-port/22 section 27): U41base = U40base (720 lines, the reference); U41fast = U40fast, what U40's run
+// confirmed (the dynamic resolution at 540 on a 40 ms budget, U39fast's layout, the mixer at 0x2A); U41aggressive =
+// U41fast on a 34 ms budget + GTA IV's population at half its density (t4_density_*: traffic, parked cars, ambient and
+// scenario pedestrians), without U40aggressive's kick submits and flicker barrier (U40: no gain, +2.4 ms of GPU, the
+// flicker still there); U41prof = U41aggressive + the GPU profile + the stack sampler (the plan's last, not compared).
 // U40 (docs/switch-port/22 section 26): U40base = U25audio at 720 lines (the reference; with the test toml's dynamic
 // resolution held at its top: t4_drs_budget_ms 999); U40fast = U39fast (U38risk's layout: U39's console run put fast,
 // jobs, hr and aggressive within 0.6 % of each other) + the dynamic resolution 540-720 on a 40 ms GPU budget (the render

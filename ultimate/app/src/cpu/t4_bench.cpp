@@ -29,6 +29,7 @@
 
 #include "bench_plan.h"
 #include "gta4_debug_options.h"
+#include "gta4_population.h"
 #include "gta4_threads.h"
 
 namespace theft4 {
@@ -309,6 +310,7 @@ void WriteSegment(const Segment& seg, const Totals& end) {
                      f.low1_fps);
     o << fmt::format("GPU {} ms a frame; render thread busy {} ms a frame; {} draws a frame; 3D at {} lines on average\n",
                      Fmt(gpu, 2), Fmt(render, 2), Fmt(draws, 0), Fmt(lines, 0));
+    o << "population at the end (U41): " << theft4::population::Describe() << "\n";
     o << fmt::format("cores busy (the system's work included): 0 {} %, 1 {} %, 2 {} %, 3 {} %\n", Fmt(core[0]),
                      Fmt(core[1]), Fmt(core[2]), Fmt(core[3]));
     o << fmt::format("audio: {} blocks mixed, {} requests without data ({} % delivered); mixer {} ms a block\n", mixed,
@@ -491,6 +493,7 @@ void SamplerMain(void*) {
 }  // namespace
 
 void OnGameFrame() {
+  theft4::population::OnGameFrame();  // U41: t4_density_* (five guest floats)
   const uint64_t n = g_frames.load(std::memory_order_relaxed);
   const uint64_t now = NowNs();
   g_frame_ns[n % kRing].store(now, std::memory_order_relaxed);

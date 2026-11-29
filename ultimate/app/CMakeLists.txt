@@ -249,6 +249,8 @@ set(RENUT_SOURCES
     src/cpu/gta4_threads.cpp
     src/cpu/gta4_debug_options.cpp
     src/cpu/t4_bench.cpp
+    # Theft4-NX (U41): GTA IV's population density multipliers by live keys (t4_density_*).
+    src/cpu/gta4_population.cpp
     # Theft4-NX (U22): the inexact audio natives' keys and census (src/cpu/hot/gta4_audio_nx.h).
     src/cpu/gta4_audio_nx.cpp
     # Theft4-NX (U23): gta4_fpcr_one_mode, the flush mode kept on by thread class (rex/ppc/context.h).

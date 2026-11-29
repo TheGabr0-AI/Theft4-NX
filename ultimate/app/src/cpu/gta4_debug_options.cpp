@@ -28,7 +28,8 @@ const char* PresetName(int preset) {
                                        "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa",
                                        "U38base", "U38fast", "U38risk", "U38stream",
                                        "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
-                                       "U40base", "U40fast", "U40aggressive", "U40prof"};
+                                       "U40base", "U40fast", "U40aggressive", "U40prof",
+                                       "U41base", "U41fast", "U41aggressive", "U41prof"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -287,6 +288,17 @@ std::vector<Option> Make() {
                "visibility test (a vertex shader reading the depth around each light) waits for it. The log counts "
                "the barriers it adds.",
                {}});
+  // U41: live (gta4_population.cpp, once a frame); 1 = the console's; only U41aggressive / U41prof set them.
+  static const char* const kDensity[][2] = {{"t4_density_traffic", "Traffic density"},
+                                            {"t4_density_parked", "Parked car density"},
+                                            {"t4_density_peds", "Pedestrian density"},
+                                            {"t4_density_scenario", "Scenario ped density"}};
+  for (const auto& d : kDensity)
+    o.push_back({d[0], "Population", d[1], {{"Console", "1"}, {"75 %", "0.75"}, {"50 %", "0.5"}}, 0, false,
+                 "GTA IV's population: the game's requested density multiplier times this. Fewer cars and people: "
+                 "less AI, animation, physics, visibility and draws on every thread and on the GPU. Takes effect as the "
+                 "game spawns and removes them (seconds).",
+                 {}});
   o.push_back({"renut_gpu_profile", "Diagnostics and profiling", "GPU time by kind of work",
                {{"Off", "0"}, {"Every 10 s", "10"}}, 0, false,
                "The GPU's time a frame by kind of work (draws per target and pixel shader, resolves, present) in the "
@@ -421,6 +433,17 @@ std::vector<Option> Make() {
     x.preset[kU40Prof] = x.preset[kU40Aggressive];
     if (key == "switch_profile_stacks") x.preset[kU40Prof] = "true";
     if (key == "renut_gpu_profile") x.preset[kU40Prof] = "10";
+  }
+  // U41 (gta4_debug_options.h): base = U40base; fast = U40fast; aggressive = U40fast on 34 ms + half the population.
+  for (Option& x : o) {
+    x.preset[kU41Base] = x.preset[kU40Base];
+    x.preset[kU41Fast] = x.preset[kU41Aggressive] = x.preset[kU40Fast];
+    const std::string_view key = x.key;
+    if (key == "t4_drs_budget_ms") x.preset[kU41Aggressive] = "34";
+    if (key.starts_with("t4_density_")) x.preset[kU41Aggressive] = "0.5";
+    x.preset[kU41Prof] = x.preset[kU41Aggressive];
+    if (key == "switch_profile_stacks") x.preset[kU41Prof] = "true";
+    if (key == "renut_gpu_profile") x.preset[kU41Prof] = "10";
   }
   return o;
 }

@@ -85,6 +85,12 @@ int main() {
   CHECK(PresetIndex("U40prof") == 48);
   CHECK((ParsePlan("U40aggressive,U40base,U40fast,U40aggressive,U40fast,U40base,U40aggressive,U40prof") ==
          std::vector<int>{47, 45, 46, 47, 46, 45, 47, 48}));
+  CHECK(PresetIndex("U41base") == 49);  // U41
+  CHECK(PresetIndex("u41fast") == 50);
+  CHECK(PresetIndex("U41aggressive") == 51);
+  CHECK(PresetIndex("U41prof") == 52);
+  CHECK((ParsePlan("U41aggressive,U41base,U41fast,U41aggressive,U41fast,U41base,U41aggressive,U41prof") ==
+         std::vector<int>{51, 49, 50, 51, 50, 49, 51, 52}));
   CHECK((ParsePlan("Baseline,AudioNX,Baseline,AudioNX") == std::vector<int>{0, 5, 0, 5}));
   CHECK(PresetIndex("") == -1);
   CHECK(PresetIndex("CPU2") == -1);
