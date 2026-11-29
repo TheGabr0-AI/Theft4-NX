@@ -464,6 +464,7 @@ void CountColorNotLeft(int why);
 // banjo_deko3d_kick_submit (2026-10-19, input latency): a frame's command lists are submitted at the game's kicks, not
 // only at the present; banjo_deko3d_ring_cleaner (render-thread proposal 23): the upload ring cleaned by another core.
 [[gnu::always_inline]] inline bool KickSubmitOn() { return Latch().kick_submit; }
+bool KickSubmitHeld();  // theft4-nx (U40): t4_kick_submit_hold
 // banjo_late_input (2026-10-19, input latency): backend/render_thread.cpp.
 [[gnu::always_inline]] inline bool LateInputOn() { return Latch().late_input; }
 [[gnu::always_inline]] inline bool RingCleanerOn() { return Latch().ring_cleaner; }

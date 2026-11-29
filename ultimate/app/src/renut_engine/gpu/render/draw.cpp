@@ -12516,11 +12516,13 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       targets.colors[i]->blur_draw_seq = g_surface_write_seq;  // blur-nx (2026-11-10, port 76; its key 216)
       g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
     }
+  bool t4_depth_draw = false;  // theft4-nx (U40): t4_vs_tex_barrier_depth_draws, noted after this draw's own barrier
   if (targets.depth) {
     const u32 dc = f.kp_hot.depth_control;
     if (((dc & 2) && (dc & 4)) || ((dc & 1) && ((f.kp_hot.stencil_ref_mask >> 16) & 0xFF) != 0)) {
       ++targets.depth->writes;
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
+      t4_depth_draw = true;
     }
     if (dc & 1) {  // sasrt-nx's SasrtWarnStencilOnD32f inside it (rr6-nx, 2026-11-09)
       const bool first_stencil = !targets.depth->stencil_used;  // sasrt-nx (2026-11-11, port 75; renut_diag_formats)
@@ -12531,6 +12533,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   ++s.list_draws;  // Video::NoteDrawLocked
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
+  if (t4_depth_draw)
+    NoteDepthDrawWriteLocked();  // theft4-nx (U40)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
   if (geometry.indexed) {
     // banjo-nx (2026-10-27, render thread night, A/B 38): a whole index copy is a piece of a pool chunk: the chunk bound at
@@ -14695,6 +14699,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
     }
   NoteGta4DepthWordsCopy(targets, ps, key, sc.alpha_test_func, viewport.scissor);  // theft4-nx (U16)
+  bool t4_depth_draw = false;  // theft4-nx (U40): t4_vs_tex_barrier_depth_draws
   if (targets.depth) {
     const u32 dc = key.depth_control;
     const bool depth_writes = (dc & 2) && (dc & 4);
@@ -14702,6 +14707,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     if (depth_writes || stencil_writes) {
       ++targets.depth->writes;
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
+      t4_depth_draw = true;  // theft4-nx (U40): noted after this draw's own barrier
     }
     if (dc & 1) {  // sasrt-nx's SasrtWarnStencilOnD32f inside it (rr6-nx, 2026-11-09)
       const bool first_stencil = !targets.depth->stencil_used;  // sasrt-nx (2026-11-11, port 75; renut_diag_formats)
@@ -14717,6 +14723,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   Video::NoteDrawLocked();  // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the open list's draws
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
+  if (t4_depth_draw)
+    NoteDepthDrawWriteLocked();  // theft4-nx (U40)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;

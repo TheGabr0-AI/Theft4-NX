@@ -21,8 +21,16 @@ enum Preset {
   kProfile, kU24Base, kU25Audio, kU25Cpu, kU25All, kU27Jobs, kU27Anim, kU28Resolve, kU33Mix3, kU33Mix3p,
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
   kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream,
-  kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kPresetCount
+  kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kU40Base, kU40Fast, kU40Aggressive, kU40Prof,
+  kPresetCount
 };
+// U40 (docs/switch-port/22 section 26): U40base = U25audio at 720 lines (the reference; with the test toml's dynamic
+// resolution held at its top: t4_drs_budget_ms 999); U40fast = U39fast (U38risk's layout: U39's console run put fast,
+// jobs, hr and aggressive within 0.6 % of each other) + the dynamic resolution 540-720 on a 40 ms GPU budget (the render
+// thread's busy time as its CPU side, not the game thread's waits); U40aggressive = U40fast on a 34 ms budget + U39's
+// workers and Renut's render thread at 0x3A + the kick submits + t4_vs_tex_barrier_depth_draws (the street lights'
+// flicker candidate); U40fast and U40aggressive also put the mixer at 0x2A (t4_prio_mixer); U40prof = U40aggressive + the GPU's time by kind of work
+// (renut_gpu_profile) + the stack sampler: the plan's last segment, not compared.
 // U39 (docs/switch-port/22 section 25): U39base = U25audio (the reference); U39fast = U38risk (U38's console run: -7.3 %
 // against U38base; the XMA decoder on core 3 alone -5.2 %); U39jobs = U39fast + the task and animation workers at the
 // main thread's 0x3A (U27 rejected it on saturated cores; U38risk leaves cores 0-2 at 81-88 %); U39hr = U39fast + Renut's

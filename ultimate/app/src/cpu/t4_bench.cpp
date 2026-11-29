@@ -119,10 +119,12 @@ constexpr size_t kRing = 1u << 15;  // ~18 min at 30 fps
 std::array<std::atomic<uint64_t>, kRing> g_frame_ns{};  // relaxed loads/stores: plain ones on ARM64
 std::atomic<uint64_t> g_frames{0};
 std::atomic<uint64_t> g_render_us{0}, g_render_frames{0}, g_draws{0}, g_gpu_us{0}, g_gpu_frames{0};
+std::atomic<uint64_t> g_lines_sum{0}, g_lines_n{0};  // U40
 
 // ---- Cumulative counters, sampled together ----
 struct Totals {
   uint64_t at_ns = 0, frames = 0, render_us = 0, render_frames = 0, draws = 0, gpu_us = 0, gpu_frames = 0;
+  uint64_t lines_sum = 0, lines_n = 0;
   uint64_t audio_mixed = 0, audio_missing = 0;
   bool cores_ok = false;
   uint64_t idle_ns[4] = {};  // each core's idle time so far
@@ -138,6 +140,8 @@ Totals ReadTotals(bool with_sampler_parts) {
   t.draws = g_draws.load(std::memory_order_relaxed);
   t.gpu_us = g_gpu_us.load(std::memory_order_relaxed);
   t.gpu_frames = g_gpu_frames.load(std::memory_order_relaxed);
+  t.lines_sum = g_lines_sum.load(std::memory_order_relaxed);
+  t.lines_n = g_lines_n.load(std::memory_order_relaxed);
 #if REX_PLATFORM_SWITCH
   t.audio_mixed = RexSwitchPerfCounterValue(24);
   t.audio_missing = RexSwitchPerfCounterValue(25);
@@ -233,6 +237,7 @@ void WriteSegment(const Segment& seg, const Totals& end) {
                             ? double(end.render_us - a.render_us) / 1000.0 / double(end.render_frames - a.render_frames)
                             : -1;
   const double draws = end.render_frames > a.render_frames ? double(end.draws - a.draws) / double(end.render_frames - a.render_frames) : -1;
+  const double lines = end.lines_n > a.lines_n ? double(end.lines_sum - a.lines_sum) / double(end.lines_n - a.lines_n) : -1;
   const uint64_t mixed = end.audio_mixed - a.audio_mixed, missing = end.audio_missing - a.audio_missing;
   const double audio = mixed + missing ? 100.0 * double(mixed) / double(mixed + missing) : -1;
   double core[4] = {-1, -1, -1, -1};
@@ -282,15 +287,16 @@ void WriteSegment(const Segment& seg, const Totals& end) {
     if (fresh)
       o << "seg,scene,preset,seconds,frames,fps,ft_mean_ms,ft_p50_ms,ft_p95_ms,ft_p99_ms,ft_max_ms,over50,over100,"
            "low1_fps,gpu_ms,render_ms,draws,core0,core1,core2,core3,audio_pct,mixer_ms_block,cpu_main,cpu_render,"
-           "cpu_mixer,cpu_rage_audio,cpu_streamer,cpu_task_worker,cpu_host_render,cpu_uam,cpu_renut_bg,options,build\n";
+           "cpu_mixer,cpu_rage_audio,cpu_streamer,cpu_task_worker,cpu_host_render,cpu_uam,cpu_renut_bg,options,build,"
+           "lines\n";  // U40: lines last, so a CSV begun by an older NRO keeps its columns
     o << fmt::format("{},{},{},{:.1f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{:.2f},{},{},{},{},{},{},{},{},{},{},{},{},{},"
-                     "{},{},{},{},{},\"{}\",{}\n",
+                     "{},{},{},{},{},\"{}\",{},{}\n",
                      index, seg.scene, seg.preset, secs, f.frames, f.fps, f.mean_ms, f.p50_ms, f.p95_ms, f.p99_ms,
                      f.max_ms, f.over_50ms, f.over_100ms, f.low1_fps, Fmt(gpu, 2), Fmt(render, 2), Fmt(draws, 0),
                      Fmt(core[0]), Fmt(core[1]), Fmt(core[2]), Fmt(core[3]), Fmt(audio, 2), Fmt(mixer_ms, 2),
                      Fmt(role("main")), Fmt(role("render")), Fmt(role("mixer")), Fmt(role("rage_audio")),
                      Fmt(role("streamer")), Fmt(role("task_worker")), Fmt(role("host_render")), Fmt(role("uam")),
-                     Fmt(role("renut_bg")), seg.options, theft4::BuildStamp());
+                     Fmt(role("renut_bg")), seg.options, theft4::BuildStamp(), Fmt(lines, 0));
   }
   const std::string tag = SceneTag();
   const std::filesystem::path txt = dir / fmt::format("seg_{}{:03d}.txt", tag, index);
@@ -301,8 +307,8 @@ void WriteSegment(const Segment& seg, const Totals& end) {
                      "over 50 ms {}, over 100 ms {}; 1 % low {:.2f} fps\n",
                      f.frames, f.fps, f.mean_ms, f.p50_ms, f.p95_ms, f.p99_ms, f.max_ms, f.over_50ms, f.over_100ms,
                      f.low1_fps);
-    o << fmt::format("GPU {} ms a frame; render thread busy {} ms a frame; {} draws a frame\n", Fmt(gpu, 2),
-                     Fmt(render, 2), Fmt(draws, 0));
+    o << fmt::format("GPU {} ms a frame; render thread busy {} ms a frame; {} draws a frame; 3D at {} lines on average\n",
+                     Fmt(gpu, 2), Fmt(render, 2), Fmt(draws, 0), Fmt(lines, 0));
     o << fmt::format("cores busy (the system's work included): 0 {} %, 1 {} %, 2 {} %, 3 {} %\n", Fmt(core[0]),
                      Fmt(core[1]), Fmt(core[2]), Fmt(core[3]));
     o << fmt::format("audio: {} blocks mixed, {} requests without data ({} % delivered); mixer {} ms a block\n", mixed,
@@ -551,6 +557,11 @@ void OnRenderFrame(double busy_ms, uint64_t draws) {
 void OnGpuFrame(double ms) {
   g_gpu_us.store(g_gpu_us.load(std::memory_order_relaxed) + uint64_t(ms * 1000.0), std::memory_order_relaxed);
   g_gpu_frames.store(g_gpu_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+
+void OnRenderLines(uint32_t lines) {  // one writer (the thread that collects the GPU's time)
+  g_lines_sum.store(g_lines_sum.load(std::memory_order_relaxed) + lines, std::memory_order_relaxed);
+  g_lines_n.store(g_lines_n.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 
 void EnsureSampler() {

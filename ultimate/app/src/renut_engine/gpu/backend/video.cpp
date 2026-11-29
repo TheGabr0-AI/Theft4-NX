@@ -1378,7 +1378,8 @@ void Video::KickLocked() {
   const bool progressive = !eager && banjo::renut_gpu::ProgressiveSubmitOn();  // port 164
   // banjo-nx (2026-11-21, A/B 179's off half: no list ends at a kick, the frame goes at the present: the render thread's
   // submits a frame against the input latency banjo_deko3d_kick_submit buys).
-  if (!banjo::renut_gpu::KickSubmitOn() || banjo::renut_gpu::g_ab_off_plain == 179 ||
+  // theft4-nx (U40): t4_kick_submit_hold, the same off half while the game runs (a preset's key).
+  if (!banjo::renut_gpu::KickSubmitOn() || banjo::renut_gpu::g_ab_off_plain == 179 || banjo::renut_gpu::KickSubmitHeld() ||
       s.list_draws < (eager ? detail::kEagerKickDraws : progressive ? detail::PieceDraws(s) : detail::kKickSubmitDraws) ||
       s.kick_lists_used[cur] >= (eager || progressive ? VideoState::kKickLists : detail::kKickListsAFrame))
     return;

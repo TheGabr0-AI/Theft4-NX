@@ -1995,6 +1995,12 @@ bool ColorHandOverOn() {
   static const bool on = REXCVAR_GET(banjo_deko3d_color_handover);
   return KeyOn<73>(on) && !REXCVAR_GET(t4_color_handover_off);
 }
+// theft4-nx (U40, doc 22 §26): with banjo_deko3d_kick_submit latched on (the test's toml), a preset holds the kick
+// submits back while the game runs: the path of A/B 179's off half (the frame goes to the GPU at the present).
+REXCVAR_DEFINE_BOOL(t4_kick_submit_hold, false, "Theft4/U40",
+                    "With banjo_deko3d_kick_submit on: no list ends at the game's kicks while this is true (the whole "
+                    "frame at the present, as with the key off)");
+bool KickSubmitHeld() { return REXCVAR_GET(t4_kick_submit_hold); }
 // blur-nx (2026-11-10, port 76; its key 211): ResolvedAlias's EXPAND / FLOAT pairs (render/textures.cpp).
 bool ExpandAliasOn() {
   static const bool on = REXCVAR_GET(blur_renut_expand_alias);

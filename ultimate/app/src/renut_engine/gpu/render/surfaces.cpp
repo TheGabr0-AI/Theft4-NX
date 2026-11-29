@@ -26,6 +26,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/perf/frame_stats.h"  // sasrt-nx (2026-11-09, sasrt_dynamic_cpu_aware; port 52)
+#include "cpu/t4_bench.h"  // theft4-nx (U40): OnRenderLines
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)
 #include <rex/filesystem/devices/host_path_file.h>  // sasrt-nx (2026-11-09; port 58): TrimRangeCache (the governor)
 #if defined(PLUME_DEKO3D)
@@ -886,12 +887,25 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_one_step, true, "Nuts&Bolts/Graphics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx (2026-11-09 night, SASRT's run mem12; port 58): see the step-up branch below.
+// theft4-nx (U40, doc 22 §26): GTA IV's game thread waits 37-40 % of its frame on its own render thread and workers
+// (U39 sampler), and frame_stats' cpu_ms leaves out only its fence waits (~2.5 ms of a 58 ms frame): the CPU-aware
+// budget became ~55 ms against a 49 ms GPU, so the height never stepped down. Live, so one launch compares them.
+REXCVAR_DEFINE_DOUBLE(t4_drs_budget_ms, 0.0, "Theft4/U40",
+                      "banjo_renut_dynamic_resolution's GPU budget a frame while the game runs (0: "
+                      "banjo_renut_dynamic_gpu_ms; 999: never down, so the height climbs to the range's top)")
+    .range(0.0, 1000.0);
+REXCVAR_DEFINE_INT32(t4_drs_cpu_mode, -1, "Theft4/U40",
+                     "The CPU side in banjo_renut_dynamic_resolution's budget: -1 sasrt_dynamic_cpu_aware's (the render "
+                     "thread's busy time or the game thread's frame less its fence waits), 0 none (the GPU budget "
+                     "alone), 1 the render thread's busy time only")
+    .range(-1, 1);
 REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
                     "banjo_renut_dynamic_resolution: a step up only when the heap and the GPU region have its set of "
                     "targets free above sasrt_memory_low_mb (the 3D's set now times the pixel ratio)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
+  theft4::bench::OnRenderLines(g_resolution_scale.Size(720));  // theft4-nx (U40): the segment's mean 3D height
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_count[mode];
   if (count < 2 || gpu_ms <= 0.0)
@@ -914,13 +928,16 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int step = std::clamp(g_dynamic_step.load(), 0, count - 1);
   const int32_t *heights = g_dynamic_steps[mode];
   const double current = double(heights[step]);
-  double budget = DynamicGpuMs();
+  const double live_budget = REXCVAR_GET(t4_drs_budget_ms);  // theft4-nx (U40)
+  double budget = live_budget > 0.0 ? live_budget : DynamicGpuMs();
   // sasrt-nx (2026-11-09, sasrt_dynamic_cpu_aware; port 52): the CPU side's time a frame, when longer, as the budget.
   static const bool cpu_aware = REXCVAR_GET(sasrt_dynamic_cpu_aware);
-  if (cpu_aware) {
+  const int32_t cpu_mode = REXCVAR_GET(t4_drs_cpu_mode);  // theft4-nx (U40)
+  if (cpu_mode == 1 || (cpu_mode < 0 && cpu_aware)) {
     static double cpu_average = 0.0;
     const frame_stats::Snapshot fs = frame_stats::Get();
-    const double cpu_side = std::max(fs.render_thread_known ? fs.render_thread_ms : 0.0, fs.cpu_ms);
+    const double render_side = fs.render_thread_known ? fs.render_thread_ms : 0.0;
+    const double cpu_side = cpu_mode == 1 ? render_side : std::max(render_side, fs.cpu_ms);
     if (cpu_side > 0.0)
       cpu_average = cpu_average > 0.0 ? cpu_average * 0.94 + cpu_side * 0.06 : cpu_side;
     budget = std::max(budget, cpu_average);

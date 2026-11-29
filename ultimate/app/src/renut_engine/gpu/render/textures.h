@@ -335,6 +335,7 @@ bool ReadOnlyLayout(plume::RenderTextureLayout layout);
 // samples textures calls the barrier first.
 void NoteGpuWriteLayoutLocked(plume::RenderTextureLayout layout);
 void VertexTextureBarrierLocked();
+void NoteDepthDrawWriteLocked();  // theft4-nx (U40): t4_vs_tex_barrier_depth_draws
 
 // Rebuilds the host levels of a resolve destination (HostTexture::extra_levels)
 // over 'rect' of level 0, in host texels, after a resolve wrote it. Leaves the

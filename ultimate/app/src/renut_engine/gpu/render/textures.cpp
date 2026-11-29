@@ -1809,13 +1809,39 @@ void NoteGpuWriteLayoutLocked(plume::RenderTextureLayout layout) {
     ++g_gpu_writes_since_vertex_barrier;
 }
 
+// theft4-nx (U40, doc 22 §26): the count above moves at layout changes only, so draws that write depth into a target
+// already in DEPTH_WRITE do not count, and a later vertex shader that samples that depth (GTA IV's light visibility test,
+// vs_44297F746E7C4B27: five depth reads around each light) gets no barrier after them. With this key a draw that writes
+// depth or stencil counts as a GPU write too: the flicker candidate of street lights and signs, live so a launch compares.
+REXCVAR_DEFINE_BOOL(t4_vs_tex_barrier_depth_draws, false, "Theft4/U40",
+                    "With banjo_deko3d_vertex_texture_barrier: a draw writing depth or stencil also counts as a GPU "
+                    "write, so the next draw whose vertex shader samples textures waits for it (Primitives barrier, "
+                    "texture cache dropped)");
+namespace {
+bool g_depth_draw_since_vertex_barrier = false;
+uint64_t g_depth_draw_vertex_barriers = 0;
+}  // namespace
+
+void NoteDepthDrawWriteLocked() {
+  if (REXCVAR_GET(t4_vs_tex_barrier_depth_draws))
+    g_depth_draw_since_vertex_barrier = true;
+}
+
 void VertexTextureBarrierLocked() {
   static const bool on = REXCVAR_GET(banjo_deko3d_vertex_texture_barrier);
-  if (!on || !IsDeko3D() || g_gpu_writes_since_vertex_barrier == 0)
+  const bool by_draws = g_depth_draw_since_vertex_barrier && g_gpu_writes_since_vertex_barrier == 0;
+  if (!on || !IsDeko3D() || (g_gpu_writes_since_vertex_barrier == 0 && !g_depth_draw_since_vertex_barrier))
     return;
   plume::RenderCommandList *cmd = Video::CommandListLocked();
   if (!cmd)
     return;
+  g_depth_draw_since_vertex_barrier = false;
+  if (by_draws) {
+    const uint64_t n = ++g_depth_draw_vertex_barriers;
+    if (n == 1 || n == 10 || n == 100 || n == 1000 || n % 10000 == 0)
+      RGPU_INFO("[renut] U40: {} vertex-texture barriers made after depth-writing draws alone "
+                "(t4_vs_tex_barrier_depth_draws)", n);
+  }
   // plume_deko3d: a SHADER_READ barrier without a texture drops the texture cache and waits (a null texture is
   // "written" and "sampled" there); the COMPUTE stage makes it Primitives.
   cmd->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE,

@@ -102,6 +102,15 @@ REXCVAR_DEFINE_INT32(t4_prio_streamer, -1, "Theft4/Threads",
                      "(46) above core 3's other game threads (right below the mixer's 0x2D). Applied at once")
     .range(-1, 0x3B);
 
+// U40 (doc 22 section 26): with the mixer and the XMA decoder both on core 3 (U39fast), the decoder's 0x2B preempts the
+// mixer's 0x2D ~1,500 times a second and Renut's ring cleaner runs there at 0x2D too: audio delivered 98.6-99.9 % in
+// U39fast / U39aggressive against 100 % in U39base (the short crackle of the U39 run). 0x2A puts the mixer above both;
+// the decoder answers from its frame cache 90 % of the time and decodes ahead of the mixer's need.
+REXCVAR_DEFINE_INT32(t4_prio_mixer, -1, "Theft4/Threads",
+                     "GTA IV's XAudio mixer thread's host priority (Switch): -1 the base's (gta4_xaudio_thread_priority, "
+                     "0x2D), 42 (0x2A) above the XMA decoder's 0x2B and the ring cleaner's 0x2D. Applied at once")
+    .range(-1, 0x3B);
+
 namespace theft4::threads {
 namespace {
 
@@ -133,6 +142,7 @@ int PriorityOf(Role r) {
   if (r == Role::kAnimWorker) return REXCVAR_GET(t4_prio_anim_workers);
   if (r == Role::kStreamer) return REXCVAR_GET(t4_prio_streamer);  // U38
   if (r == Role::kHostRender) return REXCVAR_GET(t4_prio_host_render);  // U39
+  if (r == Role::kMixer) return REXCVAR_GET(t4_prio_mixer);  // U40
   return -1;
 }
 
@@ -165,6 +175,12 @@ void ApplyLocked(Entry& e, bool log) {
   }
   const int want = PriorityOf(e.role);
   if (want >= 0) {
+    // U40: the priority before the first change is the one a return to -1 restores (the mixer is registered at 0x3B and
+    // takes gta4_xaudio_thread_priority's 0x2D afterwards).
+    if (!e.reprio) {
+      s32 now = -1;
+      if (R_SUCCEEDED(svcGetThreadPriority(&now, e.handle)) && now >= 0) e.base_prio = now;
+    }
     prio_rc = svcSetThreadPriority(e.handle, u32(want));
     e.reprio = R_SUCCEEDED(prio_rc) || e.reprio;
   } else if (e.reprio) {
@@ -249,14 +265,14 @@ std::string LayoutSummary() {
   std::string s = fmt::format(
       "keys: streamer {} diskcache {} rage_audio {} audio_update {} task_workers {} anim_workers {} path_server {} "
       "particles {} guest_misc {} xma_decoder {} uam {} renut_bg {} log_writer {} mixer {} prio_main {} prio_render {} "
-      "prio_task_workers {} prio_anim_workers {} prio_streamer {} host_render {} prio_host_render {}",
+      "prio_task_workers {} prio_anim_workers {} prio_streamer {} host_render {} prio_host_render {} prio_mixer {}",
       REXCVAR_GET(t4_core_streamer), REXCVAR_GET(t4_core_diskcache), REXCVAR_GET(t4_core_rage_audio),
       REXCVAR_GET(t4_core_audio_update), REXCVAR_GET(t4_core_task_workers), REXCVAR_GET(t4_core_anim_workers),
       REXCVAR_GET(t4_core_path_server), REXCVAR_GET(t4_core_particles), REXCVAR_GET(t4_core_guest_misc),
       REXCVAR_GET(t4_core_xma_decoder), REXCVAR_GET(t4_core_uam), REXCVAR_GET(t4_core_renut_bg),
       REXCVAR_GET(t4_core_log_writer), REXCVAR_GET(t4_core_mixer), REXCVAR_GET(t4_prio_main), REXCVAR_GET(t4_prio_render),
       REXCVAR_GET(t4_prio_task_workers), REXCVAR_GET(t4_prio_anim_workers), REXCVAR_GET(t4_prio_streamer),
-      REXCVAR_GET(t4_core_host_render), REXCVAR_GET(t4_prio_host_render));
+      REXCVAR_GET(t4_core_host_render), REXCVAR_GET(t4_prio_host_render), REXCVAR_GET(t4_prio_mixer));
 #if REX_PLATFORM_SWITCH
   s += " | applied:";
   for (const ThreadInfo& t : Snapshot())

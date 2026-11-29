@@ -28,7 +28,8 @@ inline int PresetIndex(std::string_view name) {
                                       "u35base", "u35safe", "u35aggr", "u35nohand", "u36base", "u36", "u36smaa",
                                       "u37base", "u37fast", "u37risk", "u37smaa",
                                       "u38base", "u38fast", "u38risk", "u38stream",
-                                      "u39base", "u39fast", "u39aggressive", "u39jobs", "u39hr", "u39prof"};
+                                      "u39base", "u39fast", "u39aggressive", "u39jobs", "u39hr", "u39prof",
+                                      "u40base", "u40fast", "u40aggressive", "u40prof"};
   for (int i = 0; i < int(sizeof(kKeys) / sizeof(kKeys[0])); ++i)
     if (k == kKeys[i]) return i;
   return -1;

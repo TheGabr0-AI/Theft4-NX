@@ -27,7 +27,8 @@ const char* PresetName(int preset) {
                                        "U34mixR",   "U34fpcr3", "U34cap10", "U35base", "U35safe", "U35aggr",
                                        "U35nohand", "U36base", "U36", "U36smaa", "U37base", "U37fast", "U37risk", "U37smaa",
                                        "U38base", "U38fast", "U38risk", "U38stream",
-                                       "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof"};
+                                       "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
+                                       "U40base", "U40fast", "U40aggressive", "U40prof"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -81,6 +82,11 @@ std::vector<Option> Make() {
                {}});
   o.push_back({"t4_core_host_render", "CPU and scheduling", "Renut render thread cores", CoreChoices(), 0, false,
                "Renut's render thread: base core 1 only; cores 0-2 let the kernel place it.", {}});
+  // U40: live (gta4_threads.cpp); only U40fast / U40aggressive set it (below).
+  o.push_back({"t4_prio_mixer", "CPU and scheduling", "Mixer priority", {{"base 0x2D", "-1"}, {"0x2A", "42"}}, 0, false,
+               "The XAudio mixer thread. 0x2A: above the XMA decoder (0x2B) and Renut's ring cleaner (0x2D), which share "
+               "core 3 with it when the mixer is there.",
+               {}});
   o.push_back({"switch_yield_backoff", "CPU and scheduling", "Spin-wait backoff", OnOff(), 0, false,
                "Guest spin waits sleep 100 us after 16 quick yields, giving the core to the thread they wait for.",
                {}});
@@ -258,6 +264,34 @@ std::vector<Option> Make() {
   o.push_back({"t4_gpu_lazy_depth", "Renderer", "Lazy depth decompression", OffOn(), 0, false,
                "A compressed depth target decompressed right before a read, not at each unbind. Experiment.",
                {}});
+  // U40: live (render/surfaces.cpp at each GPU frame, backend/video.cpp at each kick, gpu_profile.cpp at each frame);
+  // defaults = the NRO's behaviour; only the U40 presets set them (below).
+  o.push_back({"t4_drs_budget_ms", "Renderer", "Dynamic resolution budget",
+               {{"the toml's", "0"}, {"40 ms", "40"}, {"34 ms", "34"}, {"hold 720", "999"}}, 0, false,
+               "With banjo_renut_dynamic_resolution on: the GPU time a frame above which the 3D height steps down "
+               "(540-720 in the test). 999: never down, the height climbs to 720. The HUD stays at 720.",
+               {}});
+  o.push_back({"t4_drs_cpu_mode", "Renderer", "Dynamic resolution's CPU side",
+               {{"sasrt's", "-1"}, {"none", "0"}, {"render thread", "1"}}, 0, false,
+               "What raises the budget: sasrt's (the game thread's frame less its fence waits: in GTA IV ~55 ms, so it "
+               "never steps down), none, or the render thread's busy time alone.",
+               {}});
+  o.push_back({"t4_kick_submit_hold", "Renderer", "Kick submits", {{"As the toml", "false"}, {"Held", "true"}}, 0,
+               false,
+               "With banjo_deko3d_kick_submit on: held = the whole frame goes to the GPU at the present (as with it off); "
+               "as the toml = parts of the frame go at the game's kicks, the GPU starts sooner.",
+               {}});
+  o.push_back({"t4_vs_tex_barrier_depth_draws", "Renderer", "Vertex-texture barrier after depth draws", OffOn(), 0,
+               false,
+               "Flicker candidate (street lights, signs): a draw writing depth counts as a GPU write, so GTA IV's light "
+               "visibility test (a vertex shader reading the depth around each light) waits for it. The log counts "
+               "the barriers it adds.",
+               {}});
+  o.push_back({"renut_gpu_profile", "Diagnostics and profiling", "GPU time by kind of work",
+               {{"Off", "0"}, {"Every 10 s", "10"}}, 0, false,
+               "The GPU's time a frame by kind of work (draws per target and pixel shader, resolves, present) in the "
+               "renderer's log: what the dynamic resolution scales and what it does not.",
+               {}});
   // U22: CPUaudio+NX takes each key's CPU+audio value, else its AudioNX value.
   for (Option& x : o) x.preset[kCpuAudioNx] = x.preset[kCpuAudio] ? x.preset[kCpuAudio] : x.preset[kAudioNx];
   // U23: FPCRaudio / FPCRall = CPU+audio's layout with their own gta4_fpcr_one_mode.
@@ -365,6 +399,26 @@ std::vector<Option> Make() {
     if (key == "t4_core_host_render") x.preset[kU39Hr] = x.preset[kU39Aggressive] = "1";
     x.preset[kU39Prof] = x.preset[kU39Aggressive];
     if (key == "switch_profile_stacks") x.preset[kU39Prof] = "true";
+  }
+  // U40 (gta4_debug_options.h): base = U39base held at 720; fast = U39fast + the dynamic resolution on 40 ms; aggressive
+  // = U39aggressive + the dynamic resolution on 34 ms + the kick submits; prof = aggressive + the GPU and CPU profiles.
+  for (Option& x : o) {
+    x.preset[kU40Base] = x.preset[kU39Base];
+    x.preset[kU40Fast] = x.preset[kU39Fast];
+    x.preset[kU40Aggressive] = x.preset[kU39Aggressive];
+    const std::string_view key = x.key;
+    if (key == "t4_drs_budget_ms") {
+      x.preset[kU40Base] = "999";
+      x.preset[kU40Fast] = "40";
+      x.preset[kU40Aggressive] = "34";
+    }
+    if (key == "t4_drs_cpu_mode") x.preset[kU40Base] = x.preset[kU40Fast] = x.preset[kU40Aggressive] = "1";
+    if (key == "t4_kick_submit_hold") x.preset[kU40Base] = x.preset[kU40Fast] = "true";
+    if (key == "t4_prio_mixer") x.preset[kU40Fast] = x.preset[kU40Aggressive] = "42";
+    if (key == "t4_vs_tex_barrier_depth_draws") x.preset[kU40Aggressive] = "true";
+    x.preset[kU40Prof] = x.preset[kU40Aggressive];
+    if (key == "switch_profile_stacks") x.preset[kU40Prof] = "true";
+    if (key == "renut_gpu_profile") x.preset[kU40Prof] = "10";
   }
   return o;
 }

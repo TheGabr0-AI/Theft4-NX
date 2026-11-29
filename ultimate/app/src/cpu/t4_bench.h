@@ -17,6 +17,7 @@ namespace theft4::bench {
 void OnGameFrame();
 void OnRenderFrame(double busy_ms, uint64_t draws);
 void OnGpuFrame(double ms);
+void OnRenderLines(uint32_t lines);  // U40: the 3D image's height at each GPU frame (render/surfaces.cpp)
 
 // A segment: Start names it (the scene and the preset), Stop writes it. seconds > 0: it stops by itself.
 void Start(const std::string& scene, const std::string& preset, int seconds);
