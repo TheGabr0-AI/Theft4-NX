@@ -76,6 +76,16 @@ constexpr u32 kRenderStateHiZWriteEnable = 97;
 // theft4 (2026-11-13, as the working renderer since 2026-11-11): guest physical memory is short in GTA IV
 // (guest_records.cpp); one inline draw's vertices fit in 1 MiB.
 constexpr u32 kVerticesScratchSize = 1u << 20;
+// Port 441 (2026-11-30; Theft4-NX's R3, renut_vertices_scratch_mb): 4 MiB by default, as before; read once.
+std::atomic<u32> g_vertices_scratch_size{0};  // port 455: as RingSinkSize (every BeginVertices reads it)
+u32 VerticesScratchSize() {
+  u32 size = g_vertices_scratch_size.load(std::memory_order_relaxed);
+  if (!size) [[unlikely]] {
+    size = u32(std::clamp(int(REXCVAR_GET(renut_vertices_scratch_mb)), 1, 16)) << 20;
+    g_vertices_scratch_size.store(size, std::memory_order_relaxed);
+  }
+  return size;
+}
 std::mutex g_vertices_scratch_mutex;  // devices call from their own threads
 std::unordered_map<u32, u32> g_vertices_scratch;
 
@@ -647,6 +657,78 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_824D92B8, D3DDevice_BeginVertices_hook);  // D3DDe
 BANJO_RENUT_UNHOOKED_HOOK(sub_824F3248, D3DDevice_ClearF_hook);  // D3DDevice_ClearF  // katamari-nx: N&B sub_8224F110, D3DDevice_ClearF: sig 0.71/0.40; reads the targets +12432.. and tiling surfaces +12720.. as N&B +12448 / +12736  // theft4: not hooked on GTA IV (Katamari's address)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824F3370, D3DDevice_Clear_hook);  // D3DDevice_Clear  // katamari-nx: N&B sub_8224F238, signature 0.84 (next 0.36)  // theft4: not hooked on GTA IV (Katamari's address)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824F12B8, D3DDevice_Resolve_hook);  // D3DDevice_Resolve  // katamari-nx: N&B sub_821FC7A0, signature 0.78 (next 0.33)  // theft4: not hooked on GTA IV (Katamari's address)
+// asura-nx: HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
+//     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData, void **ppVertexData):
+// r3-r10 and the ninth argument at sp+84. The vertices and the indices go to the device's scratch (indices after the
+// vertices, 16-byte aligned) and the draw is deferred like BeginVertices'; the inline end is EndIndexedVertices.
+// Katamari's XDK: not found here. A port binds it at its address with BANJO_RENUT_HOOK_RAW (asura-nx: sub_82999080).
+// (Unlike BeginVertices, asura-nx's form does not record into a command buffer being recorded.)
+// deadpool-nx (8c90b5ca): its BeginIndexedVertices recorded a draw inside a command buffer being recorded, as
+// BeginVertices does here (RecordDeferredDraw, its indices copied at the device's next hooked call with its vertices).
+REXCVAR_DEFINE_BOOL(deadpool_begin_indexed_record, true, "Banjo/Enhancements",
+                    "deadpool-nx: a BeginIndexedVertices draw (a port that binds the hook) made while the device records "
+                    "a command buffer goes into that buffer, as BeginVertices' does. false: queued at once, as "
+                    "asura-nx's form (and the console never) does")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+BANJO_RENUT_UNHOOKED_HOOK_RAW(sub_BeginIndexedVertices) {
+  const u32 device = ctx.r3.u32;
+  const u32 primitive = ctx.r4.u32;
+  const i32 base_vertex = i32(ctx.r5.u32);
+  const u32 num_vertices = ctx.r6.u32;
+  const u32 index_count = ctx.r7.u32;
+  const u32 index_format = ctx.r8.u32;
+  const u32 stride = ctx.r9.u32;
+  const u32 pp_index_data = ctx.r10.u32;
+  const u32 pp_vertex_data = LoadU32(ctx.r1.u32 + 84u);
+  const bool indices_32 = (index_format & 4u) != 0;  // D3DFMT_INDEX32
+  const u64 vert_bytes = u64(num_vertices) * stride;
+  const u64 idx_bytes = u64(index_count) * (indices_32 ? 4u : 2u);
+  const u64 vert_aligned = (vert_bytes + 15ull) & ~15ull;
+  const u64 idx_padded = (idx_bytes + 3ull) & ~3ull;
+  if (!vert_bytes || !idx_bytes || vert_aligned + idx_padded > VerticesScratchSize()) {
+    if (pp_index_data)
+      StoreU32(pp_index_data, 0);
+    if (pp_vertex_data)
+      StoreU32(pp_vertex_data, 0);
+    ctx.r3.u64 = kE_OUTOFMEMORY;
+    return;
+  }
+  const u32 scratch = VerticesScratch(device);
+  if (!scratch) {
+    if (pp_index_data)
+      StoreU32(pp_index_data, 0);
+    if (pp_vertex_data)
+      StoreU32(pp_vertex_data, 0);
+    ctx.r3.u64 = kE_OUTOFMEMORY;
+    return;
+  }
+  StoreU32(device + d3d::kDeviceOffsetVerticesRingEnd,
+           LoadU32(device + u32(offsetof(d3d::Device, m_pRing))));
+  const u32 vert_scratch = scratch;
+  const u32 idx_scratch = scratch + u32(vert_aligned);
+  if (pp_index_data)
+    StoreU32(pp_index_data, idx_scratch);
+  if (pp_vertex_data)
+    StoreU32(pp_vertex_data, vert_scratch);
+  DrawCall call;
+  call.primitive = primitive;
+  call.indexed = true;
+  call.base_vertex = base_vertex;
+  call.count = index_count;
+  call.up_vertices = GuestPtr<const u8>(vert_scratch);
+  call.up_stride = stride;
+  call.up_vertex_count = num_vertices;
+  call.up_indices = GuestPtr<const u8>(idx_scratch);
+  call.up_indices_32 = indices_32;
+  static const bool record = REXCVAR_GET(deadpool_begin_indexed_record);
+  if (record && IsRecordingCommandBuffer(device))
+    RecordDeferredDraw(device, call, call.up_vertices, u32(vert_bytes), call.up_indices, u32(idx_bytes));
+  else if (Active())
+    QueueDeferredDraw(device, call, call.up_vertices, u32(vert_bytes), call.up_indices, u32(idx_bytes));
+  else
+    FlushDeferredVertices(device);
+  ctx.r3.u64 = 0;
+}
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82246798, D3DDevice_BeginTiling_hook);  // D3DDevice_BeginTiling: N&B's update form, see below
 BANJO_RENUT_UNHOOKED_HOOK(sub_821E17C0, D3DDevice_EndTiling_hook);  // D3DDevice_EndTiling: N&B's update form, see below
 // katamari-nx (2026-10-30): XDK 2.0.5632's BeginTiling (sub_824EFBC8: it stores the count at TileCount +0x31C4 and

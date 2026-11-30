@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 75dd1b2",
+ "tree": "WORKTREE of 79b7648",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -3201,6 +3201,11 @@
    "value": "true",
    "source": "cpp"
   },
+  "deadpool_begin_indexed_record": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "deadpool_capture_binding_reset": {
    "type": "bool",
    "value": "true",
@@ -3754,11 +3759,6 @@
   "gta4_anx_voice_verify": {
    "type": "bool",
    "value": "false",
-   "source": "cpp"
-  },
-  "gta4_diag_ps_constants": {
-   "type": "string",
-   "value": "\"\"",
    "source": "cpp"
   },
   "gta4_drawlog_every_s": {
@@ -6811,6 +6811,11 @@
    "value": "true",
    "source": "cpp"
   },
+  "renut_declaration_guest_fields": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "renut_deko3d_image_pool_mb": {
    "type": "int",
    "value": "64",
@@ -8317,6 +8322,11 @@
    "source": "cpp"
   },
   "t4_kick_submit_hold": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "t4_main_helps_jobs": {
    "type": "bool",
    "value": "false",
    "source": "cpp"

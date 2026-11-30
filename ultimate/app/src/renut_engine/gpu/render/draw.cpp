@@ -131,11 +131,6 @@ REXCVAR_DEFINE_INT32(gta4_drawlog_every_s, 0, "Theft4/Diagnostics",
                      "With banjo_renut_diag_draw_log_s: log two frames again every this many seconds (0: once)");
 REXCVAR_DEFINE_INT32(gta4_drawlog_max, 12, "Theft4/Diagnostics",
                      "With gta4_drawlog_every_s: at most this many two-frame draw logs in a run");
-// Theft4-NX (2026-11-15, U12): see LogPsConstants.
-REXCVAR_DEFINE_STRING(gta4_diag_ps_constants, "", "Theft4/Diagnostics",
-                      "Diagnostic: \"HASH:FIRST-LAST\" logs every 5 s the float constants FIRST..LAST that the draws of "
-                      "pixel shader HASH (hex) read, as the game wrote them ([psconst]); empty: off. On deko3d it sends "
-                      "every draw the full way, as the draw log does (slower: not for timing runs)");
 // culdcept-nx (2026-11-19): a window for the draw log (a fade whose second varies from run to run), clears logged too.
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_until_s, 0, "Banjo/Renut",
                      "Diagnostic: with banjo_renut_diag_draw_log_s, log one frame in every banjo_renut_diag_draw_log_every "
@@ -11097,66 +11092,6 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
   return ((color_control >> 4) & 1) == 0;  // alpha to coverage, as MakeKey's
 }
 
-// Theft4-NX (2026-11-15, U12, docs/switch-port/20 section 2.18): gta4_diag_ps_constants, "HASH:FIRST-LAST": every 5 s,
-// the float constants FIRST..LAST (registers c0-c255) the draws of pixel shader HASH read, as the game wrote them (the
-// values the guest device holds for the draw). The same line on the PC and the console says whether the game hands both
-// renderers the same parameters (GTA IV's post-processing reads its exposure and grading from c208-c215).
-// U13: the same line, then the shader's texture slots as this draw binds them: the device's header address (the
-// address banjo_renut_diag_show_texture takes), the fetch constant's base, format, size and exponent adjust, and the
-// words the host put in the shared constants for the slot (texture_indices, and sampler_indices with the shader's
-// per-channel decode bits 13-19), so a pass that reads another texture or decodes it otherwise shows on one line.
-void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, const SharedConstants &sc,
-                    const TextureFetch *fetches, const GuestDevice &device) {
-  static const std::string spec = REXCVAR_GET(gta4_diag_ps_constants);
-  static uint64_t hash = 0;
-  static u32 first = 0, last = 0;
-  static bool parsed = false;
-  if (!parsed) {
-    parsed = true;
-    const size_t colon = spec.find(':');
-    const size_t dash = spec.find('-', colon == std::string::npos ? 0 : colon);
-    if (colon != std::string::npos && dash != std::string::npos) {
-      hash = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 16);
-      first = u32(std::strtoul(spec.substr(colon + 1, dash - colon - 1).c_str(), nullptr, 10));
-      last = u32(std::strtoul(spec.substr(dash + 1).c_str(), nullptr, 10));
-      last = std::min(last, 255u);
-    }
-  }
-  if (!ps || !hash || ps->hash != hash || first > last)
-    return;
-  static auto next = std::chrono::steady_clock::time_point{};
-  const auto now = std::chrono::steady_clock::now();
-  if (now < next)
-    return;
-  next = now + std::chrono::seconds(5);
-  std::string line;
-  for (u32 r = first; r <= last; ++r) {
-    const u8 *p = constants.Register(r);
-    float f[4];
-    for (int i = 0; i < 4; ++i) {
-      u32 w;
-      std::memcpy(&w, p + 4 * i, 4);
-      w = __builtin_bswap32(w);  // the guest's big-endian words
-      std::memcpy(&f[i], &w, 4);
-    }
-    line += fmt::format(" c{}=({:.6g} {:.6g} {:.6g} {:.6g})", r, f[0], f[1], f[2], f[3]);
-  }
-  RGPU_INFO("[psconst] ps {:016X}:{}", hash, line);
-  if (!ps->entry)
-    return;
-  std::string tex;
-  for (u32 bits = ps->entry->textureFetchMask; bits; bits &= bits - 1) {
-    const u32 r = u32(std::countr_zero(bits));
-    const TextureFetch &f = fetches[r];
-    u32 w = 0, h = 0, d = 0;
-    f.Size(w, h, d);
-    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X};", r,
-                       device.U32(d3d::kDeviceOffsetTextures + r * 4), f.BasePage() << 12, u32(f.Format()), w, h,
-                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
-  }
-  RGPU_INFO("[pstex] ps {:016X}:{}", hash, tex);
-}
-
 // Whether the draw log takes this frame: banjo_renut_diag_draw_log_s seconds after its first call, the next two frames;
 // culdcept-nx (2026-11-19, the battle's end fade, whose second varies from run to run): with
 // banjo_renut_diag_draw_log_until_s past it, one frame in every banjo_renut_diag_draw_log_every up to that second.
@@ -12515,7 +12450,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
            REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
     c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
-                 !REXCVAR_GET(gta4_diag_ps_constants).empty();  // Theft4-NX (U12): LogPsConstants is the full path's
+                 !REXCVAR_GET(renut_diag_ps_constants).empty();  // port 444: LogPsConstants is the full path's
     c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
     c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
     return c;
@@ -17639,9 +17574,6 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
       return true;  // ssasr-nx (2026-11-28): banjo_renut_diag_skip_shaders
   }
-  static const bool ps_constants_log = !REXCVAR_GET(gta4_diag_ps_constants).empty();  // Theft4-NX (U12)
-  if (ps_constants_log) [[unlikely]]
-    LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
   // banjo-nx (2026-11-23, the Nutty Acres GPU work, banjo_renut_diag_tile_twins): N&B draws its sea once per predicated
   // tile (sub_82386BF8), the same tessellated draw twice in a row; what the twins' shaders read that differs.
   if (RttStaticDiagOn() && targets.color_count && targets.colors[0] && targets.colors[0]->width <= 256 &&

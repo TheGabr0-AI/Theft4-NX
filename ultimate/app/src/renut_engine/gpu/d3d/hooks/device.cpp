@@ -114,8 +114,18 @@ bool g_gamma_piecewise = false;  // halo3-nx (2026-11-03): which form the device
 // header helpers), which reserve against m_pRingGuarantee. Large enough for
 // the biggest single reservation; the guarantee margin is what inline writers
 // assume is free without calling KickOff.
-// theft4: 1 MiB, as GTA IV ran on the console (runs 66-72): its guest physical memory is short (guest_records.cpp).
-constexpr u32 kRingSinkSize = 1u << 20;
+// Port 441 (renut_ring_sink_mb): the sink's size, read once (4 MiB by default, as before).
+// Port 455 (2026-11-30): latched in a plain word (0: not read yet), not a guarded static: RewindRing reads it at every
+// KickOff, Swap and command buffer on the game's thread.
+std::atomic<u32> g_ring_sink_size{0};
+u32 RingSinkSize() {
+  u32 size = g_ring_sink_size.load(std::memory_order_relaxed);
+  if (!size) [[unlikely]] {
+    size = u32(std::clamp(int(REXCVAR_GET(renut_ring_sink_mb)), 1, 16)) << 20;
+    g_ring_sink_size.store(size, std::memory_order_relaxed);
+  }
+  return size;
+}
 constexpr u32 kRingSinkGuaranteeMargin = 256u << 10;
 static_assert(kRingSinkGuaranteeMargin < (1u << 20), "port 441: the margin fits the smallest sink");
 // Scratch handed out for inline data (RingBufferDeviceAllocate), reused in a
@@ -154,6 +164,20 @@ constexpr u32 kDeviceOffsetPerfFrequency = 21568;  // theft4: GTA IV, sub_829DF3
 constexpr u32 kDeviceOffsetTitleMinusOne = 21680;  // theft4: GTA IV, 41 words, sub_829E1BB8 `addi r11,r3,21680` (katamari-nx: 23380->21672)
 // Import slot holding the address of the kernel's VdGlobalDevice variable.
 constexpr u32 kVdGlobalDeviceImportSlot = 0x82000768;  // theft4: GTA IV, sub_829DF3F0 `lwz r11,1896(r11)` (katamari-nx: 0x820007F8->0x82000750)
+// The device's gamma (+0x3A84 here: red, green, blue, 256 words each) for the display to pick up (StoreGamma; the
+// Swap hook hands it to Video::NoteGameGamma). dmc_devil-nx (527367bb): named once for both (its remap changed the
+// two by hand; this was defined after the Swap hook, which used the literal).
+constexpr u32 kDeviceOffsetGammaRamp = 14988;  // theft4: GTA IV, Swap sub_829D5338 `addi r27,r31,14988` (katamari-nx: 0x3A9C->0x3A84)
+// SetScalerParameters' copy of the scaler parameters (14 words; the Swap's crop reads its source rect from it when
+// the game passes none), and the word StoreGamma ORs 2 into when the ramp changes (InitializePresentationParameters
+// sets it to ~0). dmc_devil-nx (527367bb): each named once (its remap changed the Swap's and StoreGamma's by hand).
+constexpr u32 kDeviceOffsetScalerParameters = 0x3584;  // katamari-nx: 0x359C->0x3584  // theft4: as U42 (only the unbound SetScalerParameters and the scaler crop read it)
+constexpr u32 kDeviceOffsetGammaUpdateFlags = 0x412C;  // katamari-nx: 0x4144->0x412C  // theft4: as U42 (only the unbound StoreGamma)
+// dmc_devil-nx: the private fields d3d_native.h names too, checked to be one place (equality, not values).
+static_assert(kDeviceOffsetFlags == native::off::Flags);
+static_assert(kDeviceOffsetFlags2 == native::off::Flags1);
+static_assert(kDeviceOffsetFenceCompletion == native::off::FenceCompletion);
+static_assert(kDeviceOffsetSideBuffer == native::off::SideBuffer);
 
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 
@@ -971,8 +995,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
     banjo::renut_gpu::checks::QueueKickFlush();
     KickFence(device);
     // banjo-nx (2026-10-20, banjo_renut_game_gamma): the device's gamma ramp (StoreGamma's +0x3A9C) for the present.
-    // theft4: GTA IV's ramp is at +14988 (Swap sub_829D5338 passes `addi r27,r31,14988` to the display).
-    Video::NoteGameGamma(device + 14988, g_gamma_piecewise);  // katamari-nx: 0x3A9C->0x3A84; halo3-nx: the form
+    Video::NoteGameGamma(device + kDeviceOffsetGammaRamp, g_gamma_piecewise);  // katamari-nx: 0x3A9C->0x3A84; halo3-nx: the form
   }
 
   // Port 161 (from fnxf_xiii, its note of 2026-11-05; banjo_renut_bookkeeping_after_present; theft4 U18 MAX-B, by hand:
@@ -981,7 +1004,19 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
   // comes before the next frame's commands (one render thread). Port 169's scaler crop is not taken (Katamari's device
   // offset; GTA IV renders its whole front buffer).
   static const bool after = REXCVAR_GET(banjo_renut_bookkeeping_after_present);
-  render_thread::QueueFrame([front_buffer, swap_ordinal] {
+  // Port 169 (banjo_renut_scaler_crop): the scaler's source rect, given (D3DVIDEO_SCALER_PARAMETERS: a D3DRECT first) or
+  // the device's own (SetScalerParameters' copy at +0x3584).
+  static const bool crop = REXCVAR_GET(banjo_renut_scaler_crop);
+  std::array<i32, 4> scaler{};
+  if (crop) {
+    const be_u32 *p = parameters ? GuestPtr<const be_u32>(parameters)
+                                 : (device_va ? GuestPtr<const be_u32>(device_va + kDeviceOffsetScalerParameters)
+                                              : nullptr);
+    if (p)
+      for (int i = 0; i < 4; ++i)
+        scaler[i] = i32(u32(p[i]));
+  }
+  render_thread::QueueFrame([front_buffer, swap_ordinal, scaler] {
     PresentImage image;
     {
       std::lock_guard lock(State().mutex);
@@ -1204,9 +1239,8 @@ std::array<u16, 1024> GammaTable(bool inverse) {
   return table;
 }
 
-// The device's gamma (+0x3A9C, red, green, blue: 256 words each) for the
-// display to pick up; the renderer presents without it.
-constexpr u32 kDeviceOffsetGammaRamp = 14988;  // theft4: GTA IV, Swap sub_829D5338 (katamari-nx: 0x3A9C->0x3A84)
+// The device's gamma (kDeviceOffsetGammaRamp, with the device's other offsets above: red, green, blue, 256 words
+// each) for the display to pick up; the renderer presents without it.
 
 void StoreGamma(native::Device d, const be_u16 (&corrected)[768]) {
   if (std::memcmp(corrected, d.bytes + kDeviceOffsetGammaRamp, sizeof(corrected)) == 0)
@@ -1336,10 +1370,10 @@ void SetFence(u32 device_va) {
   if (bytes[kDeviceOffsetFlags2] & kDeviceFlagImmediateFences) {
     Device d = DeviceAt(device_va);
     const u32 fence = d.W(off::FenceTag);
-    if (!d.W(21512)) {  // theft4: GTA IV's +21512 (N&B 0x541C - 20), as the working renderer (katamari-nx: 0x541C->0x5404)
+    if (!d.W(off::FenceNoWrite)) {  // port 435: named in d3d_native.h
       if (auto *completion = GuestPtr<be_u32>(d.W(off::FenceCompletion))) {
         completion[0] = fence;
-        completion[1] = (d.W(14904) & 3) | d.W(off::Ring);  // theft4: GTA IV's +14904 (N&B 0x3A48 - 16) (katamari-nx: 0x3A48->0x3A30)
+        completion[1] = (d.W(off::FenceRingBits) & 3) | d.W(off::Ring);  // port 435
       }
     }
     d.SetW(off::FenceTag, fence + 2);

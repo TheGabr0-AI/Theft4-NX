@@ -39,6 +39,15 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/guest/resources.h"
+
+// renut-ultimate (2026-11-20, port 196): TFU-nx's (via S4ep1-nx, github.com/FurryLilManChild/S4ep1-nx, GPL-3.0).
+// Port 415 (Fable 2 NX): a declaration record's guest-visible fields (guest/resources.h VertexDeclarationRecord).
+REXCVAR_DEFINE_BOOL(renut_declaration_guest_fields, true, "Renut",
+                    "A vertex declaration made by CreateVertexDeclaration shows the guest its element count (+24) and "
+                    "elements (+52) as the original D3D object does (Fable 2 NX: its declaration builder wrote past its "
+                    "table from Renut's host fields). false: those words stay 0")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 #include "renut_engine/gpu/lean_mutex.h"  // blur-nx (2026-11-17, audit #8)
 #include "renut_engine/gpu/render/pipeline.h"
 #include "renut_engine/gpu/render/shader_library.h"

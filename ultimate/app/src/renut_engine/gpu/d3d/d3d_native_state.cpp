@@ -9,6 +9,8 @@
  * packets, which N&B's D3D writes into the ring, are left out.
  */
 #include "renut_engine/gpu/d3d/d3d_native.h"
+#include <rex/latched_switch.h>  // port 459
+#include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 
 #include <algorithm>
 #include <array>
