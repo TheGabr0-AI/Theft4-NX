@@ -172,6 +172,17 @@ static thread_local bool t_guest_wait_hook_ok = false;
 // one it waits for.
 extern "C" void rex_spin_hint(void) { rex::thread::MaybeYield(); }
 
+// Theft4-NX (U23): the FPCR one mode by thread class (rex/ppc/context.h, app/src/cpu/gta4_fpcr.cpp). Every thread is
+// class 3 until classified; level 0 (the default) leaves every switch written. (U43: kept through the base's port 424.)
+extern "C" thread_local unsigned char rex_fpcr_one_class = 3;
+extern "C" volatile unsigned char g_rex_fpcr_one_level = 0;
+extern "C" void rex_fpcr_set_thread_class(unsigned char c) noexcept { rex_fpcr_one_class = c; }
+extern "C" void rex_fpcr_set_level(unsigned char level) noexcept { g_rex_fpcr_one_level = level; }
+extern "C" bool rex_fpcr_one_mode_thread(void) noexcept {
+  const unsigned c = rex_fpcr_one_class;
+  return c != 0 && c <= g_rex_fpcr_one_level;
+}
+
 // Port 424 (2026-11-30; Theft4-NX's guest thread start hook, its U20 commit 0216cef0): the app sees each XThread once,
 // on that thread, before its guest code runs (XThread::Execute): entry and context are the start address and parameter
 // as the guest created the thread, base the guest memory, name the XThread's name so far, game_cpu the hardware thread
