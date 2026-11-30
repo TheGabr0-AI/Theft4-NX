@@ -1,0 +1,80 @@
+Theft4-NX U43 - prova sulla console (2 avvii obbligatori di circa 9 e 7 minuti, 1 facoltativo, una sola NRO).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 29 (U43); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+COSA SI PROVA
+ La base di Chansey sincronizzata fino all'ultimo port (460): circa 200 port nuovi, tra cui i giri del thread di
+ render di altri port, le 50 idee "host50" di ssasr-nx, la pulizia dei percorsi caldi e le correzioni dei memo del
+ percorso veloce (candidate per il lampeggio). Due ottimizzazioni nuove nostre:
+   - la barriera delle texture dei vertex shader (uno svuotamento intero della GPU) solo quando serve davvero;
+   - il thread principale che, invece di dormire, esegue lui stesso le coppie di collisione rimaste della fisica
+     che sta aspettando (prima le facevano solo i tre worker: ~1/4 del suo tempo era attesa).
+ Popolazione ORIGINALE in tutti i preset.
+      U43base   = 720 righe fisse, senza le due novita' (il riferimento dentro l'avvio)
+      U43       = come U42aggressive + barriera precisa + aiuto del thread principale
+      U43old    = U43 con la barriera come prima        (misura la barriera da sola)
+      U43nohelp = U43 senza l'aiuto del thread principale (misura l'aiuto da solo)
+ L'avvio 1 accende anche tre ottimizzazioni delle attese del kernel prese da Sleeping Dogs e Tekken 6; l'avvio 2 no.
+ Nessuna fascia e' di sola misura: tutte contano.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u43
+NRO B:  theft4-ultimate-u43-pgo.nro   nome "Theft4-NX U43 - PGO"    versione 0.7.0-u43
+        {BYTES_B} byte, SHA-256 {SHA_B}
+        build {STAMP_B}
+[[PGO]][[/PGO]]
+Impostazioni: 720p, frame_cap Off, msaa 1, risoluzione dinamica ACCESA (540-720; U43base la tiene a 720), segmenti di
+45 s (10 s di assestamento prima di ciascuno). Clock standard (CPU 1020, GPU 460.8, memoria 1331.2 MHz), PORTATILE.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U42-fine  (se c'e').
+ 2. SPOSTA (non cancellare) in sdmc:/theft4-old/ la NRO U42 (theft4-ultimate-u42-pgo.nro).
+ 3. Copia TUTTO il contenuto di  ...\u43\COPY_TO_SD\switch\theft4-ultimate\  dentro  sdmc:/switch/theft4-ultimate/
+    (NON cancellare deko3d_shaders.bin, pipeline_list.bin, la cartella renut). Il gta4.toml copiato e' quello
+    dell'AVVIO 1.
+ 4. Crea il forwarder  "Theft4-NX U43 - PGO"  (Title ID nuovo).
+
+Durante la prova NON aprire il menu del gioco, cerca di NON morire, stessa strada e stessa inquadratura della U42,
+telecamera ferma, possibilmente alla stessa ora del gioco. Controller collegati PRIMA di avviare.
+CRONOMETRO: parte quando il caricamento finisce e controlli il personaggio (il gioco riconosce da solo quel momento).
+Il primo avvio dopo la nuova NRO puo' avere qualche scatto in piu' nei primi minuti (shader da compilare): e' normale.
+
+===================================================================================================================
+AVVIO 1: circa 9 minuti e mezzo di gioco
+===================================================================================================================
+ 1. Avvia, carica il salvataggio, CRONOMETRO quando controlli il personaggio, vai nella strada entro 2:00.
+ 2. Da 2:00 a 9:20 fermo. Il gioco cambia da solo:
+      2:00-2:55 U43 | 2:55-3:50 base | 3:50-4:45 old | 4:45-5:40 nohelp | 5:40-6:35 U43
+      6:35-7:30 nohelp | 7:30-8:25 old | 8:25-9:20 U43
+    Annota per fascia: fps percepiti, scatti, audio (gracchiamenti, buchi), difetti grafici, il lampeggio di insegne,
+    cassonetti, ombre e lampioni (piu' o meno della U42?).
+ 3. A 9:30 chiudi (HOME, X).
+ 4. SD nel PC: copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u43\AVVIO1\  e il file  deko3d.log  accanto.
+    Poi sulla SD rinomina  logs  in  logs-U43-avvio1 .
+
+ Se l'avvio 1 si blocca o crasha: annota il minuto e la fascia, copia comunque logs come sopra, e passa all'avvio 2.
+
+===================================================================================================================
+AVVIO 2: circa 7 minuti di gioco
+===================================================================================================================
+ 1. Copia  ...\u43\AVVIO2\gta4.toml  sopra quello della SD.
+ 2. Avvia, carica, CRONOMETRO, strada entro 2:00, poi fermo da 2:00 a 6:35:
+      2:00-2:55 nohelp | 2:55-3:50 base | 3:50-4:45 nohelp | 4:45-5:40 old | 5:40-6:35 nohelp
+ 3. A 6:45 chiudi. SD nel PC: copia  logs  in  ...\u43\AVVIO2\  e  deko3d.log  accanto; sulla SD rinomina  logs  in
+    logs-U43-avvio2 .
+
+===================================================================================================================
+AVVIO FLICKER (facoltativo, 3-4 minuti, solo per il lampeggio)
+===================================================================================================================
+ Lo Zcull della GPU (un'ottimizzazione della depth) spento: e' l'unico sospetto del renderer mai provato per il
+ lampeggio. Costa GPU: gli fps di questo avvio NON contano.
+ 1. Copia  ...\u43\FLICKER\gta4.toml  sopra quello della SD. Avvia, vai nello stesso posto (di sera se puoi).
+ 2. Guarda 2-3 minuti insegne, cassonetti, ombre, lampioni: il lampeggio c'e' ancora, e' diminuito, e' sparito?
+ 3. Chiudi; copia  logs  in  ...\u43\FLICKER\ .
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Per giocare: copia  ...\u43\GIOCARE\gta4.toml  sopra quello della SD: parte in U43nohelp (popolazione originale).
+   Se l'avvio 1 e' andato bene, nel gta4.toml sostituisci  t4_preset_u35 = "U43nohelp"  con  t4_preset_u35 = "U43" .
+ - Scrivimi: fps percepiti per fascia, scatti, audio, difetti, il lampeggio (avvio 1 e FLICKER), crash.

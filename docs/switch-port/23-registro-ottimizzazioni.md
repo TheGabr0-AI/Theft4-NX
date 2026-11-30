@@ -115,7 +115,12 @@ bassa (un avvio, o dentro il rumore), nessuna (non misurato).
 | DG1 | Avvio di diagnosi: `t4_wait_census`, profilo GPU per shader con contatori a 540 righe, `audio_speaker_config = 1` (U41) | misura, audio | **U41: il thread principale aspetta i worker dei lavori ~24 % e delle animazioni ~13 %, il RenderThread aspetta il via ~30 %; `E500863C` 5,1 ms di notte; stereo senza effetto sul mixer (2,42 ms a blocco)** | `config_check` PASS | U26-U27 | profili accesi | — | alta | **C** → letto (doc 22 §28) |
 
 | AS1 | Il gioco che mixa in stereo (`audio_speaker_config = 1`, U41 DIAGNOSI) | audio, CPU | **U41: mixer 2,42-2,43 ms a blocco contro 2,38-2,52 in 5.1: nessun effetto** | — | blur-nx | — | — | alta | **N** |
-| PR2 | Il percorso critico prima: thread principale 0x39, worker dei lavori e delle animazioni 0x3A, RenderThread 0x3B (U42aggressive, live) | thread | da misurare (U42aggressive contro U42fast); diverso da T3/J2 (worker 0x3A con il RenderThread anch'esso a 0x3A) | `run_all` PASS | — | — | RenderThread in ritardo; RAGE Audio sotto tutti | — | **CAND** → U42aggressive |
+| PR2 | Il percorso critico prima: thread principale 0x39, worker dei lavori e delle animazioni 0x3A, RenderThread 0x3B (U42aggressive, live) | thread | **U42: aggressive 52,89 ms (18,9 fps) contro fast 56,37 (−6,2 %), base 62,58; p95 65,4 contro 64,2; GPU 44,0 ms a 540 righe = 86 % del frame** | `run_all` PASS | — | — | p95 un po' peggiore | media (3 contro 2 fasce, un avvio) | **C** → base dei preset U43 |
+| SY1 | La base sincronizzata fino al port 460 (`3c2c86b3`, U43): port 255-460, i conflitti fusi un port alla volta, gli hook dell'XDK di GTA IV compresi; host50, i giri del render thread di deadpool/sasrt, la pulizia dei percorsi caldi (459), gli audit dei memo (450, 458) | tutto | da misurare (U43 contro U42aggressive, avvii diversi) | `run_all` PASS, `config_check` PASS | ssasr-nx host50 +3,7 % fps | — | PGO U38 non più valida per le funzioni cambiate | — | **CAND** → in U43 |
+| VB1 | La barriera delle texture dei vertex shader solo per un'immagine letta e scritta dopo l'ultima (`t4_vs_barrier_precise`, live; U43) | GPU | da misurare (U43 contro U43old nello stesso avvio) | `run_all` PASS | — | meno barriere Primitives | un lampeggio se un'immagine è scritta senza cambio di layout | — | **CAND** → U43 |
+| MH1 | Il thread principale esegue le coppie della broadphase rimaste mentre aspetta i lavori (`t4_main_helps_jobs`, live; `RexAppBeforeMultiWait`; U43) | CPU, percorso critico | da misurare (U43 contro U43nohelp nello stesso avvio) | `run_all` PASS | — | — | blocco o dati sbagliati se una funzione sotto `sub_828E1F68` dipende dal worker | — | **CAND** → U43 (spenta in U43nohelp e nell'avvio 2) |
+| KW1 | Le attese del kernel di sleeping-dogs-nx e tekken6-nx: handle a strisce, sezioni critiche sull'address wait, mutant veloce (port 401-403, all'avvio; U43) | CPU, attese | da misurare (avvio 1 contro avvio 2, U43nohelp) | `config_check` PASS | sleeping-dogs-nx, tekken6-nx | — | blocchi (nuove vie di attesa) | — | **CAND** → avvio 1 |
+| FL2 | Lo Zcull spento, solo per la diagnosi del lampeggio (`banjo_deko3d_zcull = false`, avvio FLICKER; U43) | immagine | da vedere | — | — | GPU in più | — | — | **diagnosi** |
 
 ## Cronologia delle decisioni
 
@@ -191,3 +196,7 @@ bassa (un avvio, o dentro il rumore), nessuna (non misurato).
   fps); il percorso critico è il thread principale che aspetta i suoi worker; `sub_8294E390` è la collisione (GJK), non
   la visibilità; lo stereo non cambia il mixer (AS1 N). U42: popolazione originale ovunque, il percorso critico prima in
   aggressive (PR2).
+- U43 (lettura di U42, doc 22 §29): aggressive 18,9 fps con la popolazione originale (PR2 C, −6,2 % contro fast); a 540
+  righe la GPU è l'86 % del frame. U43: la base intera fino al port 460 (SY1), la barriera precisa (VB1), il thread
+  principale che aiuta la broadphase (MH1), le attese del kernel di altri port (KW1), lo Zcull come sospetto del
+  lampeggio (FL2).

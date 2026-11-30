@@ -3502,3 +3502,179 @@ Avvio unico: dall'ingresso in gioco + 120 s, 10 s di assestamento e 45 s per fas
 
 U41fast: 53,45 ms (18,7 fps), GPU 42,6 ms. Per 43,5 ms (23 fps) servono **−10 ms sul percorso critico del thread principale** (lavoro proprio ~31 ms, attese dei worker ~20 ms a frame) e poi la GPU sotto i ~40 ms. La popolazione a metà ne toglie 6. Le leve rimaste, in ordine di resa stimata: i lavori dei worker (collisione GJK, `sub_8294E390` e i suoi chiamanti) più veloci o eseguiti anche dal thread principale; le attese dei worker accorciate (PR2); il thread di rendering di Renut (~29 ms a frame sul core 1, sopra il gioco); le luci locali di notte sulla GPU (`E500863C`, 5,1 ms).
 
+## 29. U43 (2026-11-30): U42 letta (aggressive 18,9 fps, la GPU a 44 ms a 540 righe), la base sincronizzata fino al port 460, la barriera delle texture dei vertex shader solo quando serve
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**.
+
+### 29.1 La sessione U42 [SW, `out/console-runs/u42`, `t4_bench.csv`, `seg_U42B_*.txt`, `renut_002.log` letti]
+
+Un avvio, B `5870dffebf03+u42`, sette fasce da 45 s, popolazione 1,0 in tutte (`seg_*.txt`: "traffic 1.00 -> 1.00" ovunque).
+Nessun crash, audio 100 % in ogni fascia (mixer 2,41-2,72 ms a blocco).
+
+| preset | fasce | ms | fps | p95 | p99 | GPU ms | righe | render Renut ms | main % | RenderThread % | renut render % | task worker % |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| U42base | 2, 6 | 62,58 | 15,98 | 67,90 | 72,57 | 49,52 | 720 | 26,8 | 58,0 | 40,8 | 42,8 | 51,8 |
+| U42fast | 3, 5 | 56,37 | 17,74 | 64,18 | 72,04 | 43,90 | 540 | 29,5 | 58,0 | 44,8 | 46,6 | 55,5 |
+| U42aggressive | 1, 4, 7 | **52,89** | **18,94** | 65,35 | 74,33 | 44,00 | 540 | 33,2 | 63,6 | 52,9 | 53,4 | 59,2 |
+
+- **PR2 (il percorso critico prima) vale −6,2 % contro fast** (52,89 contro 56,37 ms; per fascia 50,73 / 52,07 / 55,86:
+  la terza, a fine avvio, con p95 71 e p99 81, la scena che cambia nell'avvio come in U36). Contro base −15,5 %.
+  L'utente: 19-20 fps percepiti in aggressive.
+- **In aggressive la GPU è l'86 % del frame** (44,0 su 50,7 ms nella fascia migliore): con la CPU più veloce il muro è di
+  nuovo la GPU. A 540 righe il frame sotto i 43,5 ms (23 fps) chiede **anche** la GPU sotto i ~40 ms.
+- I core 0-3 al 93-98 %; il thread di render di Renut 53 % di un core (33 ms a frame di lavoro occupato), il
+  RenderThread di GTA IV 53 %, il thread principale 64 %.
+- `uam`: 14 compilazioni in tutto l'avvio (media 5 s, in fondo), 1.211 varianti lette dalla cache: la cache DKSH U10
+  regge.
+
+### 29.2 La base di Chansey: tutti i port dal 255 al 460 [codice, base `origin/main` `3c2c86b3`]
+
+Prima della U43 la nostra copia della base era al port 254 più 260, 283, 373, 378, 387 (doc 22 §22-§23). Dopo: 27 commit
+con codice (port 255-460). Metodo:
+
+1. `ult_port_sync.py` della base (copia con `pgo-inplace/` aggiunto ai percorsi saltati: il commit 264 cambia i `.gcda`
+   di Katamari) con l'elenco completo (`ports43.json`: i 24 commit di U36 più 643a73d7, dadaf9c2, 24b21a3b): 363 file
+   puliti, 157 nuovi, 48 in conflitto.
+2. Ogni file in conflitto rifatto **un port alla volta** (lo strumento, quando un file ha già i marcatori di un port
+   precedente, li fonde come testo: `draw.cpp` e `banjo_renut_tuning.cpp` avevano conflitti annidati), con una decisione
+   per blocco.
+3. I file degli hook dell'XDK di GTA IV (`d3d/hooks/*`, `d3d_native*`, che lo strumento lascia "a mano") fusi anch'essi
+   port per port: le modifiche della base sono strutturali (host50, i setter con lo stato fisso, i log); gli offset di
+   Katamari entrati con il port 435 (`FenceNoWrite` 0x5404, `FenceRingBits` 0x3A30) sostituiti con quelli di GTA IV
+   (21512, 14904); i `static_assert` del port 334 confrontano i due layout (`d3d.h` e `d3d_native.h`) alla compilazione.
+4. Un file ignorato (`sdk/thirdparty/FFmpeg/config.h`, port 264) aveva un conflitto: la forma della base.
+   `tools/ultimate/BASE_COMMIT` = `3c2c86b3` (lo script delle librerie terze prende da lì lz4 e zxc, nuovi), la copia
+   di `config.h` aggiornata.
+
+| port | che cosa | decisione U43 |
+|---|---|---|
+| 255-283 (sasrt, banjo, blur) | render thread, memoria, DRS per modo, media | **integrati**; i media (259, 264-267, 278) compilati ma inerti per GTA IV; libopus opzionale sulla Switch (senza: silenzio, la via del PC) |
+| 284-333 (asura, ilomilo, deadpool, S4ep2, blur) | correzioni di altri giochi (spente) e giri del render thread (deadpool `rs_id_4way`, `delta_copies`, `publish_all_direct`: accesi, esatti) | **integrati** |
+| 334-369 (dmc, pokersmash) | layout guard, frammenti di shader, shard delle copie per CMake | **integrati** (`BANJO_HOT_SHARD_FILES` con i nostri file in più) |
+| 370-393 (ssasr) | host50 (le 50 idee del thread di gioco, esatte, **accese**), il delta chain, il thread batch, submit worker (spento) | **integrati** |
+| 394-399 (ssasr 1.0, Gears, Fable 2, tekken6, sleeping dogs) | triangoli oltre il fetch, query di occlusione reali (spente), guardie | **integrati**; il controllo dei toml alla configurazione (394) gira sui nostri due toml |
+| 400-412 | attese del kernel di sleeping-dogs (opzione di build, spenta), handle a strisce (401), sezioni critiche sull'address wait (402), mutant veloce (403), PulseEvent esatto (404) | **integrati**; 401-403 accesi solo nell'avvio 1 del test (29.5) |
+| 413-419 | stencil D3D12, giro degli shader | **integrati**; 419 (nove slot dei tipi di fetch) a **4** per GTA IV (`renut_fetch_spec_slots`): nove cambierebbero le chiavi delle pipeline e la cache DKSH U10 non risponderebbe più |
+| 420-444 | **il nostro giro** (Theft4-NX) nella forma della base | la forma della base, tranne dove la nostra è di GTA IV o misurata: gli spin lock diretti con atomiche acquire/release (la base usa le `atomic_cas` generiche), il ripristino dello stencil in due passate e il drop dello Zcull sempre (la base: chiavi, spente), `ssasr_resolve_cleared_as_clear` e `t4_color_handover_off` live, il nostro semaforo sull'address wait, i campi del drawlog. Le dimensioni del port 441 a 1 MiB nel toml |
+| 445-459 | forme esatte più economiche, audit delle chiavi dei memo (458: header ripuntati, slot di fetch tenuti, filtri: **candidati del lampeggio**), 44 chiavi calde senza guardia (459) | **integrati** |
+| 460 | prompt | documentazione |
+
+Esclusi: nessun port per intero; dentro i port, le parti di Katamari (toml, `dist/`, `pgo*`) come sempre.
+
+### 29.3 Ottimizzazione nuova: la barriera delle texture dei vertex shader solo quando serve [codice]
+
+`banjo_deko3d_vertex_texture_barrier` (port 161, acceso per GTA IV da U18 come ipotesi del lampeggio, che è rimasto)
+fa una barriera **Primitives** (tutto il lavoro precedente della GPU finito) con la cache delle texture svuotata **al
+primo draw con un vertex shader che legge texture dopo qualsiasi cambio di layout verso o da un layout di scrittura**:
+ogni cambio di render target e ogni resolve del frame, qualunque cosa legga quel vertex shader. Indizi del costo: il
+passaggio principale a 1280x720 non scende con la risoluzione (U40: 22,7 → 23,4 ms a 540 righe), segno di stalli per
+draw e non di pixel; la sola variante FL1 (le barriere anche dopo i draw di depth, ~100 a frame) costava +2,4 ms di GPU
+(U40).
+
+U43 (`render/textures.cpp`, chiave live `t4_vs_barrier_precise`, vera di default): ogni immagine plume porta il numero
+dell'ultimo cambio di layout verso o da un layout di scrittura (`RenderTexture::t4WriteSerial`); ogni slot bindless
+ricorda la sua immagine (`Video::SetTextureSlotLocked`, azzerata a `FreeTextureSlotLocked`); al draw, gli slot dei
+fetch del vertex shader (`textureFetchMask` e le parole `texture_indices` del draw) → la barriera solo se una di quelle
+immagini è cambiata dopo l'ultima barriera. Le scritture fatte mentre l'immagine resta in un layout di scrittura sono
+coperte dal suo cambio verso la lettura, che viene prima di ogni campionamento; i draw di depth senza cambio di layout
+(FL1) restano sulla regola globale. Un vertex shader con la maschera "sconosciuta" (bit 31) o uno slot fuori tabella:
+la barriera come prima. La riga `[renut] U43 vertex-texture barriers: N made, M left out` ogni 16.384 barriere.
+
+Rischio: un'immagine scritta da una via che non cambia layout e non passa da `TransitionTextureLocked` /
+`TransitionSurfaceLocked` / `TransitionDepthImageLocked` (nessuna trovata nel codice); ritorno: `t4_vs_barrier_precise
+= false` (live, anche dal menu Debug).
+
+### 29.4 Ottimizzazione nuova: il thread principale esegue il resto del lavoro che aspetta [codice]
+
+Il lavoro che il thread principale aspetta (U41: ~24 % del suo tempo, ~2 attese a frame per worker) è la **broadphase
+della fisica di RAGE**. Ricostruito dal codice generato:
+
+- `sub_828E4288` (thread principale) produce le coppie in collisione: entrate da 48 byte in `*(*(job+20)+0)`, il loro
+  numero in `+8`, mentre i lavori già partiti le consumano;
+- `sub_828E2500` azzera l'indice condiviso `0x83130250` e lancia `*0x82A939D0` lavori RAGE (`sub_827EEB88`) che eseguono
+  `sub_828E2350(job)`: sotto lo spin lock `0x8312F23C` (`sub_82221358`) prendono fino a `*0x82A939D4` coppie e chiamano
+  `sub_828E1F68(job, parola 0, 8, 16)` per ciascuna (la narrowphase, `sub_82950DC0`, con la GJK `sub_8294E390`), finché il
+  job è aperto o restano coppie;
+- finite le coppie, `sub_828E4288` chiude il job (`byte +12 = 1`) e chiama `sub_828E35D0`, che aspetta **tutti** i lavori
+  (`sub_827EE320` → `WaitForMultipleObjects`, attesa di tutti) e poi fa un suo passaggio finale.
+
+Quando chiude il job, le coppie non ancora prese restano ai tre worker e il thread principale dorme. U43
+(`app/src/cpu/gta4_job_poll.cpp`, chiave live `t4_main_helps_jobs`): l'SDK chiama `RexAppBeforeMultiWait(count, tipo)`
+in `KeWaitForMultipleObjects` e `NtWaitForMultipleObjectsEx` prima di bloccare (definizione debole vuota, come la 424);
+GTA IV la definisce: se l'attesa è "tutti" su esattamente i lavori del job, il job è chiuso e restano coppie, il thread
+prende e esegue coppie **con le stesse istruzioni del worker** (lo stesso spin lock, lo stesso indice e lo stesso
+blocco, la stessa chiamata) finché non ne restano, poi aspetta gli ultimi blocchi dei worker. I registri ospiti vengono
+salvati e rimessi interi, il registro di controllo FP dell'host anche; il job lo registra l'hook dei worker (`r29`). Le
+coppie sono le stesse e fatte una volta: cambia solo quale thread fa quale coppia (già oggi una qualsiasi dei tre).
+
+Rischio: una funzione sotto `sub_828E1F68` che dipenda dal thread di lavoro (nessun uso di `r13` in `sub_828E1F68`;
+le sue chiamate sono già eseguite da tre thread insieme). Spento di default nel codice, acceso nei preset U43 e U43old,
+spento in U43base e U43nohelp: l'avvio 1 lo misura e l'avvio 2 non lo usa. Una riga `[gta4] U43 main thread helped its
+physics tasks N times, M pairs` dice che gira.
+
+### 29.5 Preset e prova [codice]
+
+| preset | base | differenza |
+|---|---|---|
+| U43base (56) | U42base (720 righe) | barriera come prima, nessun aiuto: il riferimento |
+| U43 (57) | U42aggressive | barriera precisa + aiuto del thread principale + resolve di un target pulito come clear (`ssasr_resolve_cleared_as_clear`, port 378, esatto) |
+| U43old (58) | U43 | barriera come prima (la barriera da sola) |
+| U43nohelp (59) | U43 | senza l'aiuto (l'aiuto da solo) |
+
+Avvio 1 (`gta4-U43-test1.toml`): `U43, U43base, U43old, U43nohelp, U43, U43nohelp, U43old, U43` da +120 s, 10 s + 45 s a
+fascia, con i port 401-403 accesi (`kernel_handle_lookup_striped`, `kernel_critsec_direct_futex`,
+`thread_mutant_acquire_fast`). Avvio 2 (`test2`): quei tre spenti e niente aiuto, `U43nohelp, U43base, U43nohelp, U43old,
+U43nohelp` (U43nohelp contro quello dell'avvio 1: le chiavi del kernel; il ripiego se l'avvio 1 si blocca). Avvio
+FLICKER facoltativo: lo Zcull spento (`banjo_deko3d_zcull = false`), solo U43 (29.7). GIOCARE: U43nohelp.
+
+### 29.6 Valutato e non fatto in U43 [codice]
+
+- **La GJK in NEON** (`sub_8294E390`): 16 % dei worker nella DIAGNOSI U41; con l'aiuto del thread principale il suo costo
+  si divide su quattro thread. Resa stimata −1/−2 ms a frame, rimandata.
+- **Le luci locali** (`E500863C`, 5,1 ms di notte): nessuna riduzione esatta trovata senza cambiare l'immagine.
+### 29.7 Il lampeggio di insegne, cassonetti e ombre [codice, ipotesi]
+
+Già esclusi dalle prove: il clamp 7e3 (R1), la barriera dei vertex shader (R3, FL1), le resolve saltate (R4), il
+depth hand-over (R5, inconcludente), i kick submit (KS1), la fase dei comandi. Due piste nuove in U43:
+
+1. **I memo del percorso veloce** (port 450 e 458 della base, entrati con il sync): risposte tenute con tipi di fetch
+   vecchi (fetch 4-8), header di superfici ripuntati, slot di fetch e filtri tenuti. Un oggetto che a volte si
+   disegna con la texture o il filtro di un altro è proprio un lampeggio di pochi oggetti. Se la U43 lo riduce, la causa
+   era lì (da guardare nell'avvio 1).
+2. **Lo Zcull** (mai provato): deko3d lo azzera solo al cambio di target di depth; noi dopo i ripristini della depth e le
+   copie. Un'immagine di depth scambiata (hand-over, immagini tenute) o una depth scritta da una via che lo Zcull non
+   vede lascerebbe dati vecchi e taglierebbe pixel buoni a frame alterni. L'avvio FLICKER (Zcull spento, solo
+   diagnosi: costa GPU) lo dice.
+
+### 29.8 Stima [stima]
+
+Dal sync: host50 (ssasr-nx +3,7 % di fps), i giri del render thread di deadpool e sasrt e la pulizia dei percorsi caldi
+(459) sul thread di render di Renut (33 ms a frame in aggressive); la barriera precisa sulla GPU (fino a qualche ms se le
+barriere sono ~100-200 a frame); l'aiuto del thread principale sul percorso critico (fino a −3/−6 ms se le coppie
+rimaste alla chiusura sono molte); 401-403 sulle attese del thread principale. La PGO del profilo U38 non copre più le
+funzioni del renderer cambiate dal sync (GCC le compila senza profilo): una parte del −13 % della PGO può mancare finché
+non si rifà l'addestramento. **I 23 fps non sono dimostrati finché la console non li misura.**
+
+### 29.9 Build, prova e pacchetto [PC, Switch toolchain]
+
+- `run_all`: **PASS 11/11** (`test_bench_plan` con i preset 56-59). `config_check`: PASS; snapshot rifatto (i default
+  cambiati dalla base: il pavimento DRS agganciato 972, il seed-direct del port 263 spento; `gta4_diag_ps_constants`
+  sostituita da `renut_diag_ps_constants` del port 444). I quattro toml del pacchetto: PASS.
+- **Nessuna prova sul PC**: un build PC dopo modifiche all'SDK ricollega `rexglue.exe` e rifà `post_codegen` sull'albero
+  già processato (non idempotente): non fatto. Il primo controllo è la build della Switch.
+- La build della Switch (`build_switch.bat pgo`, profilo `ultimate/pgo-u38-trn`, un job, `-k 0` per vedere tutti gli
+  errori in un passo) ha trovato quello che la fusione aveva rotto, corretto in commit a sé: libopus assente
+  (2acd7a2, opzionale), `config.h` di FFmpeg in conflitto (file ignorato), `game_menu_combo` doppio (dd3d86f),
+  `Deko3DInvalidateZcull` doppia (79b7648), i blocchi degli hook di GTA IV risolti in blocco come "nostri" e rifatti uno
+  per uno (328097b, eeef4f6: offset del port 334 ai valori U42, rampa gamma 14988, ritaglio del port 169 lasciato fuori
+  come in U42, `RingSinkSize()`), le definizioni FPCR U23 perse con il blocco del port 424 (b98964d, trovate dal link).
+- **NRO B** [verificata sul file]: `theft4-ultimate-u43-pgo.nro`, **74.320.069 byte**, SHA-256
+  `f12ab2931a730bcc8c8bc1fb2e04f08e7206a764922c0b13413565adc3e70cac`, stamp `b98964dd06c7+u43`, NACP "Theft4-NX U43 -
+  PGO" / `0.7.0-u43`, LTO + PGO use. Nell'ELF: lo stamp, `U43nohelp`, le righe "U43 main thread helped" e "U43
+  vertex-texture barriers"; nel toml incorporato `renut_fetch_spec_slots = 4`, `renut_ring_sink_mb = 1`,
+  `renut_stage_core3_fallback = true`. La NRO è 2,8 MB più grande della U42 (i ~200 port).
+- Pacchetto `out/console-runs/u43` (`tools/ultimate/run_packages/u43`): COPY_TO_SD (B + toml dell'avvio 1), AVVIO1
+  (vuota, per i log), AVVIO2, FLICKER, GIOCARE (U43nohelp), `LEGGIMI-U43.txt`, `SHA256SUMS.txt`, `package.json`.
+- **Non verificato sulla Switch: niente della U43.** Primi rischi: l'avvio con ~200 port nuovi (host50, gli hook fusi),
+  l'aiuto del thread principale (spento nell'avvio 2), le chiavi del kernel (spente nell'avvio 2), la cache DKSH con le
+  chiavi della lista di pipeline versione 8.

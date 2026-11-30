@@ -5,6 +5,10 @@ The port's new base (`docs/switch-port/20-ultimate-base-migration.md`): ChanseyI
 `8de5d51a66d14c9bceb90811a818c6ee3906057f` (2026-11-13, "Ports 123-128 and an index for docs/"), the commit named in
 `tools/ultimate/BASE_COMMIT`.
 
+Since then the base's later ports came in with its `tools/ult_port_sync.py` (docs/switch-port/20 and 22): up to port
+254 by U30, every port up to **460** (`3c2c86b37f8d`, 2026-11-30) in U43 (docs/switch-port/22 section 29), the commit
+`tools/ultimate/BASE_COMMIT` now names (the third-party fetch takes `sdk/thirdparty` from it).
+
 The first commit of this folder holds the base's files **unchanged** (byte for byte, as `git archive` of that commit
 gives them), so `git log -p ultimate` shows every change made for GTA IV after it. Two parts of the base are not in
 the repository:
