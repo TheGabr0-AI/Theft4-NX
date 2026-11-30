@@ -30,7 +30,7 @@ const char* PresetName(int preset) {
                                        "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
                                        "U40base", "U40fast", "U40aggressive", "U40prof",
                                        "U41base", "U41fast", "U41aggressive", "U41prof",
-                                       "U42base", "U42fast", "U42aggressive", "U43base", "U43", "U43old", "U43nohelp"};
+                                       "U42base", "U42fast", "U42aggressive", "U43base", "U43", "U43old", "U43nohelp", "U44ref", "U44", "U44prof"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -484,6 +484,17 @@ std::vector<Option> Make() {
       x.preset[kU43] = x.preset[kU43Old] = "true";
       x.preset[kU43Base] = x.preset[kU43NoHelp] = "false";
     }
+  }
+  // U44 (gta4_debug_options.h): ref = U42aggressive with the U43 keys at U42's behaviour; U44 = U43nohelp; prof = U44 and
+  // the stack sampler.
+  for (Option& x : o) {
+    x.preset[kU44Ref] = x.preset[kU42Aggressive];
+    x.preset[kU44] = x.preset[kU44Prof] = x.preset[kU43NoHelp];
+    const std::string_view key = x.key;
+    if (key == "t4_vs_barrier_precise") x.preset[kU44Ref] = "false";
+    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU44Ref] = "false";
+    if (key == "t4_main_helps_jobs") x.preset[kU44Ref] = x.preset[kU44] = x.preset[kU44Prof] = "false";
+    if (key == "switch_profile_stacks") x.preset[kU44Prof] = "true";
   }
   return o;
 }
