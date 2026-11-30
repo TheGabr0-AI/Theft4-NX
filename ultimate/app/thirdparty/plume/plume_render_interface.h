@@ -95,6 +95,9 @@ namespace plume {
         virtual ~RenderTexture() { }
         virtual std::unique_ptr<RenderTextureView> createTextureView(const RenderTextureViewDesc &desc) const = 0;
         virtual void setName(const std::string &name) = 0;
+        // theft4-nx (U43): Renut's serial of the last layout change into or out of a write layout of this image
+        // (render/textures.cpp NoteImageLayoutLocked), so a vertex shader's sample of it is barriered only when needed.
+        uint64_t t4WriteSerial = 0;
     };
 
     struct RenderAccelerationStructure {

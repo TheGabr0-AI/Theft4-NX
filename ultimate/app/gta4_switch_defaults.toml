@@ -104,3 +104,15 @@ banjo_display_sync = true
 
 # A test NRO (U7-U8): the log stays on (logs/ beside the NRO), as the code's defaults have it: log_level "info",
 # log_file_writer true, the FPS overlay and the 1 s stall watchdog. A release turns them off (U12).
+# U43 (2026-11-30, docs/switch-port/22 section 29): the base synced to port 460 (3c2c86b3). The ports that came from this
+# port (420-444) carry our earlier fixes behind keys, some of them with the base's sizes; GTA IV's values here.
+# Port 441: GTA IV's guest physical memory is short (the console runs since run 66 used 1 MiB for all three).
+renut_ring_sink_mb = 1
+renut_vertices_scratch_mb = 1
+renut_record_heap_mb = 1
+# Port 440: the deko3d command stage on core 3 without a system core (our banjo_system_core 0), as U31-U32 had it
+# (the stage itself stays off by default, banjo_deko3d_command_stage).
+renut_stage_core3_fallback = true
+# Port 419's nine fetch-type slots make new pipeline keys: every pipeline of the U10 DKSH cache would miss and compile
+# on the console. Four, as before, until the cache is remade with the new keys.
+renut_fetch_spec_slots = 4

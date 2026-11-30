@@ -197,6 +197,7 @@ def main():
                     (i >= 2 and re.match(r'^\tctx\.lr = 0x[0-9A-Fa-f]+;$', lines[i - 1]) and
                      lines[i - 2].startswith('\t// bctrl'))):
                 continue
+            suffix = m.group(2) if m.re is not PROMOTED and m.lastindex and m.lastindex >= 2 else ''
             site = ordinal
             ordinal += 1
             expr = m.group(1)

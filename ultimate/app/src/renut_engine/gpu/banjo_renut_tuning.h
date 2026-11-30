@@ -92,13 +92,40 @@ struct Latched {
   bool small_captures = false;
   bool delta_masks = false;
   bool delta_prefetch = false;  // bangaio-nx (2026-10-29, v6)
+  bool color_handover = false;
+  bool expand_alias = false;
+  bool resolve_keep_dest = false;
+  bool occlusion_queries = false;
+  bool stack_surface_headers = false;
+  bool sample_grid_resolve = false;
+  bool surface_size_guard = false;
+  bool wipe_overwritten = false;
+  bool resolve_exp_bias = false;
+  bool depth_slices = false;
+  bool ms_slice_resolve = false;
+  bool edram_inherit = false;
+  bool scanout_handover = false;
+  bool depth_handover_sampled = false;
+  bool depth_read_layout = false;
+  bool resolve_keeps_target = false;
+  bool present_no_pow = false;
+  bool present_texel_load = false;
+  bool gamma_upload_once = false;
+  bool depth_handover_readonly = false;
+  bool depth_resolve_skip_unread = false;
 };
 extern Latched g_latched;
 extern std::atomic<bool> g_latched_ready;
+#if defined(SSASR_NO_AB)
+}  // namespace banjo::renut_gpu
+#include "renut_engine/gpu/ssasr_no_ab.h"  // ssasr-nx (2026-11-26, batch 4 #41): the word a constant
+namespace banjo::renut_gpu {
+#else
 extern std::atomic<int> g_ab_off;
 // banjo-nx (2026-11-20, render-thread batch #3): g_ab_off as a plain int, written with it at each A/B switch (AbApply, on
 // the render thread): the draw path's checks read this one, which the compiler can keep in a register between them.
 extern int g_ab_off_plain;
+#endif
 [[gnu::cold, gnu::noinline]] void LatchTuning();
 // banjo-nx (2026-10-19, render-thread proposal 11): always inline (it was emitted out of line and called 7 times a draw).
 // banjo-nx (2026-10-27, render thread night): a plain load of the flag, not a load-acquire: an LDAR at each of the
@@ -119,8 +146,15 @@ std::filesystem::path NextToExecutable(const std::string &path);
 // Switch (std::thread::detach throws there, and std::thread cannot choose its stack).
 void StartLongLivedThread(void (*fn)(), size_t stack_bytes);
 
+// Port 431 (Theft4-NX; renut_name_host_threads): names the calling host thread for the CPU profiler and the named
+// thread tables (switch_thread_priorities, _cores), after its own priority and core; nothing off the Switch or with the
+// key off.
+void NameHostThread(const char *name);
 // On the render thread, as it starts (backend/render_thread.cpp).
 void OnRenderThreadStart();
+// ssasr-nx (2026-11-27, the thread batch T1): on the submit worker, as it starts: the render thread's priority, pinned
+// to 'core' (ssasr_submit_worker_core; -1: not pinned).
+void OnSubmitWorkerStart(int32_t core);
 // On an untile helper of render/textures.cpp, as it starts (port 171: core 0 or 2, the render thread's priority).
 void OnCopyHelperStart(uint32_t index);
 // On a pipeline prebuild worker, as it starts (render/pipeline.cpp).
@@ -222,6 +256,13 @@ uint64_t StreamCacheMaxBytes(uint64_t renut_max);
 // the Switch; UINT32_MAX before the first look and on other platforms), and whether it is under sasrt_memory_low_mb /
 // sasrt_memory_critical_mb.
 extern std::atomic<uint32_t> g_heap_free_mb;
+// sasrt-nx 1.0.1 (2026-11-24, sasrt_memory_cpu_governor): the CPU side's room in MB (the heap's room and the GPU region's
+// free bottom; surfaces.cpp sets it with g_heap_free_mb), whether that watch is on, its low mark, and the room the region
+// leaves the CPU side (sasrt_region_cpu_reserve_mb, bytes; 0: plume's 32 MB).
+extern std::atomic<uint32_t> g_cpu_free_mb;
+bool CpuGovernorOn();
+uint32_t CpuLowMarkMb();
+uint64_t RegionCpuReserveBytes();
 bool MemoryLow();
 bool MemoryCritical();
 // sasrt-nx (2026-11-09 night, sasrt_memory_emergency; port 58): the governor's looks left in an emergency (a texture or
@@ -286,7 +327,9 @@ extern std::atomic<uint64_t> g_words_viewed, g_words_copied;
 }
 // vivapinata-nx (2026-11-12, vivapinata_depth_resolve_skip_unread, A/B 156; port 115): left out (0), drawn late from an
 // unchanged source (1), drawn late from newer content or not at all (2).
-bool DepthResolveSkipUnreadOn();
+[[gnu::always_inline]] inline bool DepthResolveSkipUnreadOn() {
+  return Latch().depth_resolve_skip_unread && g_ab_off_plain != 156;
+}
 void CountDepthResolveSkip(int what);
 // banjo_deko3d_draw_resolves (2026-10-18): colour resolves drawn instead of copied on deko3d.
 [[gnu::always_inline]] inline bool DrawResolvesOn() { return Latch().draw_resolves; }
@@ -394,6 +437,9 @@ void CountChainReuseN(const uint64_t counts[5][2]);
 unsigned Deko3DUamFlags();
 // banjo_background_compile_core / banjo_deko3d_compile_priority (2026-10-18): the uam thread's core and priority.
 int Deko3DCompileCore();
+// sasrt-nx (2026-11-22, sasrt_compile_threads_core -1): what places the uam thread (every core of the process), or null
+// (then it is pinned to Deko3DCompileCore(), -1 none).
+void (*Deko3DCompileThreadPlacer())();
 int Deko3DCompilePriority();
 int Deko3DBackgroundCompileShare();  // banjo_deko3d_background_compile_share (2026-10-23)
 bool Deko3DCompileWaitBoostOn();  // banjo_deko3d_compile_wait_boost (2026-10-23)
@@ -429,27 +475,33 @@ void CountFetchAlignment(bool aligned);
 // taken image, 5 contents lost (none expected).
 [[gnu::always_inline]] inline bool DepthHandOverOn() { return Latch().depth_handover; }
 // banjo-nx (2026-10-28, GPU block): banjo_deko3d_depth_handover_readonly (A/B 64).
-bool DepthHandOverReadOnlyOn();
+[[gnu::always_inline]] inline bool DepthHandOverReadOnlyOn() {
+  return Latch().depth_handover_readonly && g_ab_off_plain != 64;
+}
 // kameo-nx (2026-11-03, the GPU round from the third console run; docs/kameo-notes.md). A/B targets 73-79.
-bool ColorHandOverOn();          // banjo_deko3d_color_handover (73)
+bool T4ColorHandOverOff();  // theft4-nx (U35): t4_color_handover_off, live
+[[gnu::always_inline]] inline bool ColorHandOverOn() {
+  return Latch().color_handover && g_ab_off_plain != 73 && !T4ColorHandOverOff();
+}
 // blur-nx (2026-11-10/11, port 76): its renderer fixes, A/B targets 211-221 (210 and 214 not ported).
-bool ExpandAliasOn();            // blur_renut_expand_alias (211, blur-nx)
-bool ResolveKeepDestOn();        // blur_renut_resolve_keep_dest (212, blur-nx)
-bool OcclusionQueriesOn();       // blur_renut_occlusion_queries (213, blur-nx)
-bool StackSurfaceHeadersOn();    // blur_renut_stack_surface_headers (215, blur-nx)
-bool SampleGridResolveOn();      // blur_renut_sample_grid_resolve (216, blur-nx)
-bool SurfaceSizeGuardOn();       // blur_renut_surface_size_guard (217, blur-nx)
-bool WipeOverwrittenOn();        // blur_renut_wipe_overwritten (218, blur-nx)
-bool ResolveExpBiasOn();         // blur_renut_resolve_exp_bias (219, blur-nx)
-bool EdramInheritOn();           // blur_renut_edram_inherit (220, blur-nx)
-bool MsSliceResolveOn();         // blur_renut_ms_slice_resolve (221, blur-nx)
-bool ScanOutHandOverOn();        // banjo_deko3d_scanout_handover (74)
-bool DepthHandOverSampledOn();   // banjo_deko3d_depth_handover_sampled (75)
-bool DepthReadLayoutOn();        // banjo_deko3d_depth_read_layout (76)
-bool ResolveKeepsTargetOn();     // banjo_deko3d_resolve_keeps_target (77)
-bool PresentNoPowOn();           // banjo_renut_present_no_pow (78)
-bool PresentTexelLoadOn();       // banjo_renut_present_texel_load (79)
-bool GammaUploadOnceOn();        // banjo_renut_gamma_upload_once
+[[gnu::always_inline]] inline bool ExpandAliasOn() { return Latch().expand_alias && g_ab_off_plain != 211; }
+[[gnu::always_inline]] inline bool ResolveKeepDestOn() { return Latch().resolve_keep_dest && g_ab_off_plain != 212; }
+[[gnu::always_inline]] inline bool OcclusionQueriesOn() { return Latch().occlusion_queries && g_ab_off_plain != 213; }
+[[gnu::always_inline]] inline bool StackSurfaceHeadersOn() { return Latch().stack_surface_headers && g_ab_off_plain != 215; }
+[[gnu::always_inline]] inline bool SampleGridResolveOn() { return Latch().sample_grid_resolve && g_ab_off_plain != 216; }
+[[gnu::always_inline]] inline bool SurfaceSizeGuardOn() { return Latch().surface_size_guard && g_ab_off_plain != 217; }
+[[gnu::always_inline]] inline bool WipeOverwrittenOn() { return Latch().wipe_overwritten && g_ab_off_plain != 218; }
+[[gnu::always_inline]] inline bool ResolveExpBiasOn() { return Latch().resolve_exp_bias && g_ab_off_plain != 219; }
+[[gnu::always_inline]] inline bool DepthSlicesOn() { return Latch().depth_slices; }
+[[gnu::always_inline]] inline bool EdramInheritOn() { return Latch().edram_inherit && g_ab_off_plain != 220; }
+[[gnu::always_inline]] inline bool MsSliceResolveOn() { return Latch().ms_slice_resolve && g_ab_off_plain != 221; }
+[[gnu::always_inline]] inline bool ScanOutHandOverOn() { return Latch().scanout_handover && g_ab_off_plain != 74; }
+[[gnu::always_inline]] inline bool DepthHandOverSampledOn() { return Latch().depth_handover_sampled && g_ab_off_plain != 75; }
+[[gnu::always_inline]] inline bool DepthReadLayoutOn() { return Latch().depth_read_layout && g_ab_off_plain != 76; }
+[[gnu::always_inline]] inline bool ResolveKeepsTargetOn() { return Latch().resolve_keeps_target && g_ab_off_plain != 77; }
+[[gnu::always_inline]] inline bool PresentNoPowOn() { return Latch().present_no_pow && g_ab_off_plain != 78; }
+[[gnu::always_inline]] inline bool PresentTexelLoadOn() { return Latch().present_texel_load && g_ab_off_plain != 79; }
+[[gnu::always_inline]] inline bool GammaUploadOnceOn() { return Latch().gamma_upload_once; }
 // The colour hand-over's counts, as CountHandOver's: 0 not drawn, 1 binds of an image, 2 taken at a whole clear, 3 drawn after
 // all, 4 of them from a taken image, 5 lost, 7 drawn for a draw writing the target, 8 for a draw sampling it, 9 other.
 void CountColorHandOver(int what);
@@ -515,6 +567,41 @@ void BeforeDeviceDestroyed();
 void StatsGameFrame();                     // a D3DDevice_Swap (game thread)
 void StatsRenderThreadFrame(double busy_ms);  // the render thread's frame (render thread)
 void StatsGpuFrame(double ms);             // a frame's GPU time
+
+// deadpool-nx (2026-11-17, deadpool_switch_profiler_counters): the render thread's counts of a frame for the Switch
+// profiler's per-frame line (sdk/src/ui/switch_perf.cpp), plain adds on the render thread, given to it by
+// StatsRenderThreadFrame. Nothing is counted with the key off.
+struct WorkloadFrame {
+  uint64_t draws = 0;
+  uint64_t submits = 0;
+  uint64_t resolves = 0;
+  uint64_t tex_uploads = 0;
+  uint64_t upload_bytes = 0;  // textures uploaded and streams converted
+};
+extern WorkloadFrame g_workload_frame;
+extern bool g_workload_on;  // deadpool_switch_profiler_counters, latched once (BeforeDeviceCreated)
+[[gnu::always_inline]] inline void NoteWorkloadDraw() {
+  if (g_workload_on)
+    ++g_workload_frame.draws;
+}
+[[gnu::always_inline]] inline void NoteWorkloadStreamConvert(uint64_t bytes) {
+  if (g_workload_on)
+    g_workload_frame.upload_bytes += bytes;
+}
+[[gnu::always_inline]] inline void NoteWorkloadSubmit() {
+  if (g_workload_on)
+    ++g_workload_frame.submits;
+}
+[[gnu::always_inline]] inline void NoteWorkloadResolve() {
+  if (g_workload_on)
+    ++g_workload_frame.resolves;
+}
+[[gnu::always_inline]] inline void NoteWorkloadTexUpload(uint64_t bytes) {
+  if (g_workload_on) {
+    ++g_workload_frame.tex_uploads;
+    g_workload_frame.upload_bytes += bytes;
+  }
+}
 
 // banjo_renut_pmull_hash: chosen once, before the renderer's first draw (BeforeDeviceCreated), after a self-test.
 extern bool g_pmull_hash;

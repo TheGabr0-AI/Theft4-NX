@@ -58,10 +58,15 @@
 #include "cpu/hot/gta4_audio_nx_tune.h"
 
 // katamari-nx: the in-run A/B's target in its off half (renut_engine/gpu/banjo_renut_tuning.cpp).
+#if defined(SSASR_NO_AB)
+#include "renut_engine/gpu/ssasr_no_ab.h"
+#else
 #include <atomic>
+#include <rex/latched_switch.h>  // port 459
 namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
 }  // namespace banjo::renut_gpu
+#endif
 
 namespace banjo::hand {
 
@@ -754,9 +759,11 @@ template <class S>
 // written VMX): saves r31 at -8(r1) (a local of the copy, so 0: the save writes 0 unless the build elides it), sets the
 // flush-to-zero mode, makes the four lanes' gains g0 = gain, g1 = g0 + s, g2 = g0 + 2s, g3 = g0 + (2s + s) and the step
 // 4s = 2s + 2s, then for 16 blocks of 64 bytes loads the source's four vectors and the destination's four, computes
-// dst_k = src_k * g_k + dst_k (vmaddfp as the generated code makes it: a multiply, then an add) and stores the four, and
-// adds 4s to each gain. Here: the same operations on the same values, a block at a time in the same order (all of a
-// block's loads before its stores: the same result where the channels overlap), each guest float byte-reversed once,
+// dst_k = src_k * g_k + dst_k (vmaddfp as the generated code's REX_VMADDFP makes it, tools/vmx_float_macros.py: one fused
+// multiply-add on AArch64 with REX_VMX_FUSED_MADD (CMake SASRT_VMX_FUSED_MADD, ON), a multiply then an add without it
+// and on the PC; port 420) and stores the four, and adds 4s to each gain. Here: the same operations on the same
+// values, a block at a time in the same order (all of a block's loads before its stores: the same result where the
+// channels overlap), each guest float byte-reversed once,
 // the destination's store cards marked once for its 1024 bytes instead of at each vector store. Declined (the copy
 // runs): a channel not 16-byte aligned, a range that is not one stretch of memory.
 // Scratch not reproduced (hand.txt): r3-r10, v0-v13. r1 ends as it came.
@@ -814,9 +821,11 @@ template <class S>
   float32x4_t g2 = vaddq_f32(g0, s2);
   float32x4_t g3 = vaddq_f32(g0, vaddq_f32(s2, sv));
   const float32x4_t s4 = vaddq_f32(s2, s2);
-  // Theft4-NX (2026-11-14, U10): vmaddfp as the generated code's REX_VMADDFP makes it in this build: one fused
-  // multiply-add (rex_vmaddfp_fused_, the 360's one rounding) with REX_VMX_FUSED_MADD (CMake SASRT_VMX_FUSED_MADD, ON),
-  // a multiply then an add without it. Banjo's native predates the fused form and always did the second.
+  // Port 420 (2026-11-30; Theft4-NX's fused XAudio mix, its U10 commit 0aff3265): vmaddfp as REX_VMADDFP makes it in
+  // this build. With REX_VMX_FUSED_MADD the generated code's vmaddfp is one fused multiply-add (rex_vmaddfp_fused_, one
+  // rounding, as the 360's), and the native made a multiply then an add: in the lanes where the two round differently
+  // the mix differed from the generated code's. Without the define (SASRT_VMX_FUSED_MADD OFF), the multiply then the
+  // add, as before. tools/tests/xaudio_mix_fma_test.cpp checks both forms.
 #if defined(REX_VMX_FUSED_MADD)
   auto madd = [](float32x4_t a, float32x4_t g, float32x4_t b) { return vfmaq_f32(b, a, g); };
 #else
@@ -835,7 +844,8 @@ template <class S>
     g3 = vaddq_f32(g3, s4);
   }
 #else
-  // PC: lane by lane, each a float multiply then an add (the build does not contract them).
+  // PC: lane by lane, each a float multiply then an add (the build does not contract them; REX_VMADDFP is the unfused
+  // form off AArch64 whatever REX_VMX_FUSED_MADD says).
   auto load = [](const uint8_t* at, float out[4]) {
     for (uint32_t k = 0; k < 4; ++k)
       out[k] = audio_filter::LoadF(at + 4 * k);
@@ -2623,7 +2633,10 @@ inline bool Check(PPCContext& ctx, uint8_t* base, const Entry& e) {
   sub_82275268(ctx, base);
   const Entry e{r31, ctx.r1, ctx.f11, ctx.f12, ctx.f13, ctx.lr};
   if (!g_off.load(std::memory_order_relaxed)) {
-    static const bool verify = REXCVAR_GET(katamari_hand_transform_chain_verify) || REXCVAR_GET(banjo_cpu_verify);
+    // Port 459: latched without a guard (a hot function: a load-acquire a call before).
+    static std::atomic<int8_t> verify_latch{0};
+    const bool verify = ::rex::LatchedFlag(
+        verify_latch, [] { return REXCVAR_GET(katamari_hand_transform_chain_verify) || REXCVAR_GET(banjo_cpu_verify); });
     const uint32_t n = g_calls.fetch_add(1, std::memory_order_relaxed);
     if (verify || n < 2000 || (n & 255) == 0) {
       if (Check(ctx, base, e)) return true;

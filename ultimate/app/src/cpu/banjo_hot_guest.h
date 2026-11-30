@@ -28,9 +28,13 @@
 
 // katamari-nx (2026-10-30): the in-run A/B's target in its off half (renut_engine/gpu/banjo_renut_tuning.cpp); target 70
 // sends every localized copy's hook to the generated original for that half.
+#if defined(SSASR_NO_AB)
+#include "renut_engine/gpu/ssasr_no_ab.h"  // ssasr-nx (2026-11-26, batch 4 #41)
+#else
 namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
 }  // namespace banjo::renut_gpu
+#endif
 
 namespace banjo::hot {
 
@@ -79,9 +83,9 @@ struct Hook {
   // call outside the copy) whose stores before the stop were the same / not.
   std::atomic<uint64_t> prefix_equal{0};
   std::atomic<uint64_t> prefix_differ{0};
-  // Theft4-NX (2026-11-15, U12): a prefix difference is made again from the same inputs, as a difference is (Check):
-  // prefix_differ counts those that repeated in every pass, prefix_not_repeated those that did not (another thread's
-  // store between the guard's runs).
+  // Port 439 (2026-11-30; Theft4-NX's U12 8056393; banjo_hot_guard_prefix_repeat): with the key, a prefix difference is
+  // made again from the same inputs, as a difference is (Check): prefix_differ counts those every pass had,
+  // prefix_not_repeated those the next pass did not have (another thread's store between the guard's runs).
   std::atomic<uint64_t> prefix_not_repeated{0};
 
   Hook(const char* name_, const char* key_, PPCFunc* orig_, void (*native_)(PPCContext&, uint8_t*),
@@ -200,6 +204,20 @@ void PoisonDead(PPCContext& ctx, const RegSkip& skip);
   BANJO_HOT_HOOK_EX(SYM, ID, KEY, DEFAULT, SLOT, DESC, false, "Banjo/Enhancements")
 #define BANJO_HOT_HOOK_BULK(SYM, ID, KEY, DEFAULT, SLOT, DESC) \
   BANJO_HOT_HOOK_EX(SYM, ID, KEY, DEFAULT, SLOT, DESC, true, "Banjo/Bulk copies")
+
+// deadpool-nx (8c90b5ca, its cpu/hot/banjo_hot_overrides.h): a hand-written C++ / NEON form of a hot function that has a
+// localized copy, tried ahead of the copy in that function's own hook (a second hook on the same symbol cannot be
+// written). A port specializes it for n_<ID>::Native in a header included before its hot lists, returns true when it
+// handled the call and false to let the copy (or the original) run. The specialization is tried before the copy's key
+// and its guard, so it checks a key of its own (deadpool-nx: deadpool_native_lzx, deadpool_native_physx_solver ...).
+// This primary form returns false and inlines away: with no specialization nothing changes.
+namespace banjo::hot {
+template <auto NativeFn>
+[[gnu::always_inline]] inline bool TryCustomOverride(PPCContext&, uint8_t*) {
+  return false;
+}
+}  // namespace banjo::hot
+
 #if BANJO_HOT_IN_PLACE
 // sasrt-nx (2026-11-11, port 81; machine copies in place): the generated function's symbol is the copy
 // itself (sasrt-nx's SASRT_HOT_IN_PLACE). No state byte, no guard, no run-time key, no in-run A/B 70: a copy its list
@@ -214,6 +232,7 @@ void PoisonDead(PPCContext& ctx, const RegSkip& skip);
   InPlaceCopy g_in_place_##ID{#SYM, #KEY, DEFAULT, BULK, [] { return bool(REXCVAR_GET(KEY)); }};                 \
   }                                                                                                              \
   REX_HOOK_RAW(SYM) {                                                                                            \
+    if (banjo::hot::TryCustomOverride<&banjo::hot::n_##ID::Native>(ctx, base)) return;                           \
     if constexpr (DEFAULT)                                                                                       \
       banjo::hot::n_##ID::Native(ctx, base);                                                                     \
     else                                                                                                         \
@@ -234,6 +253,7 @@ void PoisonDead(PPCContext& ctx, const RegSkip& skip);
       __imp__##SYM(ctx, base);                                                                                   \
       return;                                                                                                    \
     }                                                                                                            \
+    if (banjo::hot::TryCustomOverride<&banjo::hot::n_##ID::Native>(ctx, base)) return;                           \
     banjo::hot::Hook& h = banjo::hot::g_hook_##ID;                                                               \
     uint8_t st = h.state.load(std::memory_order_relaxed);                                                        \
     if (st == banjo::hot::kDirect) [[likely]] {                                                                  \

@@ -44,6 +44,13 @@ struct DepthImage {
     uint32_t slot = UINT32_MAX;
   };
   std::vector<View> views;
+  // ssasr-nx (2026-11-28, ssasr_handover_pingpong): the views of its row alias (plume::Deko3DRowAlias), for a destination
+  // with fewer rows than the image; they go with the image as 'views' do.
+  std::vector<View> row_views;
+  // ssasr-nx (2026-11-28, ssasr_handover_pingpong): HostSurface::pp_strip of the image when it left its target (a held
+  // image is not written), and its rect.
+  uint64_t pp_strip = 0;
+  plume::RenderRect pp_strip_rect{};
   // The target it was made for or last taken from: a surface takes it back only when these are its own.
   uint32_t host_width = 0, host_height = 0;
   plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
@@ -136,6 +143,12 @@ struct HostSurface {
   // used its stencil (a draw with the stencil test, a stencil clear): a clear of the depth alone hands the image over
   // only when nothing has. A stencil nothing writes is undefined either way (a depth resolve's words read it as is).
   std::vector<DepthImage::View> handover_views;
+  std::vector<DepthImage::View> handover_row_views;  // ssasr-nx (2026-11-28): DepthImage::row_views of the target's image
+  // ssasr-nx (2026-11-28, ssasr_handover_pingpong): what its image holds outside pp_strip_rect: a whole clear's colour as a
+  // token (0: not known), true while 'writes' is still pp_strip_writes (any write not accounted for ends it).
+  uint64_t pp_strip = 0;
+  plume::RenderRect pp_strip_rect{};
+  uint64_t pp_strip_writes = 0;
   uint32_t handed = 0;
   bool stencil_used = false;
   // banjo-nx (2026-10-28, banjo_renut_clear_repeat; from sa2-nx's sa2_renut_clear_repeat, credit sa2-nx; render/draw.cpp
@@ -147,6 +160,10 @@ struct HostSurface {
   bool clear_depth_known = false, clear_stencil_known = false;
   float clear_depth = 0.0f;
   uint32_t clear_stencil = 0;
+  // asura-nx (asura_shadow_dirty_rect): the dirty guest-pixel bounding box written since the last depth=1.0 whole
+  // clear; never tracked with the key off.
+  bool depth_dirty_tracked = false;
+  int32_t depth_dirty_x1 = 0, depth_dirty_y1 = 0, depth_dirty_x2 = 0, depth_dirty_y2 = 0;
   // vivapinata-nx (2026-11-04, the white fog at the cuts, ColorEdramWipedLocked): a clear through another layout wiped this
   // target's EDRAM on the console. Only a resolve can tell: one before anything writes here clears first (render/draw.cpp).
   bool edram_wiped = false;
@@ -242,6 +259,12 @@ struct StackHeaderSet {
   d3d::SurfaceDesc desc[5] = {};
 };
 void CaptureStackHeaders(const u8 *device, StackHeaderSet &out);
+// Port 458 (2026-11-30; the cache-key audit): the header GetHostSurfaceLocked reads for 'surface_va' when it is not the
+// live one (a replayed operation's captured header, or the stack's last-bound fallback); false: the live words.
+bool CapturedSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &out);
+// ssasr-nx (2026-11-28): the latched mode (1: off, blur_renut_stack_surface_headers false; 2: the stack's; 3: every
+// surface's), for a caller that skips the call when it is off.
+int StackHeaderModeNow();
 void SetReplayStackHeaders(const StackHeaderSet *set);
 // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): for a 4x or 2x colour surface, the
 // single-sampled target over the same EDRAM base with the same host format and scale whose pixels are its samples (4x:
@@ -252,9 +275,11 @@ HostSurface *SampleGridAliasLocked(const HostSurface *surface);
 bool OverlapWrittenSinceLocked(const HostSurface *surface, uint64_t seq);
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse): banjo-nx's surface epoch (bumped by every target built, retired,
 // unused or rebound, the resolution scale latched and the tiling extent set).
-uint64_t SurfaceEpochLocked();
+extern uint64_t g_surface_epoch;
+[[gnu::always_inline]] inline uint64_t SurfaceEpochLocked() { return g_surface_epoch; }
 // banjo-nx (2026-10-20, from sa2-nx): banjo-nx's framebuffer epoch (bumped when a framebuffer is retired).
-uint64_t FramebufferEpochLocked();
+extern uint64_t g_framebuffer_epoch;
+[[gnu::always_inline]] inline uint64_t FramebufferEpochLocked() { return g_framebuffer_epoch; }
 
 // Only if one exists already.
 HostSurface *FindHostSurfaceLocked(u32 surface_va);
@@ -266,6 +291,10 @@ void SweepUnusedTargetsLocked();
 // pitch, samples and scale), in another host format: on the console one
 // memory, so what a clear writes through one is what the others then hold.
 void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &out);
+
+// asura-nx: overlapping 32bpp/7e3 colour targets at the same EDRAM base, pitch, sample count and scale as depth target
+// 'depth' (asura_renut_clear_aliases_32bpp).
+void DepthColorAliasesLocked(const HostSurface *depth, std::vector<HostSurface *> &out);
 
 // vivapinata-nx (2026-11-04, the white fog at the cuts): the other color targets at the same EDRAM base in another layout (samples,
 // pitch) whose every tile a clear of 'rect' (guest pixels) of 'surface' covers. On the console that memory then holds the clear.

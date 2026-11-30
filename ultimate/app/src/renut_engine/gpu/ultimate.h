@@ -27,6 +27,10 @@ bool DepthCoversColourOn();  // rr6_depth_covers_colour (rr6-nx)
 bool MissingInputW1On();  // keflings_renut_missing_input_w1 (keflings-nx)
 bool LoopConstantsOn();  // halo3_renut_loop_constants (halo3-nx)
 bool UserClipPlaneOn();  // rr6_user_clip_plane (rr6-nx, vivapinata-nx)
+bool XmaCacheGovernorOn();  // blur_xma_cache_governor (blur-nx): the XMA frame cache under the memory governor
+bool IlomiloClipDisableOn();  // ilomilo_renut_clip_disable (ilomilo-nx): PA_CL_CLIP_CNTL clip_disable -> depth clamp
+bool IlomiloRectDepthClampOn();  // ilomilo_renut_rect_depth_clamp (ilomilo-nx): rectangle lists clamp depth
+bool IlomiloGsNoClipOn();  // ilomilo_renut_gs_no_clip (ilomilo-nx): the geometry shaders without the clip distance
 bool TextureSignsOn();     // sasrt_renut_texture_signs (sasrt-nx)
 bool TextureExpAdjustOn(); // sasrt_renut_texture_exp_adjust (sasrt-nx)
 bool TextureIntFormatOn(); // sasrt_renut_texture_int_format (sasrt-nx)
@@ -34,7 +38,14 @@ bool TargetGammaBiasOn();  // halo3_renut_target_gamma_bias (halo3-nx)
 bool TargetBiasRgbOn();  // blur_renut_target_bias_rgb (blur-nx, 2026-11-17): the bias on the colour too
 bool Fixed16FloatOn();  // sasrt_renut_fixed16_float (sasrt-nx)
 bool Fixed16ClampOn();  // sasrt_renut_fixed16_clamp (sasrt-nx)
-bool DepthRestoreOn();  // sasrt_renut_depth_restore (sasrt-nx)
+extern bool g_depth_restore_on;
+extern bool g_ultimate_latched;  // port 411: a plain flag, as banjo_renut_tuning.h Latch()'s ready (no LDARB a call)
+[[gnu::cold, gnu::noinline]] void LatchUltimate();
+[[gnu::always_inline]] inline bool DepthRestoreOn() {  // sasrt_renut_depth_restore (sasrt-nx)
+  if (!g_ultimate_latched) [[unlikely]]
+    LatchUltimate();
+  return g_depth_restore_on;
+}
 bool ReverseDepthRemapOn();  // sasrt_renut_reverse_depth_remap (sasrt-nx)
 int SplitFrameMb();  // banjo_renut_split_frame_mb (kameo-nx)
 bool TextureKeepOnSignsOn();  // sasrt_renut_texture_keep_on_signs (sasrt-nx)
@@ -59,4 +70,5 @@ bool ZeroLevelRecheckOn();  // dishonored_renut_zero_level_recheck (dishonored-n
 bool VertexReadableCheckOn();  // dishonored_renut_vertex_readable_check (dishonored-nx; port 101)
 bool Clamp7e3On();  // dishonored_renut_clamp_7e3 (dishonored-nx; port 106)
 bool Clamp7e3SkipAdditiveOn();  // gta4_renut_clamp_7e3_skip_additive (Theft4-NX U19)
+bool DmcWideAlphaOn();  // dmc_renut_target_wide_alpha (dmc_devil-nx, DMC-11; with blur_renut_target_bias_rgb, off)
 }  // namespace banjo::renut_gpu

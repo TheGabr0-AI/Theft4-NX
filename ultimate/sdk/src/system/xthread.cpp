@@ -11,7 +11,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -43,6 +46,21 @@
 #include "../core/threading_switch.h"
 #endif
 
+// asura-nx (v1.0.0), off by default (Asura's own layout): with the guest core layout (banjo_renut_core_layout), the
+// main XThread raised to 0x30 (above the 0x3B workers and the timer queue, below the render thread 0x2C and audio), and
+// the other guest threads spread round-robin over the layout's cores instead of all on its preferred core.
+// ssasr-nx (2026-11-26; renut-ultimate's key): an unnamed guest thread named XT@<start address>#<id>, so
+// switch_thread_cores / _priorities can place it by its start ("@XXXXXXXX=..."). false: XThread<id>, as before.
+REXCVAR_DEFINE_BOOL(ssasr_thread_start_names, true, "Threading",
+                    "An unnamed guest thread named XT@<start address>#<id> (switch_thread_cores / _priorities "
+                    "entries \"@XXXXXXXX=...\" place it by its start); false: XThread<id>, as before");
+REXCVAR_DEFINE_BOOL(asura_guest_main_priority_30, false, "Threading",
+                    "Guest core layout: the main XThread at priority 0x30 (asura-nx). false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(asura_guest_workers_round_robin, false, "Threading",
+                    "Guest core layout: the other guest threads' preferred cores taken in turn over the mask "
+                    "(asura-nx). false: all on the layout's preferred core, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(ignore_thread_priorities, true, "Kernel",
                     "Ignores game-specified thread priorities");
 
@@ -67,6 +85,63 @@ static size_t GuestHostStackBytes() {
   return bytes;
 }
 
+// gears-nx (2026-11-20): guest threads placed by their entry point. Their names (XThread<id>) change from run to run,
+// so switch_thread_cores cannot name them; their start addresses do not. Each guest thread logs its start address as
+// it starts (to find the one to place: match its name with the profiler's thread lines of the same run) and takes the
+// mask listed for it here, set by the thread itself (no svcSetThreadCoreMask on another thread: port 103). A mask with
+// core 3 (the system's core) is taken only by a thread at the game threads' 0x3B or lower (a larger number).
+REXCVAR_DEFINE_STRING(guest_thread_entry_cores, "", "Threading",
+                      "Host core masks for guest threads by their entry point, taken as each starts: a comma-separated "
+                      "list of ADDRESS=MASK in hex (bits 0-3 = cores 0-3, within the process's; the highest core "
+                      "preferred). Example: \"829D1000=0xF\". Empty: no change")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#if REX_PLATFORM_SWITCH
+namespace {
+struct EntryCores {
+  uint32_t address;
+  uint32_t mask;
+};
+const std::vector<EntryCores>& GuestEntryCores() {
+  static const std::vector<EntryCores> table = [] {
+    std::vector<EntryCores> t;
+    const std::string spec = REXCVAR_GET(guest_thread_entry_cores);
+    size_t at = 0;
+    while (at < spec.size()) {
+      size_t end = spec.find(',', at);
+      if (end == std::string::npos) end = spec.size();
+      const std::string item = spec.substr(at, end - at);
+      const size_t eq = item.find('=');
+      if (eq != std::string::npos) {
+        const uint32_t address = uint32_t(std::strtoul(item.substr(0, eq).c_str(), nullptr, 16));
+        const uint32_t mask = uint32_t(std::strtoul(item.substr(eq + 1).c_str(), nullptr, 16)) & 0xF;
+        if (address && mask) t.push_back({address, mask});
+      }
+      at = end + 1;
+    }
+    return t;
+  }();
+  return table;
+}
+void PlaceGuestThreadByEntry(const std::string& name, uint32_t entry) {
+  uint32_t mask = 0;
+  for (const EntryCores& e : GuestEntryCores())
+    if (e.address == entry) mask = e.mask;
+  if (!mask) {
+    // Port 455 (2026-11-30): the first 64 a run (a game that keeps starting threads wrote one line each).
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 64)
+      REXLOG_INFO("[threads] guest thread {} starts at {:08X}", name, entry);
+    return;
+  }
+  const int priority = RexSwitchCurrentThreadPriority();
+  const int preferred = 31 - __builtin_clz(mask);
+  const bool ok = (!(mask & 0x8) || priority >= 0x3B) && RexSwitchSetCurrentThreadCores(preferred, mask);
+  REXLOG_INFO("[threads] guest thread {} starts at {:08X}: cores {:#x} preferring {} {} (priority {:#x}; "
+              "guest_thread_entry_cores)", name, entry, mask, preferred, ok ? "taken" : "not taken", priority);
+}
+}  // namespace
+#endif
+
 #if REX_PLATFORM_SWITCH
 namespace {
 // banjo-nx (2026-10-20, from sa2-nx, RexSetGuestThreadCoreLayout): the guest threads' cores besides the main thread's (0: the
@@ -82,6 +157,7 @@ std::atomic<int32_t> g_guest_main_core{-1};
 std::atomic<uint32_t> g_guest_layout_gen{0};
 thread_local uint32_t t_layout_applied = 0;
 thread_local uint8_t t_guest_kind = 0;
+thread_local bool t_layout_locked = false;  // asura-nx
 }  // namespace
 #endif
 
@@ -96,23 +172,17 @@ static thread_local bool t_guest_wait_hook_ok = false;
 // one it waits for.
 extern "C" void rex_spin_hint(void) { rex::thread::MaybeYield(); }
 
-// Theft4-NX (U23): the FPCR one mode by thread class (rex/ppc/context.h, app/src/cpu/gta4_fpcr.cpp). Every thread is
-// class 3 until classified; level 0 (the default) leaves every switch written.
-extern "C" thread_local unsigned char rex_fpcr_one_class = 3;
-extern "C" volatile unsigned char g_rex_fpcr_one_level = 0;
-extern "C" void rex_fpcr_set_thread_class(unsigned char c) noexcept { rex_fpcr_one_class = c; }
-extern "C" void rex_fpcr_set_level(unsigned char level) noexcept { g_rex_fpcr_one_level = level; }
-extern "C" bool rex_fpcr_one_mode_thread(void) noexcept {
-  const unsigned c = rex_fpcr_one_class;
-  return c != 0 && c <= g_rex_fpcr_one_level;
-}
-
-// theft4-nx (2026-11-19, U20): see XThread::Execute. entry/context: the thread's start address and parameter as the
-// guest created it; name: the XThread's name so far; game_cpu: the hardware thread the game asked for (0-5).
-#if REX_PLATFORM_SWITCH
+// Port 424 (2026-11-30; Theft4-NX's guest thread start hook, its U20 commit 0216cef0): the app sees each XThread once,
+// on that thread, before its guest code runs (XThread::Execute): entry and context are the start address and parameter
+// as the guest created the thread, base the guest memory, name the XThread's name so far, game_cpu the hardware thread
+// the game asked for (0-5, active_cpu()). Theft4's app names and places GTA IV's threads by entry there. This weak
+// empty definition stands in when the app defines none (as port 258's RenutCountShownFrame in display_sync.cpp: a
+// weak definition links with lld-link on the PC and with ld on the Switch, where an undefined weak reference would
+// not be safe on the PC's COFF), so the base and every app without one run as before: one empty call a thread start.
+// An app overrides it with its own extern "C" definition of the same signature (Theft4's links unchanged).
 extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint8_t* base, const char* name,
-                                          uint32_t game_cpu) __attribute__((weak));
-#endif
+                                          uint32_t game_cpu);
+extern "C" __attribute__((weak)) void RexAppGuestThreadStarting(uint32_t, uint32_t, uint8_t*, const char*, uint32_t) {}
 
 namespace rex::system {
 
@@ -273,6 +343,10 @@ static uint8_t GetFakeCpuNumber(uint8_t proc_mask) {
   assert_true(cpu_number < 6);
   return cpu_number;
 }
+
+// pokersmash-nx (kernel_main_thread_cpu0, kernel_state.cpp's PrepareModuleLaunch): the main thread given hardware
+// thread 0 leaves the round-robin where it would have been, so no other thread's number changes.
+void XThread::SkipFakeCpuNumber() { (void)GetFakeCpuNumber(0); }
 
 void XThread::InitializeGuestObject() {
   auto guest_thread = guest_object<X_KTHREAD>();
@@ -534,12 +608,17 @@ X_STATUS XThread::Create() {
   thread_ = rex::thread::Thread::Create(params, [this]() {
     rex::initialize_seh_thread();
 #if REX_PLATFORM_SWITCH
-    RexSwitchSetCurrentThreadPriority(SwitchPriorityFor(guest_thread_, thread_name_));
+    std::string initial_name;
+    {
+      std::lock_guard<std::mutex> lock(thread_lock_);
+      initial_name = thread_name_;
+    }
+    RexSwitchSetCurrentThreadPriority(SwitchPriorityFor(guest_thread_, initial_name));
     // banjo-nx (2026-10-27): with four cores granted, the audio threads go to the system core (NetherSX2_nx's
     // layout: threading_switch.h, banjo_system_core), at the same priority (0x2B; the output thread is above them).
     // (The XMA Decoder only with banjo_system_core_xma: the first four-core console run had core 3 full.)
-    if (!guest_thread_ && (std::string_view(thread_name_).starts_with("Audio Worker") ||
-                           (std::string_view(thread_name_).starts_with("XMA Decoder") && RexSwitchSystemCoreXma()))) {
+    if (!guest_thread_ && (std::string_view(initial_name).starts_with("Audio Worker") ||
+                           (std::string_view(initial_name).starts_with("XMA Decoder") && RexSwitchSystemCoreXma()))) {
       (void)RexSwitchMoveCurrentThreadToSystemCore(REX_SWITCH_PRIO_AUDIO);
     }
     // banjo-nx (2026-10-20, from sa2-nx): known to the pthread layer by its kernel handle, so another thread can set its cores
@@ -566,10 +645,15 @@ X_STATUS XThread::Create() {
     // Set thread ID override. This is used by logging.
     rex::thread::set_current_thread_id(handle());
 
+    std::string active_name;
+    {
+      std::lock_guard<std::mutex> lock(thread_lock_);
+      active_name = thread_name_;
+    }
     // Set name immediately, if we have one.
-    thread_->set_name(thread_name_);
+    thread_->set_name(active_name);
 
-    PROFILE_THREAD_ENTER(thread_name_.c_str());
+    PROFILE_THREAD_ENTER(active_name.c_str());
     PROFILE_THREAD_CREATED();
 
     // Execute user code.
@@ -598,7 +682,16 @@ X_STATUS XThread::Create() {
 
   // Set the thread name based on host ID (for easier debugging).
   if (thread_name_.empty()) {
-    set_name(fmt::format("XThread{:04X}", thread_->system_id()));
+    // ssasr-nx (2026-11-26): the start address in the name, so switch_thread_cores / switch_thread_priorities can place
+    // an unnamed guest thread by it ("@XXXXXXXX=..."); first, because the Switch keeps a thread's first 15 characters
+    // (threading_posix.cpp set_name). The log names each such thread once.
+    if (REXCVAR_GET(ssasr_thread_start_names)) {
+      set_name(fmt::format("XT@{:08X}#{:04X}", creation_params_.start_address, thread_->system_id()));
+      REXSYS_INFO("[threads] guest thread {} starts at {:08X} (xapi startup {:08X})", thread_name_,
+                  creation_params_.start_address, creation_params_.xapi_thread_startup);
+    } else {
+      set_name(fmt::format("XThread{:04X}", thread_->system_id()));
+    }
   }
 
 #if !REX_PLATFORM_SWITCH
@@ -750,6 +843,9 @@ void XThread::Execute() {
     return;
   }
 
+#if REX_PLATFORM_SWITCH
+  if (guest_thread_) PlaceGuestThreadByEntry(thread_name_, creation_params_.start_address);  // gears-nx (2026-11-20)
+#endif
   auto* ctx = thread_state_->context();
   uint8_t* base = memory->virtual_membase();
 
@@ -778,15 +874,10 @@ void XThread::Execute() {
   // when another fiber switches back to the main execution context.
   main_fiber_ = rex::thread::Fiber::ConvertCurrentThread();
 
-  // theft4-nx (2026-11-19, U20): the app sees each guest thread once, on that thread, before its code runs (a weak
-  // symbol: titles that do not define it pay one null check per thread start). GTA IV names and places its threads
-  // by entry (app/src/cpu/gta4_threads.cpp).
-#if REX_PLATFORM_SWITCH
-  if (RexAppGuestThreadStarting) {
-    RexAppGuestThreadStarting(creation_params_.start_address, creation_params_.start_context, base,
-                              thread_name_.c_str(), active_cpu());
-  }
-#endif
+  // Port 424 (Theft4-NX's U20): the app's hook (above: a weak empty one unless the app defines it), on this thread,
+  // before the guest code runs. Every XThread that runs guest code, as Theft4's: the app tells them apart by entry.
+  RexAppGuestThreadStarting(creation_params_.start_address, creation_params_.start_context, base,
+                            thread_name_.c_str(), active_cpu());
 
   // Execute the function
   REXSYS_NOISY_DEBUG("XThread::Execute - Calling function at {:08X}", address);
@@ -1174,6 +1265,8 @@ void ApplyGuestCoreLayoutAtWait() {
     if (auto* hook = g_guest_wait_hook.load(std::memory_order_acquire)) hook();
   }
 #if REX_PLATFORM_SWITCH
+  if (t_layout_locked) [[unlikely]]  // asura-nx: placed by the title (RexSwitchSetCustomGuestThreadPlacement)
+    return;
   const uint32_t gen = g_guest_layout_gen.load(std::memory_order_acquire);
   if (gen == 0 || gen == t_layout_applied) [[likely]]
     return;
@@ -1181,12 +1274,34 @@ void ApplyGuestCoreLayoutAtWait() {
   if (t_guest_kind == 1) {
     const int32_t core = g_guest_main_core.load(std::memory_order_relaxed);
     if (core >= 0) RexSwitchSetCurrentThreadMask(core, uint64_t(1) << core);
+    // asura-nx: raise Main XThread above 0x3B workers/TimerQueue (stays below Render 0x2C and Audio 0x2A-0x2D).
+    if (REXCVAR_GET(asura_guest_main_priority_30)) RexSwitchSetCurrentThreadPriority(0x30);
   } else if (t_guest_kind == 2) {
     const uint32_t mask = g_guest_core_mask.load(std::memory_order_relaxed);
-    if (mask) RexSwitchSetCurrentThreadMask(g_guest_core_preferred.load(std::memory_order_relaxed), mask);
+    if (mask) {
+      int pref = g_guest_core_preferred.load(std::memory_order_relaxed);
+      if (REXCVAR_GET(asura_guest_workers_round_robin)) {
+        // asura-nx: spread non-main guest workers (e.g. UE3 RenderThread & Havok Physics) across all cores in mask
+        // instead of piling all of them onto the same preferred core at priority 0x3B.
+        static std::atomic<uint32_t> g_other_core_rr{0};
+        int cores[4];
+        int ncores = 0;
+        for (int c = 0; c < 4; ++c) {
+          if (mask & (1u << c)) cores[ncores++] = c;
+        }
+        if (ncores >= 2) {
+          pref = cores[g_other_core_rr.fetch_add(1, std::memory_order_relaxed) % uint32_t(ncores)];
+        }
+      }
+      RexSwitchSetCurrentThreadMask(pref, mask);
+    }
   }
 #endif
 }
+
+#if REX_PLATFORM_SWITCH
+extern "C" thread_local bool g_rex_yield_backoff_exempt;
+#endif
 
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t interval) {
   ApplyGuestCoreLayoutAtWait();  // dishonored-nx (sa2-nx's; port 103)
@@ -1217,7 +1332,13 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
     }
   } else {
     if (timeout_ms == 0) {
-      if (priority_ <= rex::thread::ThreadPriority::kBelowNormal) {
+#if REX_PLATFORM_SWITCH
+      const bool sleep_low_prio =
+          priority_ <= rex::thread::ThreadPriority::kBelowNormal && !g_rex_yield_backoff_exempt;
+#else
+      const bool sleep_low_prio = priority_ <= rex::thread::ThreadPriority::kBelowNormal;
+#endif
+      if (sleep_low_prio) {
         rex::thread::Sleep(std::chrono::microseconds(100));
       } else {
         rex::thread::MaybeYield();
@@ -1589,10 +1710,15 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state, stream::ByteStre
       rex::thread::set_current_thread_id(thread->handle());
       runtime::ThreadState::Bind(thread->thread_state_.get());
 
+      std::string active_name;
+      {
+        std::lock_guard<std::mutex> lock(thread->thread_lock_);
+        active_name = thread->thread_name_;
+      }
       // Set name immediately, if we have one.
-      thread->thread_->set_name(thread->name());
+      thread->thread_->set_name(active_name);
 
-      PROFILE_THREAD_ENTER(thread->name().c_str());
+      PROFILE_THREAD_ENTER(active_name.c_str());
 
       current_xthread_tls_ = thread;
 
@@ -1697,6 +1823,32 @@ extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_m
   (void)others_mask;
   (void)others_preferred;
   return 0;
+#endif
+}
+
+// asura-nx (v1.0.0): a title's hook places its own thread; the guest core layout then leaves that thread alone (no key:
+// nothing changes until a title calls them).
+extern "C" void RexSwitchLockCurrentGuestThreadLayout(void) {
+#if REX_PLATFORM_SWITCH
+  t_layout_locked = true;
+  t_layout_applied = g_guest_layout_gen.load(std::memory_order_acquire);
+#endif
+}
+
+extern "C" bool RexSwitchSetCustomGuestThreadPlacement(int preferred_core, uint32_t core_mask, int priority) {
+#if REX_PLATFORM_SWITCH
+  if (t_guest_kind != 2) return false;
+  t_layout_locked = true;
+  t_layout_applied = g_guest_layout_gen.load(std::memory_order_acquire);
+  bool ok = true;
+  if (core_mask) ok = RexSwitchSetCurrentThreadMask(preferred_core, core_mask) && ok;
+  if (priority >= 0) ok = RexSwitchSetCurrentThreadPriorityOk(priority) && ok;
+  return ok;
+#else
+  (void)preferred_core;
+  (void)core_mask;
+  (void)priority;
+  return false;
 #endif
 }
 

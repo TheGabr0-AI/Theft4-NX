@@ -1,6 +1,8 @@
 /**
  * @file    gpu/render/surfaces.cpp
  */
+#include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
+#include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/render/surfaces.h"
 
 #include <algorithm>
@@ -29,6 +31,7 @@
 #include "cpu/t4_bench.h"  // theft4-nx (U40): OnRenderLines
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)
 #include <rex/filesystem/devices/host_path_file.h>  // sasrt-nx (2026-11-09; port 58): TrimRangeCache (the governor)
+#include <rex/audio/xma/context.h>  // blur-nx 1.0.2 (issue #9): LimitXmaFrameCache (the governor)
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-21, from sa2-nx 1.0.3.1): Deko3DSetSwapChainSize
 #endif
@@ -42,6 +45,12 @@
 // Port 174 (from rehatched-nx): see CapturedHeaderVa. Accuracy, so off by default; a game that re-points headers turns it
 // on in its toml, with banjo_renut_chain_reuse and banjo_deko3d_scanout_handover off (both read the live header:
 // rehatched-nx turned them off for Angry Birds).
+// Port 395 (Gears-NX): see MakeUiTarget.
+REXCVAR_DEFINE_BOOL(renut_ui_target_keep, true, "Banjo/Renut",
+                    "The UI target (the HUD drawn at the display's resolution) kept across the composite target's new "
+                    "images while its size, format and samples match (Gears-NX: one made a frame in its cutscenes). "
+                    "false: made again for a new image, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_all_surface_headers, false, "Banjo/Renut",
                     "From rehatched-nx: the header of every bound surface (not only those on the stack, "
                     "blur_renut_stack_surface_headers) is kept as the game bound it, with each draw, clear and resolve, "
@@ -62,9 +71,47 @@ REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
                       "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
     .allowed({"480p", "720p", "1080p", "1440p", "4K"});
 
+// ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
+REXCVAR_DECLARE(bool, blur_renut_stack_surface_headers);  // banjo_renut_tuning.cpp
+
+// Port 429 (Theft4-NX's U18 MAX): a surface rebound with another RB_COLOR_INFO raises the surface epoch.
+REXCVAR_DEFINE_BOOL(renut_color_info_epoch, true, "Renut",
+                    "A render target bound again with another RB_COLOR_INFO (gamma, colour exponent bias) counts as a "
+                    "new surface for the fast draw path's kept answers (Theft4-NX). Exact: only caches are dropped. "
+                    "false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 449 (2026-11-30; the user: "optimise 1-5 ... a little more"): port 429 raised the surface epoch, which drops
+// the kept answers of every surface, at any other RB_COLOR_INFO; what they read of it is the format (bits 16-19: the
+// gamma form, the 7e3 and 16-bit fixed-point kinds) and the exponent bias (bits 20-25). A new EDRAM base (bits 0-11)
+// alone now keeps them. Counted, the count logged at each power of two and every 65,536.
+REXCVAR_DEFINE_BOOL(renut_color_info_epoch_bits, true, "Renut",
+                    "renut_color_info_epoch: only a change of the format or exponent bias bits of RB_COLOR_INFO (what "
+                    "the fast path's kept answers read) raises the surface epoch, not a new EDRAM base alone. false: "
+                    "any change, as port 429")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
+namespace {
+uint64_t g_color_info_epoch_bumps = 0;  // port 449 (render thread)
+// Port 429 / 449: whether binding 'now' over a surface last bound with 'was' raises the surface epoch (counted).
+[[gnu::always_inline]] inline bool ColorInfoEpochChange(u32 was, u32 now) {
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(renut_color_info_epoch)); });
+  static std::atomic<int64_t> bits_latch{std::numeric_limits<int64_t>::min()};  // port 459
+  const u32 bits = u32(::rex::LatchedInt(bits_latch, [&] { return int32_t(REXCVAR_GET(renut_color_info_epoch_bits) ? 0x03FF0000u : 0xFFFFFFFFu); }));
+  if (!on || ((was ^ now) & bits) == 0) [[likely]]
+    return false;
+  const uint64_t n = ++g_color_info_epoch_bumps;
+  if ((n & (n - 1)) == 0 || (n & 0xFFFFu) == 0)
+    RGPU_INFO("[renut] renut_color_info_epoch: {} surface epoch raises (a target bound again with another format or "
+              "exponent bias; each drops the fast path's kept answers)", n);
+  return true;
+}
+}  // namespace
 
 void ForgetBoundTargetsLocked();  // sasrt-nx (2026-10-20): render/draw.cpp
+uint64_t g_surface_epoch = 1;
+uint64_t g_framebuffer_epoch = 1;
 
 namespace {
 
@@ -90,6 +137,9 @@ constexpr int kMaxDynamicSteps = 10;
 int32_t g_dynamic_steps[2][kMaxDynamicSteps] = {};
 int g_dynamic_count[2] = {0, 0};
 std::atomic<int> g_dynamic_step{0};
+// rr6-nx (2026-11-22): the in-use mode's step count while its switch is on, 0 while it is off (the latch's, for
+// NoteGpuFrameForDynamicResolution).
+std::atomic<int> g_dynamic_active{0};
 std::atomic<bool> g_dynamic_docked{false};
 // banjo-nx (2026-10-28, night_gpu5): the heights render_scale.h's settable codes 4 and 6 hold now ([0] code 4, [1] code
 // 6; the shaders read them from InternalHeightsWord), and the frame each was last the render scale. A height other than
@@ -174,7 +224,6 @@ struct RecentFramebuffer {
   uint64_t epoch = 0;
 };
 RecentFramebuffer g_recent_framebuffers[4];
-uint64_t g_framebuffer_epoch = 1;
 uint64_t g_next_generation = 1;
 // banjo-nx (2026-10-19, banjo_deko3d_depth24): the D3D depth formats each EDRAM depth view has been bound as (1 D24S8,
 // 2 D24FS8). The host format is part of a target's key, so a view used as both would get two targets where the console
@@ -220,7 +269,6 @@ struct SurfaceMemo {
 // sasrt_rt3_surface_memo_256; the third render-thread round's #24): 256 (Sonic Transformed's four views' targets and
 // resolves, their EDRAM views and the stack headers conflicted in 64); the first 64 alone with the key off.
 SurfaceMemo g_surface_memo[256];
-uint64_t g_surface_epoch = 1;
 
 void FreeDepthViews(std::vector<DepthImage::View> &views) {
   for (DepthImage::View &v : views) {
@@ -250,6 +298,7 @@ void RetireTarget(HostSurface &surface) {
   if (surface.handed)  // kameo-nx (2026-11-03): colour targets too (banjo_deko3d_color_handover)
     DepthHandOverBeforeRetireLocked(&surface);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   FreeDepthViews(surface.handover_views);
+  FreeDepthViews(surface.handover_row_views);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
   surface.stencil_used = false;
   ++g_surface_epoch;
   ForgetFramebuffers(&surface);
@@ -446,8 +495,6 @@ RenderScale CodeForHeightLocked(int32_t height) {
 
 } // namespace
 
-uint64_t SurfaceEpochLocked() { return g_surface_epoch; }  // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse)
-
 // sasrt-nx (2026-11-09; port 58; SASRT: "feel free to improve our memory management ... 4 player mode will probably be
 // memory intensive"; its docked race kept 278 MB of render targets after it went back to handheld at 1x, and a test at
 // 1.5x in handheld ran the heap out at 35 MB free): a target is keyed by its scale too (TargetKey), so every scale the
@@ -498,6 +545,18 @@ REXCVAR_DEFINE_INT32(sasrt_retire_current_idle_frames, 1800, "SASRT/Graphics",
     .range(0, 1000000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// sasrt-nx 1.0.1 (2026-11-24): see the dynamic resolution's start in the latch below. Off in the base (on in SASRT,
+// where it does nothing now: SASRT 1.0.1's docked range ends at 720, where the climb starts anyway).
+REXCVAR_DEFINE_BOOL(sasrt_dynamic_docked_start_top, false, "SASRT/Graphics",
+                    "banjo_renut_dynamic_resolution: a game started in docked mode begins at the docked range's top, not "
+                    "its 720 end (the climb made a set of targets at each step and left the GPU region's free space in "
+                    "pieces); a change of mode still starts at 720")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool DockedStartTop() {
+  static const bool on = REXCVAR_GET(sasrt_dynamic_docked_start_top);
+  return on;
+}
+
 void RetireIdleTargetsLocked(bool emergency = false) {
   static const int32_t set = REXCVAR_GET(sasrt_retire_idle_targets_frames);
   // every 10 frames, and at once in an emergency
@@ -546,14 +605,27 @@ void RetireIdleTargetsLocked(bool emergency = false) {
               count, g_resolution_scale.Factor(), g_ui_scale.Factor(), idle, emergency ? 4 : stale,
               emergency ? ", an emergency" : "", double(bytes) / 1048576.0);
 }
-uint64_t FramebufferEpochLocked() { return g_framebuffer_epoch; }  // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse)
 
 RenderScale ResolutionScale() {
   return g_resolution_scale;
 }
 
+// asura-nx (v1.0.0): a game with no composite list (banjo_renut_smaa_after_ps empty) draws at the render scale always.
+// Off: with nothing to detect the composite by, every frame counts as a menu after kMenuFrames and is drawn at the
+// display scale (the render height does nothing in such a game), as before.
+REXCVAR_DEFINE_BOOL(asura_renut_scale_without_composite_list, false, "Banjo/Renut",
+                    "From asura-nx: with banjo_renut_smaa_after_ps empty, the render height applies to every frame "
+                    "(menus included). false: such a game draws at the display scale, as before. Read at start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
 void LatchResolutionScaleLocked() {
-  LatchGraphicsOptionsLocked();
+  // Port 458 (2026-11-30; the cache-key audit): options the game menu changes while the game runs (the anisotropy, the
+  // post-process precision): the surface memo's and the texture slots' kept answers (a target's format, a sampler
+  // index) made again, as for an MSAA change below.
+  if (LatchGraphicsOptionsLocked()) [[unlikely]] {
+    ++g_surface_epoch;
+    ++g_texture_epoch;
+  }
   // blur-nx (2026-11-18, the game menu: MSAA at once): the level once a frame; a change makes the MSAA targets anew (their
   // key has it), the old ones retired as idle targets are.
   if (const uint32_t level = banjo::renut_gpu::MsaaLevel(); level != g_msaa_latched) {
@@ -612,9 +684,17 @@ void LatchResolutionScaleLocked() {
       // request: docked 720 to 1080): an end of 1080 is code 2 (1.5x, the docked display's own size: the HUD is drawn
       // into the scene without the upscale), as a fixed height of 1080 always was (render_scale below).
       bool dynamic[2] = {false, false};
-      if (DynamicResolutionOn()) {
+      // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's range
+      // is made whenever it has one; banjo_renut_dynamic_resolution_handheld / _docked turn it on or off for that mode,
+      // at every latch on deko3d (the game menu's rows), at start on the other back ends (their codes are fixed).
+      {
         for (int m = 0; m < 2; ++m) {
           const bool docked_mode = m == 1;
+          const bool on_now = DynamicModeOn(docked_mode);
+#if !defined(PLUME_DEKO3D)
+          if (!on_now)
+            continue;
+#endif
           const int32_t low = pick(DynamicHeight(docked_mode, false), docked_mode ? "dynamic docked low" : "dynamic handheld low");
           const int32_t high = pick(DynamicHeight(docked_mode, true), docked_mode ? "dynamic docked high" : "dynamic handheld high");
           // sasrt-nx (2026-11-09, the user's ranges: handheld 480-720, docked 540-1080; port 52): on deko3d a range need
@@ -625,12 +705,19 @@ void LatchResolutionScaleLocked() {
 #else
           const bool needs_720 = true;
 #endif
+          // rr6-nx (2026-11-09): low = high, no range: that mode keeps its fixed height (banjo_renut_render_height_*).
+          if (low == high) {
+            RGPU_INFO("[renut] dynamic resolution, {} mode: no range (low = high = {}): the fixed {} lines",
+                      docked_mode ? "docked" : "handheld", low, docked_mode ? dh : hh);
+            continue;
+          }
           if (low >= high || (needs_720 && low != 720 && high != 720)) {
             RGPU_WARN("[renut] dynamic resolution, {} mode: {} to {} lines is not a range with 720 at one end: the "
                       "fixed height", docked_mode ? "docked" : "handheld", low, high);
             continue;
           }
-          (docked_mode ? dh : hh) = low == 720 ? high : low;
+          if (on_now)
+            (docked_mode ? dh : hh) = low == 720 ? high : low;
           dynamic[m] = true;
           // banjo-nx (2026-10-28, night_gpu5, banjo_renut_dynamic_steps): the ends and the heights between them, evenly
           // spaced and rounded to a multiple of 36 (whole host pixels at 320x180 too). Deko3d only: the other back ends'
@@ -652,8 +739,9 @@ void LatchResolutionScaleLocked() {
           for (int i = 0; i < n; ++i)
             list += fmt::format("{}{}", i ? " " : "", g_dynamic_steps[m][i]);
           RGPU_INFO("[renut] dynamic resolution, {} mode: 3D at {} lines, by the GPU's time a frame against {} ms "
-                    "(banjo_renut_dynamic_resolution){}",
-                    docked_mode ? "docked" : "handheld", list, DynamicGpuMs(),
+                    "({} now: banjo_renut_dynamic_resolution_{}){}",
+                    docked_mode ? "docked" : "handheld", list, DynamicGpuMs(), on_now ? "on" : "off",
+                    docked_mode ? "docked" : "handheld",
                     DynamicTestSeconds() > 0 ? fmt::format("; test: a step every {} s", DynamicTestSeconds())
                                              : std::string());
         }
@@ -677,16 +765,37 @@ void LatchResolutionScaleLocked() {
     // mode starts it at its 720 end (night_gpu2 console run: docking at 900 made the docked set of targets with the heap
     // at its end; 720 is the smaller set, at the 1x code both modes use).
     const int mode = docked ? 1 : 0;
-    const int count = heights.dynamic[mode] ? g_dynamic_count[mode] : 0;
+#if defined(PLUME_DEKO3D)
+    const bool mode_on = heights.dynamic[mode] && DynamicModeOn(docked);  // rr6-nx (2026-11-22): the mode's switch, now
+#else
+    const bool mode_on = heights.dynamic[mode];
+#endif
+    const int count = mode_on ? g_dynamic_count[mode] : 0;
     static bool dynamic_started = false;
+    static bool was_on[2] = {false, false}, seen[2] = {false, false};
     const bool mode_changed = g_dynamic_docked.exchange(docked) != docked;
-    if ((mode_changed || !dynamic_started) && count) {
+    const bool switched_on = mode_on && !was_on[mode];
+    if (heights.dynamic[mode] && seen[mode] && mode_on != was_on[mode])
+      RGPU_INFO("[renut] dynamic resolution, {} mode: {}", docked ? "docked" : "handheld",
+                mode_on ? "on" : "off: the fixed resolution");
+    seen[mode] = true;
+    was_on[mode] = mode_on;
+    g_dynamic_active.store(count, std::memory_order_relaxed);
+    if ((mode_changed || !dynamic_started || switched_on) && count) {
+      const bool first_start = !dynamic_started;
       dynamic_started = true;
       // the 720 end, or (sasrt-nx, 2026-11-09; port 52) the step nearest below 720 for a range without it
       int start = 0;
       for (int i = 0; i < count; ++i)
         if (g_dynamic_steps[mode][i] <= 720)
           start = i;
+      // sasrt-nx 1.0.1 (2026-11-24, sasrt_dynamic_docked_start_top): a game started docked begins at the range's top.
+      // From 720 SASRT climbed to 1080 in ten steps over 10 s at the menus, each step's targets larger than any range
+      // the last ones left free, so the GPU region grew 158 times to a peak of 1,372 MB in use and kept 567 MB free in
+      // 48 ranges that only the GPU could use (SASRT's docked bad_alloc). Steps down from the top fit where the bigger
+      // targets were. A change of mode keeps the 720 start (night_gpu2: docking mid-game with the heap at its end).
+      if (first_start && docked && DockedStartTop())
+        start = count - 1;
       g_dynamic_step = start;
     }
     ++g_latches;
@@ -711,7 +820,9 @@ void LatchResolutionScaleLocked() {
     g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
     g_composite_seen = false;
     ui = display_scale;
-    scale = g_frames_without_composite < kMenuFrames ? render_scale : display_scale;
+    static const bool without_list = REXCVAR_GET(asura_renut_scale_without_composite_list) &&  // asura-nx
+                                     banjo::renut_gpu::SmaaAfterPsList().empty();
+    scale = (without_list || g_frames_without_composite < kMenuFrames) ? render_scale : display_scale;
 #if defined(PLUME_DEKO3D)
     // The swapchain at the display's size (from sa2-nx 1.0.3.1): the present scales the frame to it.
     static int32_t last_display = 0;
@@ -780,14 +891,24 @@ void LatchResolutionScaleLocked() {
     if ((heap >> 20) < 48)
       room = std::min(room, heap);
     const uint32_t mb = uint32_t(std::min<uint64_t>(room >> 20, 0xFFFFFFF0ull));
+    // sasrt-nx 1.0.1 (2026-11-24, sasrt_memory_cpu_governor; banjo_renut_tuning.cpp has the docked bad_alloc): the CPU
+    // side's own room, the heap's and the region's free bottom (newlib can have that back; the free space inside the
+    // region it cannot). UINT32_MAX with the watch off, so its marks never trip.
+    const bool cpu_watch = banjo::renut_gpu::CpuGovernorOn();
+    const uint64_t cpu_room = heap + (region.on ? uint64_t(region.freeBottom) : 0);
+    const uint32_t cpu_mb = cpu_watch ? uint32_t(std::min<uint64_t>(cpu_room >> 20, 0xFFFFFFF0ull)) : UINT32_MAX;
     const bool was_low = banjo::renut_gpu::MemoryLow(), was_critical = banjo::renut_gpu::MemoryCritical();
     banjo::renut_gpu::g_heap_free_mb.store(mb, std::memory_order_relaxed);
+    banjo::renut_gpu::g_cpu_free_mb.store(cpu_mb, std::memory_order_relaxed);
     const bool low = banjo::renut_gpu::MemoryLow(), critical = banjo::renut_gpu::MemoryCritical();
     if (!emergency && banjo::renut_gpu::g_memory_emergency_looks.load(std::memory_order_relaxed))
       banjo::renut_gpu::g_memory_emergency_looks.fetch_sub(1, std::memory_order_relaxed);
     // the GPU region's free bottom back to the heap while the heap itself (the CPU side's) is short: SASRT's docked race
-    // crashed with the command buffers' arena out of heap and 500-700 MB free in the region
-    if ((heap >> 20) < 192) {
+    // crashed with the command buffers' arena out of heap and 500-700 MB free in the region. sasrt-nx 1.0.1: also from
+    // the CPU side's low mark (sasrt_memory_cpu_low_mb), whichever is higher.
+    const uint64_t give_back_under =
+        std::max<uint64_t>(192, cpu_watch ? uint64_t(banjo::renut_gpu::CpuLowMarkMb()) : 0);
+    if ((heap >> 20) < give_back_under) {
       const uint64_t given = plume::Deko3DRegionGiveBack();
       static uint32_t given_logged = 0;
       if (given && given_logged++ < 32)
@@ -816,6 +937,24 @@ void LatchResolutionScaleLocked() {
                   stacks >> 20);
 #endif
     }
+    // blur-nx 1.0.2 (2026-11-26, GitHub issue #9): the XMA frame cache (Blur's holds up to 384 MB, filled over a session
+    // of races: 178 MB after five on 11-26, the heap's room 1210 -> 263 MB) gives memory back at the marks: half its
+    // size while memory is low, a quarter while critical; with twice the low marks free again it may grow back whole.
+    if (banjo::renut_gpu::XmaCacheGovernorOn()) {  // renut-ultimate port 329: blur_xma_cache_governor
+      static uint32_t xma_percent = 100;
+      const bool plenty = mb >= 2 * banjo::renut_gpu::MemoryLowMarkMb() &&
+                          (!cpu_watch || cpu_mb >= 2 * banjo::renut_gpu::CpuLowMarkMb());
+      const uint32_t want = critical ? 25u : low ? std::min(xma_percent, 50u) : plenty ? 100u : xma_percent;
+      if (want != xma_percent) {
+        const uint64_t freed = rex::audio::LimitXmaFrameCache(want);
+        static uint32_t xma_logged = 0;
+        if (xma_logged++ < 32)
+          RGPU_INFO("[renut] {} MB free, the CPU side {} MB: the XMA frame cache held at {} % of "
+                    "banjo_xma_frame_cache_mb ({} MB given back; sasrt_memory_governor)",
+                    mb, cpu_room >> 20, want, freed >> 20);
+        xma_percent = want;
+      }
+    }
 #if defined(__SWITCH__)
     // sasrt-nx (2026-11-09 night, sasrt_spare_stacks_idle_s; port 58): the kept guest thread stacks back to the heap once
     // no thread has been made for that long (SASRT's race makes none), whatever memory says
@@ -840,7 +979,9 @@ void LatchResolutionScaleLocked() {
 #endif
     static uint32_t logged = 0;
     if ((low != was_low || critical != was_critical) && logged++ < 64)
-      RGPU_INFO("[renut] {} MB free (heap and GPU region): {} (sasrt_memory_governor)", mb,
+      RGPU_INFO("[renut] {} MB free (heap and GPU region), the CPU side {} MB (heap {} MB, the region's free bottom {} "
+                "MB): {} (sasrt_memory_governor)", mb, cpu_room >> 20, heap >> 20,
+                region.on ? uint64_t(region.freeBottom) >> 20 : 0,
                 critical ? "critical: dynamic resolution steps down, the stream cache at 48 MB"
                 : low    ? "low: no dynamic resolution step up, the stream cache at 96 MB, idle targets after 60 frames"
                          : "enough again");
@@ -907,7 +1048,7 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   theft4::bench::OnRenderLines(g_resolution_scale.Size(720));  // theft4-nx (U40): the segment's mean 3D height
   const int mode = g_dynamic_docked ? 1 : 0;
-  const int count = g_dynamic_count[mode];
+  const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
   if (count < 2 || gpu_ms <= 0.0)
     return;
   // banjo-nx (2026-10-28): up after banjo_renut_dynamic_up_s in a row of fitting, 1 s by default (the user: "be
@@ -1128,6 +1269,35 @@ void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &
     if (target && target.get() != surface && target->texture && !target->depth &&
         (key & kViewMask) == (own & kViewMask))
       out.push_back(target.get());
+  }
+}
+
+// asura-nx (asura_renut_clear_aliases_32bpp):
+void DepthColorAliasesLocked(const HostSurface *depth, std::vector<HostSurface *> &out) {
+  out.clear();
+  if (!depth || !depth->depth)
+    return;
+  uint64_t own = 0;
+  bool found = false;
+  for (const auto &[key, target] : g_targets) {
+    if (target.get() == depth) {
+      own = key;
+      found = true;
+      break;
+    }
+  }
+  if (!found)
+    return;
+  constexpr uint64_t kBaseAndPitch = 0x3FFFFFFull;
+  for (const auto &[key, target] : g_targets) {
+    HostSurface *c = target.get();
+    if (!c || c->depth || !c->texture || (key & kBaseAndPitch) != (own & kBaseAndPitch) ||
+        ((key >> 26) & 3) != ((own >> 26) & 3) || c->samples != depth->samples ||
+        c->scale != depth->scale)
+      continue;
+    const u32 cf = (u32(c->color_info_word) >> 16) & 0xF;
+    if (cf == 0 || cf == 1 || cf == 2 || cf == 3 || cf == 10 || cf == 12)
+      out.push_back(c);
   }
 }
 
@@ -1375,8 +1545,41 @@ HostSurface *SampleGridAliasLocked(const HostSurface *s) {
 // blur-nx (2026-11-10, port 76; its key 215; see surfaces.h): the operation being replayed (render thread).
 const StackHeaderSet *g_replay_stack_headers = nullptr;
 
+// ssasr-nx (2026-11-26, batch 4 #17, ssasr_renut_host50): the draw's surfaces first, with the keys latched (two calls
+// and three statics' guards a draw before: 0.09 ms a frame of the game thread): with only the stack's headers kept
+// (banjo_renut_all_surface_headers off, the default) and none of the five bound surfaces on the stack (the usual
+// draw), nothing is captured, as the loop below finds. 1: off, 2: the stack's, 3: every bound surface's.
+int g_stack_header_mode = 0;
+[[gnu::noinline, gnu::cold]] int LatchStackHeaderMode() {
+  const bool on = REXCVAR_GET(blur_renut_stack_surface_headers);
+  g_stack_header_mode = !on ? 1 : AllSurfaceHeadersOn() ? 3 : 2;
+  return g_stack_header_mode;
+}
+
+int StackHeaderModeNow() { return g_stack_header_mode ? g_stack_header_mode : LatchStackHeaderMode(); }
+
 void CaptureStackHeaders(const u8 *device, StackHeaderSet &out) {
   out.count = 0;
+  if (::ssasr::host50::On(17) && device) {
+    const int mode = g_stack_header_mode ? g_stack_header_mode : LatchStackHeaderMode();
+    if (mode == 1 || banjo::renut_gpu::g_ab_off_plain == 215)  // (StackSurfaceHeadersOn's A/B half)
+      return;
+    if (mode == 2) {
+      u32 w[5];
+      std::memcpy(w, device + d3d::kDeviceOffsetRenderTargets, 16);
+      std::memcpy(w + 4, device + d3d::kDeviceOffsetDepthStencil, 4);
+      bool any = false;
+      for (const u32 v : w)
+        any |= StackVa(__builtin_bswap32(v));
+      if (::ssasr::host50::CensusOn()) [[unlikely]] {  // ssasr-nx (2026-11-27, the release census)
+        ::ssasr::host50::Add(::ssasr::host50::kStackChecks);
+        if (any)
+          ::ssasr::host50::Add(::ssasr::host50::kStackSurfaces);
+      }
+      if (!any)
+        return;
+    }
+  }
   if (!device || !banjo::renut_gpu::StackSurfaceHeadersOn())
     return;
   const auto be = [device](u32 off) {
@@ -1408,6 +1611,28 @@ void CaptureStackHeaders(const u8 *device, StackHeaderSet &out) {
 }
 
 void SetReplayStackHeaders(const StackHeaderSet *set) { g_replay_stack_headers = set; }
+
+// Port 458 (2026-11-30): see surfaces.h.
+bool CapturedSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &out) {
+  if (!CapturedHeaderVa(surface_va) || !banjo::renut_gpu::StackSurfaceHeadersOn())
+    return false;
+  if (const StackHeaderSet *set = g_replay_stack_headers) {
+    for (u32 i = 0; i < set->count; ++i) {
+      if (set->va[i] == surface_va) {
+        out = set->desc[i];
+        return true;
+      }
+    }
+  }
+  if (StackVa(surface_va)) {
+    std::lock_guard lock(g_stack_headers_mutex);
+    if (const auto it = g_stack_headers.find(surface_va); it != g_stack_headers.end()) {
+      out = it->second;
+      return true;
+    }
+  }
+  return false;
+}
 
 void NoteSurfaceHeader(u32 surface_va) {
   if (!CapturedHeaderVa(surface_va) || !banjo::renut_gpu::StackSurfaceHeadersOn())  // port 174
@@ -1465,9 +1690,11 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
     m.surface->size_word = desc->Size;
     m.surface->info_word = desc->SurfaceInfo;
     m.surface->format_word = desc->Format;
-    // Theft4-NX (U18 MAX): another RB_COLOR_INFO over the same surface (its gamma bit or colour exponent bias, which
-    // MakeKey reads) is a new surface for the fast path's kept answers (render/draw.cpp RenderStateIdLocked).
-    if (m.surface->color_info_word != desc->ColorInfo) [[unlikely]]
+    // Port 429 (2026-11-30; Theft4-NX's U18 MAX, renut_color_info_epoch): another RB_COLOR_INFO over the same surface
+    // (its gamma bit or colour exponent bias, which MakeKey reads) is a new surface for the fast path's kept answers
+    // (render/draw.cpp RenderStateIdLocked).
+    // Port 449 (2026-11-30): only the bits the kept answers read (ColorInfoEpochBits).
+    if (ColorInfoEpochChange(m.surface->color_info_word, desc->ColorInfo)) [[unlikely]]
       ++g_surface_epoch;
     m.surface->color_info_word = desc->ColorInfo;  // halo3-nx
     m.surface->sasrt_used_frame = g_sasrt_frames;  // sasrt-nx (2026-11-09, sasrt_retire_idle_targets_frames; port 58)
@@ -1531,13 +1758,23 @@ bool ConsoleDocked() {
 namespace {
 
 // The UI target 'u' for 'scene' (colour or depth): kept while it fits, made again otherwise.
+// Port 395 (Gears-NX, 2026-11-22; renut_ui_target_keep): the colour hand-over gives the composite's target a new image
+// at each whole clear (a new generation every frame in Gears' 522-line cutscenes: 503 UI targets made in some shots,
+// one a frame), and the UI target, written whole from the scene at every composite, only has to match its size,
+// format and samples: kept across the scene's generations and objects. false: made again for a new one, as before.
+bool UiTargetKeepOn() {
+  static const bool on = REXCVAR_GET(renut_ui_target_keep);
+  return on;
+}
 HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
   if (!scene || !scene->texture)
     return nullptr;
   HostSurface *ui = u.surface.get();
-  if (ui && ui->texture && u.scene == scene && u.scene_generation == scene->generation &&
+  if (ui && ui->texture && (UiTargetKeepOn() || (u.scene == scene && u.scene_generation == scene->generation)) &&
       ui->scale == g_ui_scale && ui->width == scene->width && ui->height == scene->height &&
       ui->format == scene->format && ui->samples == scene->samples) {
+    u.scene = scene;  // port 395: now for this scene and generation
+    u.scene_generation = scene->generation;
     ui->size_word = scene->size_word;
     ui->info_word = scene->info_word;
     ui->format_word = scene->format_word;
@@ -1650,7 +1887,7 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
     slot->size_word = desc->Size;
     slot->info_word = desc->SurfaceInfo;
     slot->format_word = desc->Format;
-    if (slot->color_info_word != desc->ColorInfo) [[unlikely]]  // Theft4-NX (U18 MAX): as in the memo's path above
+    if (ColorInfoEpochChange(slot->color_info_word, desc->ColorInfo)) [[unlikely]]  // port 429 / 449: as above
       ++g_surface_epoch;
     slot->color_info_word = desc->ColorInfo;  // halo3-nx
     if (slot->width >= min_width && slot->height >= min_height && slot->scale == scale)
@@ -1737,6 +1974,27 @@ HostSurface *DepthRestoreSourceLocked(const HostSurface *depth) {
               (c->format == plume::RenderFormat::R8G8B8A8_UNORM || c->format == plume::RenderFormat::B8G8R8A8_UNORM))
             d->sasrt_restore_candidates.push_back(c);
         }
+      // ssasr-nx (2026-11-25, diagnostic): the depth target's EDRAM base and pitch and every colour target over the same
+      // base (any pitch), with what the candidate test above looks at: why a game's depth-as-colour copy (Sonic & SEGA
+      // All-Stars Racing's half-res depth for its bloom source pass) is or is not taken. The first 12 depth targets.
+      static uint32_t diag_logged = 0;
+      if (own_found && diag_logged < 12) {
+        ++diag_logged;
+        std::string others;
+        for (const auto &[key, target] : g_targets) {
+          const HostSurface *c = target.get();
+          if (c && !c->depth && (key & 0xFFF) == (own_key & 0xFFF))
+            others += fmt::format(" [{:08X} {}x{} pitch {} msaa {} format {} samples {} scale {}{}]", c->guest_va,
+                                  c->width, c->height, (key >> 12) & 0x3FFF, (key >> 26) & 3, u32(c->format),
+                                  u32(c->samples), c->scale.code,
+                                  std::find(d->sasrt_restore_candidates.begin(), d->sasrt_restore_candidates.end(),
+                                            c) != d->sasrt_restore_candidates.end() ? " CANDIDATE" : "");
+        }
+        RGPU_INFO("[renut] depth restore candidates of depth target {:08X} {}x{} (EDRAM base {}, pitch {}, msaa {}): {} "
+                  "taken; colour targets at the same base:{}", depth->guest_va, depth->width, depth->height,
+                  own_key & 0xFFF, (own_key >> 12) & 0x3FFF, (own_key >> 26) & 3, d->sasrt_restore_candidates.size(),
+                  others.empty() ? " none" : others);
+      }
       sasrt::gpu_round::Count(sasrt::gpu_round::kRtRestoreCandidates, 1, 1);
     }
     HostSurface *best = nullptr;
@@ -1860,6 +2118,7 @@ void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout la
   if (!surface || !surface->texture || surface->layout == layout)
     return;
   ++g_layout_epoch;  // banjo-nx (2026-10-26, render/textures.h)
+  NoteImageLayoutLocked(surface->texture.get(), surface->layout, layout);  // theft4-nx (U43)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   // banjo-nx (2026-10-19, banjo_deko3d_barrier_lean): from one read layout to another: no barrier (textures.cpp).
   if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(surface->layout) &&
@@ -1892,6 +2151,10 @@ void SwapDepthImageLocked(HostSurface &surface, DepthImage &image) {
   std::swap(surface.stencil_view, image.stencil_view);
   std::swap(surface.stencil_slot, image.stencil_slot);
   std::swap(surface.handover_views, image.views);
+  static const bool dirty_rect = REXCVAR_QUERY(bool, asura_shadow_dirty_rect);  // asura-nx (draw.cpp)
+  if (dirty_rect)
+    surface.depth_dirty_tracked = false;
+  std::swap(surface.handover_row_views, image.row_views);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
   image.host_width = surface.scale.Size(surface.width);
   image.host_height = surface.scale.Size(surface.height);
   image.format = surface.format;
@@ -1939,6 +2202,7 @@ void RetireDepthImageLocked(DepthImage &image) {
     }
   }
   FreeDepthViews(image.views);
+  FreeDepthViews(image.row_views);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
   if (image.sample_slot != UINT32_MAX && image.sample_slot != kInvalidDescriptor)
     Video::FreeTextureSlotLocked(image.sample_slot);
   image.sample_slot = UINT32_MAX;
@@ -1954,6 +2218,7 @@ void TransitionDepthImageLocked(DepthImage &image, plume::RenderTextureLayout la
   if (!image.texture || image.layout == layout)
     return;
   ++g_layout_epoch;  // banjo-nx (2026-10-26, render/textures.h)
+  NoteImageLayoutLocked(image.texture.get(), image.layout, layout);  // theft4-nx (U43)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(image.layout) && ReadOnlyLayout(layout)) {
     image.layout = layout;
@@ -2042,6 +2307,30 @@ plume::RenderFramebuffer *GetFramebufferLocked(HostSurface *const *colors, uint3
   }
   g_framebuffers.push_back({key, std::move(framebuffer)});
   return remember(g_framebuffers.back().framebuffer.get());
+}
+
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the target that owns a bindless slot (its sample or stencil view), for the capture.
+HostSurface *S4SurfaceBySlotLocked(uint32_t slot, const char **what) {
+  for (auto &[key, t] : g_targets) {
+    if (!t)
+      continue;
+    if (t->sample_slot == slot) {
+      *what = "target sample view";
+      return t.get();
+    }
+    if (t->stencil_slot == slot) {
+      *what = "target stencil view";
+      return t.get();
+    }
+  }
+  return nullptr;
+}
+
+// Every target, for the capture's end of frame.
+void S4ForEachSurfaceLocked(void (*fn)(HostSurface *, void *), void *ctx) {
+  for (auto &[key, t] : g_targets)
+    if (t)
+      fn(t.get(), ctx);
 }
 
 } // namespace renut::gpu

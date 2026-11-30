@@ -85,7 +85,7 @@ void BindMemExport(const plume::RenderBuffer *buffer);
 void BindFetchData(uint64_t address, uint32_t size);
 void FlushL2();
 void DiscardNextDraw();
-void InvalidateZcull();
+void InvalidateZcull();  // port 426
 void SetSampleMask(uint32_t mask);
 void SetNextPrimitive(uint32_t primitive);
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait);
@@ -169,6 +169,8 @@ inline void DiscardNextDraw(plume::RenderCommandList *cmd) {
   else
     plume::Deko3DDiscardNextDraw(cmd);
 }
+// Port 426 (Theft4-NX): a plume call that takes the command list goes through here, so with the command stage on it is
+// recorded for the stage (calling plume on the proxy casts the recorder to a deko3d list: Theft4-NX's U31 crash).
 inline void InvalidateZcull(plume::RenderCommandList *cmd) {
   if (cmd == g_proxy)
     detail::InvalidateZcull();

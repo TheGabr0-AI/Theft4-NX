@@ -19,6 +19,25 @@
 
 #include <fmt/format.h>
 
+#include <rex/cvar.h>
+
+#if defined(__SWITCH__)
+// Port 395 (Gears-NX, 2026-11-27): libnx's AES-CBC and SHA-1 run on the CPU's ARMv8 crypto instructions.
+extern "C" {  // (switch.h's own wrapper: the headers alone have none)
+#include <switch/types.h>
+#include <switch/crypto/aes_cbc.h>
+#include <switch/crypto/sha1.h>
+}
+#endif
+
+// Port 395 (Gears-NX): the XEX's AES-CBC (zero IV) and its blocks' SHA-1 on the CPU's crypto instructions at the start
+// (a 4.7 MB XEX and its 2.3 MB patch decrypted and hashed at every start, a block at a time through table code before).
+// Checked once against the software forms on a fixed block; a mismatch (or this key false) keeps the software forms.
+REXCVAR_DEFINE_BOOL(switch_xex_hw_crypto, true, "Switch",
+                    "The XEX's AES-CBC and block SHA-1 on the CPU's crypto instructions (libnx), checked once against "
+                    "the software forms (Gears-NX). false: the software forms, as before. Switch only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 #include <rex/logging.h>
 #include <rex/math.h>
 #include <rex/memory.h>
@@ -37,8 +56,53 @@ static const uint8_t xe_xex2_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x2
 static const uint8_t xe_xex2_devkit_key[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
+void aes_decrypt_buffer_sw(const uint8_t* session_key, const uint8_t* input_buffer, const size_t input_size,
+                           uint8_t* output_buffer, const size_t output_size);
+
+#if defined(__SWITCH__)
+// Port 395: whether libnx's AES-CBC and SHA-1 give the software forms' bytes, on a fixed 64-byte block (once).
+bool HwCryptoChecked() {
+  static const bool ok = [] {
+    if (!REXCVAR_GET(switch_xex_hw_crypto)) return false;
+    uint8_t key[16], input[64], hw[64], sw[64];
+    for (int i = 0; i < 16; ++i) key[i] = uint8_t(i * 17 + 3);
+    for (int i = 0; i < 64; ++i) input[i] = uint8_t(i * 29 + 11);
+    static const uint8_t zero_iv[16] = {};
+    Aes128CbcContext ctx;
+    aes128CbcContextCreate(&ctx, key, zero_iv, false);
+    const size_t done = aes128CbcDecrypt(&ctx, hw, input, sizeof(input));
+    aes_decrypt_buffer_sw(key, input, sizeof(input), sw, sizeof(sw));
+    uint8_t hash_hw[0x14], hash_sw[0x14];
+    sha1CalculateHash(hash_hw, input, sizeof(input));
+    sha1::SHA1 s;
+    s.processBytes(input, sizeof(input));
+    s.finalize(hash_sw);
+    const bool same = done == sizeof(input) && std::memcmp(hw, sw, sizeof(hw)) == 0 &&
+                      std::memcmp(hash_hw, hash_sw, sizeof(hash_hw)) == 0;
+    REXLOG_INFO("[xex] switch_xex_hw_crypto: the CPU's AES / SHA-1 {}", same ? "checked, used" : "DIFFER: not used");
+    return same;
+  }();
+  return ok;
+}
+#endif
+
 void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
                         const size_t input_size, uint8_t* output_buffer, const size_t output_size) {
+#if defined(__SWITCH__)
+  // Port 395 (Gears-NX): the same CBC with a zero IV on the CPU's AES instructions (not in place: the software form
+  // takes that).
+  if (input_size % 16 == 0 && input_buffer != output_buffer && output_size >= input_size && HwCryptoChecked()) {
+    static const uint8_t zero_iv[16] = {};
+    Aes128CbcContext ctx;
+    aes128CbcContextCreate(&ctx, session_key, zero_iv, false);
+    if (aes128CbcDecrypt(&ctx, output_buffer, input_buffer, input_size) == input_size) return;
+  }
+#endif
+  aes_decrypt_buffer_sw(session_key, input_buffer, input_size, output_buffer, output_size);
+}
+
+void aes_decrypt_buffer_sw(const uint8_t* session_key, const uint8_t* input_buffer, const size_t input_size,
+                           uint8_t* output_buffer, const size_t output_size) {
   uint32_t rk[4 * (MAXNR + 1)];
   uint8_t ivec[16] = {0};
   int32_t Nr = rijndaelKeySetupDec(rk, session_key, 128);
@@ -192,6 +256,15 @@ int XexModule::ApplyPatch(XexModule* module) {
     return 1;
   }
 
+  // Sleeping_Dogs-nx (BUG-001): validate TitleID and source digest before mutating the base module.
+  const auto* base_exec = module ? module->opt_execution_info() : nullptr;
+  const auto* patch_exec = opt_execution_info();
+  if (base_exec && patch_exec && base_exec->title_id != patch_exec->title_id) {
+    REXLOG_ERROR("XEX patch TitleID {:08X} does not match base TitleID {:08X}; rejecting patch",
+                 uint32_t(patch_exec->title_id), uint32_t(base_exec->title_id));
+    return 6;
+  }
+
   // Grab the delta descriptor and get to work.
   xex2_opt_delta_patch_descriptor* patch_header = nullptr;
   GetOptHeader(XEX_HEADER_DELTA_PATCH_DESCRIPTOR, reinterpret_cast<void**>(&patch_header));
@@ -204,9 +277,9 @@ int XexModule::ApplyPatch(XexModule* module) {
   s.finalize(digest);
 
   if (memcmp(digest, patch_header->digest_source, 0x14) != 0) {
-    REXLOG_WARN(
-        "XEX patch signature hash doesn't match base XEX signature hash, patch "
-        "will likely fail!");
+    REXLOG_ERROR(
+        "XEX patch signature hash doesn't match base XEX signature hash; rejecting incompatible patch");
+    return 7;
   }
 
   uint32_t size = module->xex_header()->header_size;
@@ -680,9 +753,16 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
     const auto* next_block = (const xex2_compressed_block_info*)p;
 
     // Compare block hash, if no match we probably used wrong decrypt key
-    s.reset();
-    s.processBytes(p, cur_block->block_size);
-    s.finalize(block_calced_digest);
+#if defined(__SWITCH__)
+    if (HwCryptoChecked()) {
+      sha1CalculateHash(block_calced_digest, p, cur_block->block_size);  // port 395: the CPU's SHA-1 instructions
+    } else
+#endif
+    {
+      s.reset();
+      s.processBytes(p, cur_block->block_size);
+      s.finalize(block_calced_digest);
+    }
     if (memcmp(block_calced_digest, cur_block->block_hash, 0x14) != 0) {
       result_code = 2;
       break;

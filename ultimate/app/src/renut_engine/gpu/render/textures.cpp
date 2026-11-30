@@ -2,10 +2,12 @@
  * @file    gpu/render/textures.cpp
  */
 #include "renut_engine/gpu/render/textures.h"
+#include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 
 #include <algorithm>
+#include <array>  // port 257
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -31,8 +33,59 @@
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/backend/video.h"
+#include <rex/cvar.h>
+
+// Port 397 (Fable 2 NX, 2026-11-26): a lock-driven texture's hash checked at every check, not only while watched (the 8
+// frames after an unlock) or when a verify is due. Fable 2's video decoder locks and unlocks a video's luma plane once
+// as it starts, then writes it without a lock: outside the watched frames the plane kept the end of the fade-in until
+// the next verify (12 to 36 frames on the Switch), and the two planes the video alternates flickered. CheckedHash
+// costs little while the store cards prove the pages unwritten (the base's default); a port without them may turn it
+// off.
+REXCVAR_DEFINE_BOOL(renut_lock_textures_always_checked, true, "Banjo/Renut",
+                    "A texture the CPU locked is hash-checked at every bind, not only in the 8 frames after an unlock "
+                    "(Fable 2 NX: video planes written without a lock flickered). Cheap with the store cards on. false: "
+                    "only while watched or when a verify is due, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 395 (Gears-NX, 2026-11-20): see the upload's direct path (Vulkan only).
+REXCVAR_DEFINE_BOOL(renut_vulkan_upload_rows, true, "Banjo/Renut",
+                    "PC, Vulkan: a texture upload whose bytes need no conversion goes through the row buffer, not swapped "
+                    "in place in the staging (write-combined there: Gears-NX's uploads 41-142 ms, under 5 after). "
+                    "false: in place, as before. deko3d is not affected")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 407 (2026-11-30; Fable 2 NX, github.com/Ad0ky/Fable-2-Recomp Fable2NX c9217e51, its fix of 2026-11-14 for the
+// logo's flashes): textures.h NoteTextureLockRange.
+REXCVAR_DEFINE_BOOL(renut_lock_whole_hash, true, "Renut",
+                    "A tiled texture whose guest memory a CPU lock overlapped since its last check is hashed whole, "
+                    "not by its sampled ends and probes (which can miss a new video frame that differs in few texels: "
+                    "Fable 2 NX's logo). false: the sampled hash, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 418 (sleeping-dogs-nx): textures.cpp SwizzleMapping's two-component formats.
+REXCVAR_DEFINE_BOOL(renut_two_component_swizzle, true, "Renut",
+                    "A two-component texture (8_8, 16_16, 16_16_FLOAT, 32_32_FLOAT, DXN) fetched in Z or W reads its "
+                    "second component there, as the Xbox 360 does (RGGG). false: 0 and 1 from the host view, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
+
+// Port 407: renut_lock_whole_hash, latched.
+inline bool LockWholeHash() {
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(renut_lock_whole_hash)); });
+  return on;
+}
+
+// Port 397: renut_lock_textures_always_checked, latched.
+inline bool LockTexturesAlwaysChecked() {
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(renut_lock_textures_always_checked)); });
+  return on;
+}
+
+// sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257): render/draw.cpp, a resolve destination's content drawn
+// into the texture made again for it.
+bool SasrtCarryResolveContentLocked(HostTexture *from, HostTexture *to);
 
 namespace {
 
@@ -79,6 +132,31 @@ std::unordered_map<u32, HostTexture *> g_depth_words;
 // textures are views of memory, and a game may resolve through one header and
 // sample the same memory through another.
 std::unordered_map<u32, HostTexture *> g_resolve_targets;
+// sasrt-nx (2026-11-20, sasrt_resolve_alias_previous; port 257): the resolve destinations a page's entry held before the
+// current one (two at most, newest first). SASRT's menus resolve an RGBA8 and an FP16 image of one size into the same
+// memory: with the RGBA8 one the page's entry, the FP16 read found another format and was made from guest memory the GPU
+// never wrote (a one-frame flash). Off in the base: banjo-nx saw no effect in N&B, and neither answer is the 360's.
+REXCVAR_DEFINE_BOOL(sasrt_resolve_alias_previous, false, "SASRT/Graphics",
+                    "A texture read of memory a resolve wrote, in another format than the page's latest resolve, takes "
+                    "an earlier resolve destination of that page with its own description (format, size, memory) instead "
+                    "of a texture made from guest memory the GPU never wrote (sasrt-nx's menus' one-frame flash, "
+                    "2026-11-20). Off by default outside sasrt-nx")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+std::unordered_map<u32, std::array<HostTexture *, 2>> g_resolve_targets_previous;
+// sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257): a resolve destination made again only for another scale
+// or size (a dynamic resolution step) lost its content (a new image, discarded), where the console's memory keeps it. A
+// destination with a part the game resolves only now and then lost that part: SASRT's 3-4 player far shadow cascades
+// (the bottom half of one 512x1024 image, resolved only at the race's start) read NaN, 3.4e38 or old depths and drew
+// flat dark. Now the old image is drawn (point sampled, scaled) into the new one, then retired. Console-verified in
+// sasrt-nx (run 337).
+REXCVAR_DEFINE_INT32(sasrt_resolve_remake_carry, 1, "SASRT/Graphics",
+                     "A resolve destination made again for another render scale or size keeps its content: the old "
+                     "image is drawn (scaled) into the new one before it is retired (sasrt-nx 2026-11-21: far shadow "
+                     "cascades resolved only at a race's start were lost at the dynamic resolution's steps). 1 depth "
+                     "destinations, 2 colour ones too, 0 off (the new image's content undefined, as before)")
+    .range(0, 2)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_resolve_carried = 0, g_resolve_carry_failed = 0;
 std::unordered_map<uint64_t, uint32_t> g_samplers;  // sampler key -> slot
 std::vector<std::unique_ptr<plume::RenderSampler>> g_sampler_objects;
 uint64_t g_frame = 1;
@@ -241,19 +319,45 @@ bool SingleComponent(plume::RenderFormat format) {
   }
 }
 
+// Port 418 (2026-11-30; sleeping-dogs-nx v1.0.3, github.com/BanhMi93P/sleeping-dogs-nx 85306b04; the user: closer to the
+// 360, on by default): host formats with two components. The Xenos fetches their second component in Z and W as well
+// (RGGG, as Xenia's tables have k_8_8, k_16_16, k_16_16_FLOAT, k_32_32_FLOAT and DXN); a host view gives 0 and 1 there.
+bool TwoComponent(plume::RenderFormat format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+  case F::R8G8_UNORM:
+  case F::R8G8_SNORM:
+  case F::R16G16_UNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16_FLOAT:
+  case F::R32G32_FLOAT:
+  case F::BC5_UNORM:
+  case F::BC5_SNORM:
+    return true;
+  default:
+    return false;
+  }
+}
+
 // The view mapping of a fetch constant swizzle: which stored component each
 // shader component reads (0-3 XYZW, 4 zero, 5 one), with X and Z exchanged
 // for content stored so (swap_red_blue, see Create). A one-component format
 // fetches its value in every component: the game's depth restore
 // (ps_beb4ddc38d3b2df5) writes the W of a depth resolve fetched with the
-// identity swizzle as its depth, where a host view has 1.
+// identity swizzle as its depth, where a host view has 1. A two-component one
+// (port 418, renut_two_component_swizzle) fetches its second in Z and W.
 plume::RenderComponentMapping SwizzleMapping(u32 swizzle, bool swap_red_blue,
                                              plume::RenderFormat format) {
+  static std::atomic<int8_t> two_component_on_latch{0};  // port 459: latched without a guard  // port 418
+  const bool two_component_on = ::rex::LatchedFlag(two_component_on_latch, [&] { return bool(REXCVAR_GET(renut_two_component_swizzle)); });
   const bool single = SingleComponent(format);
+  const bool two = two_component_on && !single && TwoComponent(format);
   auto component = [&](uint32_t c) {
     uint32_t source = (swizzle >> (c * 3)) & 7;
     if (single && source < 4)
       source = 0;
+    else if (two && (source == 2 || source == 3))
+      source = 1;
     else if (swap_red_blue && (source == 0 || source == 2))
       source ^= 2;
     return ViewSwizzle(source);
@@ -261,19 +365,86 @@ plume::RenderComponentMapping SwizzleMapping(u32 swizzle, bool swap_red_blue,
   return plume::RenderComponentMapping(component(0), component(1), component(2), component(3));
 }
 
+// asura-nx (v1.0.0): on deko3d, a BC1-3 texture whose colour channels are gamma (and alpha not) sampled through an
+// sRGB view, the hardware's decode before filtering in place of the shader's after it (sRGB, not the Xenos
+// piecewise-linear curve the shader decodes). Off: the shader's decode, as before.
+REXCVAR_DEFINE_BOOL(asura_renut_hw_srgb, false, "Banjo/Renut",
+                    "From asura-nx: deko3d samples BC1-BC3 textures with gamma colour signs through an sRGB view and "
+                    "the shader leaves those channels alone (the sRGB curve, not the Xenos one). false: as before. "
+                    "Read at start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+plume::RenderFormat SrgbFormatFor(plume::RenderFormat f) {
+  switch (f) {
+  case plume::RenderFormat::BC1_UNORM:
+    return plume::RenderFormat::BC1_UNORM_SRGB;
+  case plume::RenderFormat::BC2_UNORM:
+    return plume::RenderFormat::BC2_UNORM_SRGB;
+  case plume::RenderFormat::BC3_UNORM:
+    return plume::RenderFormat::BC3_UNORM_SRGB;
+  default:
+    return plume::RenderFormat::UNKNOWN;
+  }
+}
+
+bool WantHardwareSrgb(const TextureFetch &fetch, plume::RenderFormat host_format) {
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(asura_renut_hw_srgb)); });
+  return on && IsDeko3D() && banjo::renut_gpu::TextureSignsOn() &&
+         SrgbFormatFor(host_format) != plume::RenderFormat::UNKNOWN && fetch.Sign(0) == TextureSign::Gamma &&
+         fetch.Sign(1) == TextureSign::Gamma && fetch.Sign(2) == TextureSign::Gamma &&
+         fetch.Sign(3) != TextureSign::Gamma;
+}
+
+// dmc_devil-nx (e3cbf45e, DMC-15 "Hardware sRGB Texture Views (dmc_gpu_hw_srgb = true)": "BC1/BC2/BC3/RGBA8/BGRA8 sRGB
+// textures decode in Maxwell texture hardware and compile as 0x8000 plain fetches", e.g. its ps_38097E59C4C17121 10,240 B /
+// 56 GPR -> 3,840 B / 35 GPR): asura_renut_hw_srgb's sRGB view for 8_8_8_8 textures (host RGBA8 / BGRA8) as well, only
+// those uploaded from guest memory (not a resolve's or another GPU write's: what a gamma target wrote is the Xenos
+// curve's, not sRGB), not a depth words or stacked source. sRGB is not the Xenos piecewise-linear curve the shader
+// decodes: a picture change, off. On its own (asura_renut_hw_srgb keeps BC1-3). false: as before.
+REXCVAR_DEFINE_BOOL(dmc_renut_hw_srgb_rgba8, false, "Banjo/Renut",
+                    "From dmc_devil-nx: deko3d samples RGBA8 / BGRA8 textures (uploaded, not GPU-written) with gamma "
+                    "colour signs through an sRGB view and the shader leaves those channels alone (the sRGB curve, not "
+                    "the Xenos one). false: as before. Read at start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+plume::RenderFormat DmcRgba8SrgbFormat(plume::RenderFormat f) {  // UNKNOWN with the key off
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(dmc_renut_hw_srgb_rgba8)); });
+  if (!on)
+    return plume::RenderFormat::UNKNOWN;
+  switch (f) {
+  case plume::RenderFormat::R8G8B8A8_UNORM:
+    return plume::RenderFormat::R8G8B8A8_UNORM_SRGB;
+  case plume::RenderFormat::B8G8R8A8_UNORM:
+    return plume::RenderFormat::B8G8R8A8_UNORM_SRGB;
+  default:
+    return plume::RenderFormat::UNKNOWN;
+  }
+}
+bool DmcWantHardwareSrgbRgba8(const TextureFetch &fetch, const HostTexture &t, bool depth_source, bool stacked_source) {
+  return IsDeko3D() && DmcRgba8SrgbFormat(t.host_format) != plume::RenderFormat::UNKNOWN && !t.gpu_written &&
+         !depth_source && !stacked_source && t.texture && banjo::renut_gpu::TextureSignsOn() &&
+         fetch.Sign(0) == TextureSign::Gamma && fetch.Sign(1) == TextureSign::Gamma &&
+         fetch.Sign(2) == TextureSign::Gamma && fetch.Sign(3) != TextureSign::Gamma;
+}
+
 // The bindless slot of 't' seen through 'swizzle': its own view's when that is
-// the swizzle it was made with, else a view made for it (kept with 't').
-uint32_t SlotForSwizzle(HostTexture &t, u32 swizzle) {
-  if (swizzle == t.view_swizzle || !t.texture)
+// the swizzle it was made with, else a view made for it (kept with 't'); asura-nx: 'srgb', an sRGB view (kept
+// under the swizzle with bit 12 set). With srgb false exactly as before.
+uint32_t SlotForSwizzle(HostTexture &t, u32 swizzle, bool srgb = false) {
+  if ((!srgb && swizzle == t.view_swizzle) || !t.texture)
     return t.slot;
+  const u32 key = srgb ? ((swizzle & 0xFFFu) | 0x1000u) : swizzle;
   for (const HostTexture::SwizzleView &v : t.swizzle_views) {
-    if (v.swizzle == swizzle)
+    if (v.swizzle == key)
       return v.slot;
   }
   plume::RenderTextureViewDesc desc = t.view_desc;
+  if (srgb)  // dmc_devil-nx: an RGBA8 / BGRA8 one's with dmc_renut_hw_srgb_rgba8 (UNKNOWN otherwise)
+    desc.format = DmcRgba8SrgbFormat(t.host_format) != plume::RenderFormat::UNKNOWN ? DmcRgba8SrgbFormat(t.host_format)
+                                                                                     : SrgbFormatFor(t.host_format);
   desc.componentMapping = SwizzleMapping(swizzle, t.view_swap_red_blue, t.host_format);
   HostTexture::SwizzleView v;
-  v.swizzle = swizzle;
+  v.swizzle = key;
   v.view = t.texture->createTextureView(desc);
   if (!v.view)
     return t.slot;
@@ -361,11 +532,83 @@ bool ExtentClean(HostTexture &t, uint64_t proven) {
   return clean;
 }
 
+// Port 447 (2026-11-30): see CheckedHash.
+REXCVAR_DEFINE_BOOL(renut_lock_check_kept, true, "Renut",
+                    "renut_lock_whole_hash: the whole hash after a CPU lock is kept beside the sampled one, so a "
+                    "texture whose bytes are as at its last lock check is not uploaded again (port 407 uploaded it "
+                    "at every lock and at the next check). false: as port 407")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_lock_checks[2] = {};  // port 447: lock checks with the bytes the same / changed (render thread)
+
+// Port 407 (renut_lock_whole_hash): the last 64 texture and surface locks' physical ranges, by serial.
+struct LockRange {
+  std::atomic<uint32_t> first{0}, end{0};  // physical bytes [first, end)
+  std::atomic<uint32_t> resource{0};       // the locked resource (its unlock notes the range again)
+  std::atomic<uint64_t> serial{0};
+};
+LockRange g_lock_ranges[64];
+std::atomic<uint64_t> g_lock_serial{0};
+
+// Port 407: whether a lock since the texture's last check overlapped its guest extent; takes the current serial. A
+// lock more than 64 locks old is not seen (the ring is that long): its texture was checked since, or the sampled hash
+// decides as before.
+bool LockedSinceCheck(HostTexture &t) {
+  const uint64_t now = g_lock_serial.load(std::memory_order_acquire);
+  if (now == t.lock_seen)
+    return false;
+  const uint64_t seen = t.lock_seen;
+  t.lock_seen = now;
+  for (const LockRange &r : g_lock_ranges) {
+    const uint64_t serial = r.serial.load(std::memory_order_acquire);
+    if (serial <= seen || serial > now)
+      continue;
+    const uint32_t first = r.first.load(std::memory_order_relaxed), end = r.end.load(std::memory_order_relaxed);
+    for (u32 i = 0; i < 2; ++i) {
+      const uint32_t a = t.sample_pages[i] << 12, n = t.sample_sizes[i];
+      if (n && a < end && first < a + n)
+        return true;
+    }
+  }
+  return false;
+}
+
 // The content check's hash (SampleHash of a tiled texture, ContentHash of a linear one), or the last one taken when
 // the cards prove the bytes unchanged since: then the bytes are those hashed, and so would the hash be.
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   KnowGuestExtent(fetch, t);
   const bool cards = banjo::renut_gpu::StoreCardsOn();
+  if (sampled && LockWholeHash() && LockedSinceCheck(t)) [[unlikely]] {  // port 407: a CPU lock wrote it: the whole hash
+    // Port 447 (2026-11-30; the user: "optimise 1-5 ... a little more"): port 407 returned the whole hash here, which
+    // the callers compare with the sampled hash they keep (content_hash): never equal, so every lock uploaded the
+    // texture, changed or not, and the next check (a sampled hash against the whole one now kept) uploaded it again.
+    // Now the whole hash is kept beside it (lock_whole_hash): the bytes the same as at the last lock check, nothing
+    // more is uploaded than the sampled hash asks for; else the callers are made to upload (content_hash moved off the
+    // sampled hash returned). The sampled hash stays what the callers keep. renut_lock_check_kept off: as port 407.
+    static std::atomic<int8_t> kept_latch{0};  // port 459: latched without a guard
+    const bool kept = ::rex::LatchedFlag(kept_latch, [&] { return bool(REXCVAR_GET(renut_lock_check_kept)); });
+    if (kept) {
+      const uint64_t whole = ContentHash(fetch, t);
+      const uint64_t hash = SampleHash(fetch, t);
+      if (whole != t.lock_whole_hash || !t.lock_whole_known) {
+        if (t.uploaded && hash == t.content_hash)
+          t.content_hash = hash + 1;  // changed where the samples do not read: the callers upload it
+        ++g_lock_checks[1];
+      } else {
+        ++g_lock_checks[0];
+      }
+      t.lock_whole_hash = whole;
+      t.lock_whole_known = true;
+      t.last_hash = hash;
+      t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
+      const uint64_t n = g_lock_checks[0] + g_lock_checks[1];
+      if ((n & (n - 1)) == 0 || (n & 0xFFFu) == 0)
+        RGPU_INFO("[renut] texture checks after a CPU lock (renut_lock_whole_hash): {} with the bytes as at the last "
+                  "one (no upload asked), {} changed or first (uploaded)", g_lock_checks[0], g_lock_checks[1]);
+      return hash;
+    }
+    sampled = false;
+    t.hash_interval = UINT64_MAX;  // no card proof for this check
+  }
   if (cards && ExtentClean(t, t.hash_interval)) {
     t.hash_interval = CardsInterval();
     // The bytes the hash would have read: all of a linear texture; SampleHash's ends and spans of a tiled one.
@@ -426,7 +669,12 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
   // Port 164 (from fnxf_xiii, its note of 2026-11-06): blocks kept as they are are gathered straight into the
   // staging row and swapped there (no row buffer, no second copy); the others through a per-thread row buffer (no
   // allocation per level). The same bytes in the same places.
-  const bool direct = info.conversion == TexelConversion::Copy && hbpb == gbpb;
+  // Port 395 (Gears-NX, 2026-11-20; renut_vulkan_upload_rows): not on Vulkan. The swap in place reads the staging row
+  // back, and there the upload ring is write-combined host memory (device-local through the BAR on a GTX 1080): a
+  // 1024x1024 DXT1 level took 41 ms, a 2048x1024 DXT5 with its levels 142 ms, on the render thread. Through the row
+  // buffer the staging is only written. deko3d's staging is CPU-cached: the Switch is unchanged.
+  static const bool staging_readable = !(IsVulkan() && REXCVAR_GET(renut_vulkan_upload_rows));
+  const bool direct = staging_readable && info.conversion == TexelConversion::Copy && hbpb == gbpb;
   thread_local std::vector<uint8_t> t_row;
   const size_t row_size = size_t(blocks_w) * gbpb;
   if (!direct && t_row.size() < row_size)
@@ -634,6 +882,7 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
   // layer (StackedLayers) repeats its last one.
   const uint32_t slices = is_3d_data ? 1 : t.stacked ? StackedLayers(t) : t.depth;
   const uint32_t bs = t.info.block_size;
+  uint64_t total_upload_bytes = 0;  // deadpool-nx (deadpool_switch_profiler_counters)
   for (uint32_t level = 0; level < t.mip_levels; ++level) {
     const uint32_t w = std::max(1u, t.width >> level);
     const uint32_t h = std::max(1u, t.height >> level);
@@ -667,6 +916,7 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
       UploadAllocation staging = s.uploads[s.frame].Allocate(uint64_t(slice_pitch) * d, 512);
       if (!staging)
         return false;
+      total_upload_bytes += uint64_t(slice_pitch) * d;
       auto *dst = static_cast<uint8_t *>(staging.cpu);
       if (defer_read)
         g_pending_fills.push_back({t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch});
@@ -728,6 +978,7 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
     if (!was_zero)
       ++g_zero_marked;
   }
+  banjo::renut_gpu::NoteWorkloadTexUpload(total_upload_bytes);  // deadpool-nx (deadpool_switch_profiler_counters)
   return true;
 }
 
@@ -738,6 +989,21 @@ uint32_t ExtraLevels(RenderScale scale) {
   return factor > 4.0f ? 3 : factor > 2.0f ? 2 : factor > 1.0f ? 1 : 0;
 }
 
+// asura-nx (v1.0.0): a stacked 2D-array texture over a colour resolve destination's tiled 2D slices ("e.g. UE3
+// FLUTBlender 16x512 -> 16x16x16", the colour-grading LUT) copied from the resolve, layer by layer (StackedResolveSource,
+// CopyStackedResolve); colour targets 32 or less wide and 256 or more tall at 1x (graphics_options.cpp). Off: the texture
+// made from guest memory, as before.
+REXCVAR_DEFINE_BOOL(asura_renut_stacked_resolve_alias, false, "Banjo/Renut",
+                    "From asura-nx: a stacked texture over a colour resolve's tiled slices takes them from the resolve "
+                    "(UE3's colour-grading LUT), and tall 32-wide colour targets stay at 1x. false: as before. Read at "
+                    "start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+inline bool AsuraStackedResolveAliasOn() {
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(asura_renut_stacked_resolve_alias)); });
+  return on;
+}
+
 // swap_red_blue: the content was stored with X and Z exchanged (a guest
 // resolve does that when the destination's X swizzle is not X). 'scale': see
 // HostTexture::scale (content the GPU writes only). host_levels: a color
@@ -746,6 +1012,8 @@ uint32_t ExtraLevels(RenderScale scale) {
 bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
             plume::RenderFormat rt_format, bool swap_red_blue = false, RenderScale scale = {},
             bool host_levels = false) {
+  const bool own_format =  // asura-nx
+      render_target || (AsuraStackedResolveAliasOn() && rt_format != plume::RenderFormat::UNKNOWN);
   ++g_texture_epoch;  // banjo-nx (CPU proposal 2)
   t.base_page = fetch.BasePage();  // banjo-nx (2026-10-27)
   BumpTextureBindings(t);
@@ -758,7 +1026,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   // guest format / host format.
   if (banjo::renut_gpu::DiagFormatsOn()) {
     static std::vector<uint32_t> seen;
-    const plume::RenderFormat host = render_target ? rt_format : t.info.host;  // a resolve destination's: the target's
+    const plume::RenderFormat host = own_format ? rt_format : t.info.host;  // a resolve destination's: the target's
     const uint32_t key = u32(fetch.Format()) << 16 | u32(host) << 1 | (render_target ? 1u : 0u);
     if (seen.size() < 96 && std::find(seen.begin(), seen.end(), key) == seen.end()) {
       seen.push_back(key);
@@ -774,16 +1042,22 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   // No more levels than the size has (GetMaxMipLevels, 0x8263DC20).
   const u32 largest = std::max({width, height, fetch.Dimension() == TextureDimension::Tex3D ? depth : 1u});
   const u32 size_levels = 32 - u32(std::countl_zero(largest));
-  t.mip_levels = render_target ? 1 : std::min(fetch.MaxMipLevel() + 1, size_levels);
+  t.mip_levels = own_format ? 1 : std::min(fetch.MaxMipLevel() + 1, size_levels);
   t.render_target = render_target;
-  plume::RenderFormat format = render_target ? rt_format : t.info.host;
+  plume::RenderFormat format = own_format ? rt_format : t.info.host;
   if (format == plume::RenderFormat::UNKNOWN)
     return false;
 
   plume::RenderDevice *device = Video::Device();
   plume::RenderTextureDesc desc;
   plume::RenderTextureViewDesc view_desc;
-  const uint32_t bs = render_target ? 1 : t.info.block_size;
+  // fable2-nx (2026-11-25, the black seams at Bowerstone's kerbs): a block format decoded to plain texels (DXT3A, CTX1:
+  // TextureFormatInfo::decoded_blocks) is made at the guest's size, not rounded up to whole blocks; only a host
+  // block format needs that. Fable 2's terrain blend map is a DXT3A of 891x1023 texels (27 x 31 tiles of 33): made
+  // 892x1024, its normalized coordinates spread over one texel more each way and its vertex fetches (point sampled)
+  // read the next texel, so each layer's mask ended one vertex short of the kerb's step and that row had no
+  // material. The upload already copies a decoded level through a box (alloc_width / alloc_height).
+  const uint32_t bs = render_target || t.info.decoded_blocks ? 1 : t.info.block_size;
   const uint32_t w = scale.Size((t.width + bs - 1) / bs * bs);
   const uint32_t h = scale.Size((t.height + bs - 1) / bs * bs);
   t.extra_levels = 0;
@@ -826,7 +1100,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
     t.depth = 1;
     break;
   }
-  if (render_target)
+  if (render_target || (own_format && IsDeko3D() && t.stacked))  // asura-nx
     desc.flags |= plume::RenderTextureFlag::RENDER_TARGET;
   // banjo-nx (2026-10-20): whether the game uses stacked (2D array) or volume textures at all, once each (SASRT's
   // deko3d findings: plume's 2D view of a 2D array, and 3D images; docs/deko3d-port-faq.md).
@@ -905,6 +1179,16 @@ void Retire(HostTexture &t) {
   t.level0_slot = UINT32_MAX;
   Video::RetireLocked(std::move(t.level0_view));
   Video::RetireLocked(std::move(t.copy_framebuffer));  // banjo-nx (2026-10-18)
+  if (t.dmc_depth_float_framebuffer) [[unlikely]]  // dmc_devil-nx (dmc_gpu_depth_resolve_float_only_fb)
+    Video::RetireLocked(std::move(t.dmc_depth_float_framebuffer));
+  if (!t.stacked_layer_framebuffers.empty() || !t.stacked_layer_views.empty()) [[unlikely]] {  // asura-nx
+    for (auto &fb : t.stacked_layer_framebuffers)
+      Video::RetireLocked(std::move(fb));
+    t.stacked_layer_framebuffers.clear();
+    for (auto &lv : t.stacked_layer_views)
+      Video::RetireLocked(std::move(lv));
+    t.stacked_layer_views.clear();
+  }
   Video::RetireLocked(std::move(t.view));
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): the image Create made for it, back to the pool.
   if (t.texture && t.pool_texture == t.texture.get())
@@ -924,8 +1208,20 @@ void Retire(HostTexture &t) {
     t.words.reset();
     std::erase_if(g_depth_words, [&t](const auto &entry) { return entry.second == &t; });
   }
-  if (t.render_target)
+  if (t.render_target) {
     std::erase_if(g_resolve_targets, [&t](const auto &entry) { return entry.second == &t; });
+    // sasrt-nx (2026-11-20, sasrt_resolve_alias_previous; port 257): no earlier destination left pointing at it.
+    for (auto it = g_resolve_targets_previous.begin(); it != g_resolve_targets_previous.end();) {
+      auto &p = it->second;
+      if (p[1] == &t)
+        p[1] = nullptr;
+      if (p[0] == &t) {
+        p[0] = p[1];
+        p[1] = nullptr;
+      }
+      it = p[0] ? std::next(it) : g_resolve_targets_previous.erase(it);
+    }
+  }
 }
 
 // Two descriptions of the same data: the same memory, format, endianness, size
@@ -934,6 +1230,31 @@ void Retire(HostTexture &t) {
 bool SameData(const u32 a[6], const u32 b[6]) {
   constexpr u32 kDimensionMask = 0x600u;  // fetch dword 5 bits 9-10
   return a[1] == b[1] && a[2] == b[2] && (a[5] & kDimensionMask) == (b[5] & kDimensionMask);
+}
+
+// fable2-nx (2026-11-13, the logo flashes): a texture the GPU wrote, read through the _AS_16_16_16_16 twin of its format
+// (8_8_8_8 / 50, 2_10_10_10 / 54, 10_11_11 / 55, 11_11_10 / 56). The twin is the same memory layout, only filtered at 16
+// bits on the console. Fable 2 resolves its 280x180 bloom levels as 2_10_10_10 and samples them as
+// 2_10_10_10_AS_16_16_16_16: without this the resolve's texture was dropped at every fetch and remade from guest memory,
+// which the resolve never wrote (the white frames in the Lionhead logo, "[flash] ... dropped for a fetch of other data").
+// Only for GPU-written textures: its image holds the values (unorm) either format reads.
+u32 BaseOfTwin(u32 format) {
+  switch (format) {
+  case 50: return 6;
+  case 54: return 7;
+  case 55: return 16;
+  case 56: return 17;
+  default: return format;
+  }
+}
+
+bool SameDataOrTwin(const u32 a[6], const u32 b[6]) {
+  if (SameData(a, b))
+    return true;
+  constexpr u32 kFormatBits = 0x3Fu;
+  constexpr u32 kDimensionMask = 0x600u;
+  return ((a[1] ^ b[1]) & ~kFormatBits) == 0 && BaseOfTwin(a[1] & kFormatBits) == BaseOfTwin(b[1] & kFormatBits) &&
+         a[2] == b[2] && (a[5] & kDimensionMask) == (b[5] & kDimensionMask);
 }
 
 // sasrt-nx (2026-10-21, sasrt_renut_texture_keep_on_signs): two descriptions that differ only in the component signs (dword 0
@@ -946,6 +1267,8 @@ bool SignsOnly(const u32 a[6], const u32 b[6]) {
   return all_signed(a[0]) == all_signed(b[0]) && banjo::renut_gpu::TextureKeepOnSignsOn();
 }
 
+HostTexture *DepthWordsSource(const TextureFetch &fetch);  // below (sasrt-nx 2026-11-22: ResolvedAlias asks it)
+
 // The resolve destination another header wrote this texture's memory through,
 // when it holds the same data (SameData). Only the GPU has what the resolve
 // wrote.
@@ -956,7 +1279,7 @@ HostTexture *ResolvedAlias(u32 texture_va, const TextureFetch &fetch, const u32 
   HostTexture *resolved = it->second;
   if (resolved->guest_va == texture_va || !resolved->texture)
     return nullptr;
-  if (SameData(resolved->desc, desc))
+  if (SameDataOrTwin(resolved->desc, desc))  // fable2-nx: or its _AS_16_16_16_16 twin
     return resolved;
   // blur-nx (2026-11-10, port 76; its key 211: blur_renut_expand_alias): an EXPAND resolve sampled as its FLOAT twin, or
   // the other way (16_EXPAND / 16_FLOAT, 16_16_ / 16_16_FLOAT, 16_16_16_16_ / 16_16_16_16_FLOAT): the same memory, size,
@@ -980,6 +1303,29 @@ HostTexture *ResolvedAlias(u32 texture_va, const TextureFetch &fetch, const u32 
                   "texture (blur_renut_expand_alias)", texture_va, b, resolved->guest_va, resolved->width,
                   resolved->height, a);
       return resolved;
+    }
+  }
+  // sasrt-nx (2026-11-20, sasrt_resolve_alias_previous; port 257): an earlier destination of this page with the read's
+  // own description (the same memory, format, size and dimension), whose image holds that resolve's content.
+  // sasrt-nx (2026-11-22): not for a read of the latest destination's depth words (an 8_8_8_8 texture of a depth
+  // resolve's size, DepthWordsSource): those words are what the read wants, through the depth words path after this.
+  // An older RGBA8 resolve on the same page took such a read instead: SASRT's EDRAM depth restore copy (A393B1E0) drew
+  // that colour as depth, and below 1x (dynamic resolution) its race showed vertical stripes of sky and sea through
+  // the far scenery (console, 1 player, 2026-11-22; gone with this key off).
+  if (!g_resolve_targets_previous.empty() && !(resolved->words && DepthWordsSource(fetch) == resolved)) {
+    auto p = g_resolve_targets_previous.find(fetch.BasePage());
+    if (p != g_resolve_targets_previous.end()) {
+      for (HostTexture *earlier : p->second) {
+        if (earlier && earlier->texture && earlier->guest_va != texture_va && SameData(earlier->desc, desc)) {
+          static uint32_t logged = 0;
+          if (logged++ < 16)
+            RGPU_INFO("[renut] texture {:08X} (format {}) reads the earlier resolve destination {:08X} ({}x{}) of its "
+                      "page, not the latest {:08X} (format {}) (sasrt_resolve_alias_previous)", texture_va,
+                      u32(fetch.Format()), earlier->guest_va, earlier->width, earlier->height, resolved->guest_va,
+                      u32(resolved->guest_format));
+          return earlier;
+        }
+      }
     }
   }
   return nullptr;
@@ -1064,6 +1410,182 @@ void CopyDepthWords(HostTexture &t, HostTexture &source) {
   t.uploaded = true;
 }
 
+// asura-nx (asura_renut_stacked_resolve_alias):
+// Color resolve destination whose tiled 2D slices a stacked 2D array texture
+// aliases at the same physical base page (e.g. UE3 FLUTBlender 16x512 ->
+// 16x16x16).
+HostTexture *StackedResolveSource(const TextureFetch &fetch) {
+  if (fetch.Dimension() != TextureDimension::Tex2D || !fetch.Stacked() ||
+      !fetch.Tiled() || g_resolve_targets.empty())
+    return nullptr;
+  auto it = g_resolve_targets.find(fetch.BasePage());
+  if (it == g_resolve_targets.end() || !it->second)
+    return nullptr;
+  HostTexture *source = it->second;
+  if (!source->texture || source->dimension != TextureDimension::Tex2D ||
+      source->stacked || source->words ||
+      source->guest_format != fetch.Format())
+    return nullptr;
+  u32 width, height, depth;
+  fetch.Size(width, height, depth);
+  const u32 slice_stride = (height + 31u) & ~31u;
+  if (width == 0 || height == 0 || depth < 2 || source->width != width ||
+      source->height < slice_stride * (depth - 1u) + height)
+    return nullptr;
+  return source;
+}
+
+uint32_t Level0Slot(HostTexture &t);
+
+void CopyStackedResolve(HostTexture &t, HostTexture &source) {
+  if (source.color_resolve_seq == 0 ||
+      t.copied_resolve == source.color_resolve_seq)
+    return;
+  FlushResolveMipsLocked(source);
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  if (!cmd || !t.texture || !source.texture)
+    return;
+  const uint32_t slice_stride = (t.height + 31u) & ~31u;
+  const uint32_t copy_w =
+      std::min({t.scale.Size(t.width), t.alloc_width, source.alloc_width});
+  const uint32_t copy_h = std::min(t.scale.Size(t.height), t.alloc_height);
+  const uint32_t layers = StackedLayers(t);
+  if (IsDeko3D() && s.resolve_copy_ps && s.present_vs && t.stacked &&
+      t.host_format == source.host_format && layers > 0 && copy_w > 0 &&
+      copy_h > 0) {
+    auto &pipeline = s.resolve_copy_pipelines[uint32_t(t.host_format)];
+    if (!pipeline) {
+      plume::RenderGraphicsPipelineDesc pdesc;
+      pdesc.pipelineLayout = s.utility_layout.get();
+      pdesc.vertexShader = s.present_vs.get();
+      pdesc.pixelShader = s.resolve_copy_ps.get();
+      pdesc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+      pdesc.cullMode = plume::RenderCullMode::NONE;
+      pdesc.renderTargetCount = 1;
+      pdesc.renderTargetFormat[0] = t.host_format;
+      pdesc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+      pdesc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+      pipeline = s.device->createGraphicsPipeline(pdesc);
+      if (pipeline)
+        pipeline->setName("renut resolve copy");
+    }
+    const uint32_t source_slot = Level0Slot(source);
+    bool ready = pipeline != nullptr && source_slot != kInvalidDescriptor;
+    if (ready && t.stacked_layer_framebuffers.size() < layers) {
+      t.stacked_layer_views.reserve(layers);
+      t.stacked_layer_framebuffers.reserve(layers);
+      for (uint32_t z = uint32_t(t.stacked_layer_framebuffers.size());
+           z < layers; ++z) {
+        plume::RenderTextureViewDesc vdesc =
+            plume::RenderTextureViewDesc::Texture2D(t.host_format);
+        vdesc.mipSlice = 0;
+        vdesc.mipLevels = 1;
+        vdesc.arrayIndex = z;
+        vdesc.arraySize = 1;
+        auto lv = t.texture->createTextureView(vdesc);
+        if (!lv) {
+          ready = false;
+          break;
+        }
+        const plume::RenderTexture *att = t.texture.get();
+        const plume::RenderTextureView *att_view = lv.get();
+        plume::RenderFramebufferDesc fbdesc(&att, 1);
+        fbdesc.colorAttachmentViews = &att_view;
+        auto fb = s.device->createFramebuffer(fbdesc);
+        if (!fb) {
+          Video::RetireLocked(std::move(lv));
+          ready = false;
+          break;
+        }
+        t.stacked_layer_views.push_back(std::move(lv));
+        t.stacked_layer_framebuffers.push_back(std::move(fb));
+      }
+    }
+    if (ready) {
+      static uint32_t kCopyStackedLabel = UINT32_MAX;
+      const bool timed = gpu_profile::Timed();
+      if (timed) {
+        if (kCopyStackedLabel == UINT32_MAX)
+          kCopyStackedLabel = gpu_profile::Label("CopyStackedResolve (3D)");
+        gpu_profile::Mark(s, kCopyStackedLabel);
+      }
+      TransitionTextureLocked(&source, plume::RenderTextureLayout::SHADER_READ);
+      TransitionTextureLocked(&t, plume::RenderTextureLayout::COLOR_WRITE);
+      bool bound = false;
+      for (uint32_t z = 0; z < layers; ++z) {
+        const uint32_t src_z = std::min(z, t.depth - 1u);
+        const uint32_t src_y = source.scale.Size(src_z * slice_stride);
+        if (src_y >= source.alloc_height)
+          break;
+        const uint32_t h = std::min(copy_h, source.alloc_height - src_y);
+        if (h == 0)
+          break;
+        cmd->setFramebuffer(t.stacked_layer_framebuffers[z].get());
+        if (!bound) {
+          cmd->setViewports(plume::RenderViewport(
+              0.0f, 0.0f, float(t.alloc_width), float(t.alloc_height)));
+          cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+          cmd->setPipeline(pipeline.get());
+          cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+          cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+          bound = true;
+        }
+        cmd->setScissors(plume::RenderRect(0, 0, int32_t(copy_w), int32_t(h)));
+        UtilityPush push{};
+        push.scale[0] = 1.0f;
+        push.scale[1] = 1.0f;
+        push.translate[0] = 0.0f;
+        push.translate[1] = float(src_y);
+        push.texture_index = source_slot;
+        push.sampler_index = kPointClampSamplerSlot;
+        cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+        if (timed)
+          gpu_profile::CountDraw(s, kCopyStackedLabel);
+        cmd->drawInstanced(3, 1, 0, 0);
+      }
+      TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+      if (bound)
+        ForgetBoundGraphicsStateLocked();
+      t.copied_resolve = source.color_resolve_seq;
+      t.uploaded = true;
+      static uint32_t logged_3d = 0;
+      if (logged_3d++ < 8)
+        RGPU_INFO("[renut] copied {} slices ({}x{}, stride {}) via 3D draw "
+                  "from 2D resolve {:08X} ({}x{}) into stacked {:08X}",
+                  t.depth, copy_w, copy_h, slice_stride, source.guest_va,
+                  source.width, source.height, t.guest_va);
+      return;
+    }
+  }
+  TransitionTextureLocked(&source, plume::RenderTextureLayout::COPY_SOURCE);
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::COPY_DEST);
+  for (uint32_t z = 0; z < layers; ++z) {
+    const uint32_t src_z = std::min(z, t.depth - 1u);
+    const uint32_t src_y = source.scale.Size(src_z * slice_stride);
+    if (src_y >= source.alloc_height)
+      break;
+    const uint32_t h = std::min(copy_h, source.alloc_height - src_y);
+    if (h == 0 || copy_w == 0)
+      break;
+    const plume::RenderBox box(0, int32_t(src_y), int32_t(copy_w),
+                               int32_t(src_y + h));
+    cmd->copyTextureRegion(
+        plume::RenderTextureCopyLocation::Subresource(t.texture.get(), 0, z),
+        plume::RenderTextureCopyLocation::Subresource(source.texture.get(), 0,
+                                                      0),
+        0, 0, 0, &box);
+  }
+  t.copied_resolve = source.color_resolve_seq;
+  t.uploaded = true;
+  static uint32_t logged = 0;
+  if (logged++ < 8)
+    RGPU_INFO("[renut] copied {} slices ({}x{}, stride {}) from 2D resolve "
+              "{:08X} ({}x{}) into stacked {:08X}",
+              t.depth, copy_w, copy_h, slice_stride, source.guest_va,
+              source.width, source.height, t.guest_va);
+}
+
 // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): colour formats a converting draw writes and
 // reads exactly (render/draw.cpp has the same list). renut-ultimate (port 76): with R10G10B10A2_UNORM, 2_10_10_10's host
 // format since port 75 (renut_format_10bit_exact; R16G16B16A16_UNORM, in blur-nx's list, before it).
@@ -1080,6 +1602,10 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
   case plume::RenderFormat::R32_FLOAT:
   case plume::RenderFormat::R32G32_FLOAT:
     return true;
+  case plume::RenderFormat::R11G11B10_FLOAT: {  // asura-nx (asura_renut_fixed16_bias, draw.cpp)
+    static const bool on = REXCVAR_QUERY(bool, asura_renut_fixed16_bias);
+    return on;
+  }
   default:
     return false;
   }
@@ -1152,6 +1678,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
   static const bool probe_kept = REXCVAR_GET(sasrt_gpu_words_probe_kept);
   bool carry_words = false, carried_wanted = false;
   uint32_t carried_probe = 0;
+  std::unique_ptr<HostTexture> carry_from;  // sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257)
   {  // blur-nx (2026-11-17, audit #5): the reason a destination is made (ResolveRemakeReport)
     uint32_t why = 0;
     if (!slot)
@@ -1181,8 +1708,18 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
       carried_wanted = slot->words_wanted;
       carried_probe = slot->words_probe;
     }
-    Retire(*slot);
-    slot.reset();
+    // sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257): made again for its scale or size alone: its image is
+    // kept until the new one has its content.
+    static const int32_t carry_mode = REXCVAR_GET(sasrt_resolve_remake_carry);
+    if (carry_mode > 0 && (depth || carry_mode >= 2) && slot->render_target && slot->texture &&
+        slot->host_format == format && std::memcmp(slot->desc, desc, sizeof(desc)) == 0 && slot->resolves > 0 &&
+        slot->dimension == TextureDimension::Tex2D && !slot->stacked && slot->mip_levels == 1 &&
+        slot->extra_levels == 0)
+      carry_from = std::move(slot);
+    if (slot) {
+      Retire(*slot);
+      slot.reset();
+    }
   }
   if (!slot) {
     slot = std::make_unique<HostTexture>();
@@ -1193,6 +1730,8 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
       RGPU_ERROR("Resolve destination {:08X}: {}x{} target creation failed", texture_va,
                  slot->width, slot->height);
       Retire(*slot);
+      if (carry_from)  // sasrt-nx (2026-11-21; port 257)
+        Retire(*carry_from);
       return nullptr;
     }
     if (carry_words) {  // renut-ultimate (2026-11-13, sasrt-nx's R2)
@@ -1209,12 +1748,38 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
       TransitionTextureLocked(slot.get(), plume::RenderTextureLayout::COLOR_WRITE);
       cmd->discardTexture(slot->texture.get());
     }
+    // sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257): the old image's content into it, then the old one
+    // retired.
+    if (carry_from) {
+      const bool carried = SasrtCarryResolveContentLocked(carry_from.get(), slot.get());
+      ++(carried ? g_resolve_carried : g_resolve_carry_failed);
+      const uint64_t n = g_resolve_carried + g_resolve_carry_failed;
+      if (n <= 8 || (n & (n - 1)) == 0)
+        RGPU_INFO("[renut] resolve destination {:08X} ({}x{}, {}) made again at {}x{}: its content {} ({} carried, {} "
+                  "not, so far; sasrt_resolve_remake_carry)", texture_va, slot->width, slot->height,
+                  depth ? "depth" : "colour", slot->alloc_width, slot->alloc_height,
+                  carried ? "drawn into the new image" : "NOT carried", g_resolve_carried, g_resolve_carry_failed);
+      if (carried)
+        slot->resolves = carry_from->resolves;  // it holds what they wrote
+      Retire(*carry_from);
+      carry_from.reset();
+    }
   }
   slot->gpu_written = true;
   slot->uploaded = true;
   slot->used_frame = g_frame;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
   if (entry != slot.get()) {
+    static const bool keep_previous = REXCVAR_GET(sasrt_resolve_alias_previous);
+    if (keep_previous && entry) {  // sasrt-nx (2026-11-20, sasrt_resolve_alias_previous; port 257)
+      auto &p = g_resolve_targets_previous[fetch.BasePage()];
+      if (p[0] != entry) {
+        p[1] = p[0] == slot.get() ? p[1] : p[0];
+        p[0] = entry;
+      }
+      if (p[1] == slot.get() || p[1] == p[0])
+        p[1] = nullptr;
+    }
     entry = slot.get();
     ++g_texture_epoch;  // banjo-nx (2026-10-19, render-thread proposal 3): ResolvedAlias's answer changes
     BumpTexturePage(fetch.BasePage());  // banjo-nx (2026-10-27)
@@ -1378,7 +1943,7 @@ void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
     const bool watched = g_frame - t.unlock_frame < kUnlockWatchFrames;
     if (t.unlocked) {
       upload(CheckedHash(fetch, t, false));
-    } else if (watched || verify_due) {
+    } else if (watched || verify_due || LockTexturesAlwaysChecked()) {  // port 397: LockTexturesAlwaysChecked
       const uint64_t hash = CheckedHash(fetch, t, false);
       if (hash != t.content_hash) {
         upload(hash);
@@ -1723,7 +2288,40 @@ std::string ResolveRemakeReport() {
                      pool.empty() ? "" : "; ", pool);
 }
 
-void NoteTextureUnlocked(u32 resource_va) {
+void NoteTextureLockRange(u32 resource, u32 guest_address, u32 size) {
+  if (!size || !LockWholeHash())
+    return;
+  // The physical address of any of its views; the 0xE0000000 view is a page ahead (the store cards' 0xE0000 + page - 1).
+  const uint32_t first = guest_address >= 0xE0000000u ? guest_address - 0xE0000000u + 0x1000u : guest_address & 0x1FFFFFFFu;
+  const uint64_t serial = g_lock_serial.fetch_add(1, std::memory_order_acq_rel) + 1;
+  LockRange &r = g_lock_ranges[serial & 63];
+  r.serial.store(0, std::memory_order_relaxed);
+  r.first.store(first, std::memory_order_relaxed);
+  r.end.store(first + size, std::memory_order_relaxed);
+  r.resource.store(resource, std::memory_order_relaxed);
+  r.serial.store(serial, std::memory_order_release);
+}
+
+void NoteTextureUnlockRange(u32 resource) {
+  if (!LockWholeHash())
+    return;
+  uint64_t best = 0;
+  uint32_t first = 0, end = 0;
+  for (const LockRange &r : g_lock_ranges) {
+    const uint64_t serial = r.serial.load(std::memory_order_acquire);
+    if (serial > best && r.resource.load(std::memory_order_relaxed) == resource) {
+      best = serial;
+      first = r.first.load(std::memory_order_relaxed);
+      end = r.end.load(std::memory_order_relaxed);
+    }
+  }
+  if (best && end > first)
+    NoteTextureLockRange(resource, first, end - first);
+}
+
+void NoteTextureUnlocked(u32 resource_va, bool lock_range) {
+  if (lock_range)  // port 459: only a texture's or surface's lock has a range (LockResource)
+    NoteTextureUnlockRange(resource_va);  // port 407
   std::lock_guard lock(g_unlocked_mutex);
   g_unlocked.push_back(resource_va);
 }
@@ -1827,14 +2425,70 @@ void NoteDepthDrawWriteLocked() {
     g_depth_draw_since_vertex_barrier = true;
 }
 
-void VertexTextureBarrierLocked() {
+// theft4-nx (U43, doc 22 section 29): the barrier above drains the whole GPU and drops the texture cache at the first
+// vertex-texture draw after ANY layout move into or out of a write layout (every render-target switch and resolve of
+// the frame), whatever the vertex shader samples: U42's main 1280x720 pass did not get cheaper at 540 lines (22.7 ->
+// 23.4 ms), the mark of per-draw GPU stalls. With this key the barrier is made only when an image the vertex shader
+// samples (its fetch constants' bindless slots -> the slot's image) moved into or out of a write layout since the last
+// one (the image's t4WriteSerial against the serial of that barrier). Writes made while an image stays in a write
+// layout are covered by its move out of it, which comes before any sample; the depth draws of
+// t4_vs_tex_barrier_depth_draws (no layout move) keep the global rule. Live, so one launch compares (U43base: false).
+REXCVAR_DEFINE_BOOL(t4_vs_barrier_precise, true, "Theft4/U43",
+                    "With banjo_deko3d_vertex_texture_barrier: the vertex-texture barrier only when an image the "
+                    "vertex shader samples was written (moved into or out of a write layout) since the last one. "
+                    "false: at the first vertex-texture draw after any write, as before");
+namespace {
+uint64_t g_image_write_serial = 0;      // NoteImageLayoutLocked's last serial
+uint64_t g_vertex_barrier_serial = 0;   // g_image_write_serial at the last vertex-texture barrier
+uint64_t g_vs_barriers_made = 0, g_vs_barriers_skipped = 0;
+plume::RenderTexture *g_t4_slot_image[kTextureDescriptorCount] = {};
+
+bool VsReadsWrittenImage(u32 vs_mask, const u32 (*indices)[32]) {
+  if (vs_mask >> 31)  // the shader's fetches are not known one by one: as before
+    return true;
+  for (u32 bits = vs_mask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    for (u32 dd = 0; dd < 3; ++dd) {
+      const u32 slot = indices[dd][r] & 0x1FFFu;
+      if (slot >= kTextureDescriptorCount)
+        return true;  // not a slot this table knows: as before
+      const plume::RenderTexture *image = g_t4_slot_image[slot];
+      if (image && image->t4WriteSerial > g_vertex_barrier_serial)
+        return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+void NoteImageLayoutLocked(plume::RenderTexture *image, plume::RenderTextureLayout from,
+                           plume::RenderTextureLayout to) {
+  if (image && (WriteLayout(from) || WriteLayout(to)))
+    image->t4WriteSerial = ++g_image_write_serial;
+}
+
+void NoteSlotImageLocked(uint32_t slot, plume::RenderTexture *image) {
+  if (slot < kTextureDescriptorCount)
+    g_t4_slot_image[slot] = image;
+}
+
+void VertexTextureBarrierLocked(u32 vs_mask, const u32 (*indices)[32]) {
   static const bool on = REXCVAR_GET(banjo_deko3d_vertex_texture_barrier);
   const bool by_draws = g_depth_draw_since_vertex_barrier && g_gpu_writes_since_vertex_barrier == 0;
   if (!on || !IsDeko3D() || (g_gpu_writes_since_vertex_barrier == 0 && !g_depth_draw_since_vertex_barrier))
     return;
+  if (!g_depth_draw_since_vertex_barrier && REXCVAR_GET(t4_vs_barrier_precise) &&
+      !VsReadsWrittenImage(vs_mask, indices)) {
+    ++g_vs_barriers_skipped;  // the writes stay counted for the next vertex-texture draw
+    return;
+  }
   plume::RenderCommandList *cmd = Video::CommandListLocked();
   if (!cmd)
     return;
+  g_vertex_barrier_serial = g_image_write_serial;
+  if ((++g_vs_barriers_made & 0x3FFFu) == 1)
+    RGPU_INFO("[renut] U43 vertex-texture barriers: {} made, {} left out (t4_vs_barrier_precise)", g_vs_barriers_made,
+              g_vs_barriers_skipped);
   g_depth_draw_since_vertex_barrier = false;
   if (by_draws) {
     const uint64_t n = ++g_depth_draw_vertex_barriers;
@@ -1853,6 +2507,7 @@ void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout la
   if (!texture || !texture->texture || texture->layout == layout)
     return;
   ++g_layout_epoch;  // banjo-nx (2026-10-26)
+  NoteImageLayoutLocked(texture->texture.get(), texture->layout, layout);  // theft4-nx (U43)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(texture->layout) &&
       ReadOnlyLayout(layout)) {
@@ -1998,7 +2653,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   // its header only in fields that leave the data alone (the mip range, say)
   // keeps what the resolve wrote.
   if (slot && std::memcmp(slot->desc, desc, sizeof(desc)) != 0 &&
-      !(slot->gpu_written && SameData(slot->desc, desc)) && !SignsOnly(slot->desc, desc)) {  // sasrt-nx: SignsOnly
+      !(slot->gpu_written && SameDataOrTwin(slot->desc, desc)) && !SignsOnly(slot->desc, desc)) {  // sasrt-nx: SignsOnly
     // banjo-nx (2026-10-18, the one-frame colour flashes): a texture only the GPU has the content of, thrown away for a
     // fetch constant that reads the memory otherwise; the new one is filled from guest memory, which the resolve never
     // wrote (zero: green through the game's colour encoding on deko3d; stale on Vulkan).
@@ -2027,7 +2682,17 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     if (fx)
       fx->depth_source = true;  // banjo-nx (2026-10-19, render-thread proposal 3)
   }
-  const RenderScale scale = depth_source ? depth_source->scale : RenderScale{};
+  // asura-nx (asura_renut_stacked_resolve_alias): a stacked 2D array over a colour resolve destination's tiled 2D
+  // slices (UE3's colour-grading LUT: a 16x512 resolve sampled as 16x16x16) is copied from the resolve, layer by
+  // layer. None with the key off: everything below as before.
+  HostTexture *stacked_source = AsuraStackedResolveAliasOn() && !depth_source && !(slot && slot->gpu_written)
+                                    ? StackedResolveSource(fetch)
+                                    : nullptr;
+  if (stacked_source)
+    stacked_source->has_stacked_alias = true;
+  const RenderScale scale = depth_source     ? depth_source->scale
+                            : stacked_source ? stacked_source->scale
+                                             : RenderScale{};
   if (slot && !slot->gpu_written && slot->scale != scale) {
     Retire(*slot);
     slot.reset();
@@ -2049,11 +2714,18 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     Retire(*slot);
     slot.reset();
   }
+  if (stacked_source && slot && !slot->gpu_written &&  // asura-nx
+      (slot->host_format != stacked_source->host_format ||
+       slot->view_swap_red_blue != stacked_source->view_swap_red_blue || slot->mip_levels != 1 ||
+       slot->alloc_width != scale.Size(slot->width) || slot->alloc_height != scale.Size(slot->height))) {
+    Retire(*slot);
+    slot.reset();
+  }
   if (!slot) {
     // banjo-nx (2026-10-18, the colour flashes): memory a resolve wrote, sampled as other data than the resolve's
     // (ResolvedAlias said no) and not as its depth words: this texture is made from guest memory, which only has what
     // the CPU wrote there.
-    if (!depth_source) {
+    if (!depth_source && !stacked_source) {
       auto it = g_resolve_targets.find(fetch.BasePage());
       if (it != g_resolve_targets.end() && it->second && it->second->texture) {
         static uint32_t logged = 0;
@@ -2068,7 +2740,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     slot = std::make_unique<HostTexture>();
     slot->guest_va = texture_va;
     std::memcpy(slot->desc, desc, sizeof(desc));
-    if (!Create(*slot, fetch, false, plume::RenderFormat::UNKNOWN, false, scale)) {
+    if (!Create(*slot, fetch, false, stacked_source ? stacked_source->host_format : plume::RenderFormat::UNKNOWN,
+                stacked_source ? stacked_source->view_swap_red_blue : false, scale)) {
       static uint32_t logged = 0;
       if (logged++ < 16) {
         RGPU_WARN("Texture {:08X}: format {} {}x{}x{} not supported", texture_va,
@@ -2119,6 +2792,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                 depth_source->guest_va);
     }
     CopyDepthWords(t, *depth_source);
+  } else if (stacked_source && !t.gpu_written) {
+    CopyStackedResolve(t, *stacked_source);  // asura-nx
   } else if (!t.gpu_written && t.checked_frame != g_frame) {
     t.checked_frame = g_frame;
     if (!fetch.Tiled()) {
@@ -2179,16 +2854,22 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   if (fx) {
     fx->transition[0] = &t;
     fx->float_sampled = t.words != nullptr;
-    fx->slot_texture = !depth_source;  // banjo-nx (2026-10-27): RefreshBindingLocked's
+    fx->slot_texture = !depth_source && !stacked_source;  // banjo-nx (2026-10-27): RefreshBindingLocked's
   }
   binding.dimension = t.dimension;
-  binding.slot = SlotForSwizzle(t, swizzle);
+  const bool want_srgb = !(t.handed_from || t.held_current) &&
+                         (WantHardwareSrgb(fetch, t.host_format) ||  // asura-nx
+                          DmcWantHardwareSrgbRgba8(fetch, t, depth_source != nullptr, stacked_source != nullptr));
+  binding.slot = SlotForSwizzle(t, swizzle, want_srgb);
+  binding.hw_srgb = want_srgb && binding.slot != t.slot;
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): its content where it is.
   if (t.handed_from || t.held_current) {
     const uint32_t handed = DepthHandOverSlotLocked(
         t, SwizzleMapping(swizzle, t.view_swap_red_blue, t.host_format), fx);
-    if (handed != UINT32_MAX)
+    if (handed != UINT32_MAX) {
       binding.slot = handed;
+      binding.hw_srgb = false;
+    }
   }
   binding.stacked = t.stacked;
   binding.scale = t.scale;
@@ -2353,6 +3034,64 @@ HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
   ++g_depth_epoch;  // banjo-nx (2026-10-19): the words of this destination may change with this resolve
   ++t->resolves;
   return t;
+}
+
+// ssasr-nx (2026-11-25): a 2D depth resolve target (the float image and its words, with their framebuffer) the size of
+// 'like' (a stacked depth destination), for a resolve into one of its slices other than 0: the resolve is drawn here and
+// its float image copied into the slice (render/draw.cpp). Sonic & SEGA All-Stars Racing resolves its three shadow
+// cascades into slices 0-2 of one stacked 1024x1024 texture every frame; slices 1 and 2 were never written. Kept per
+// size and scale.
+HostTexture *GetDepthSliceScratchLocked(const HostTexture &like) {
+  static std::unordered_map<uint64_t, std::unique_ptr<HostTexture>> scratch;
+  const uint64_t key = (uint64_t(like.alloc_width) << 40) ^ (uint64_t(like.alloc_height) << 16) ^
+                       uint64_t(like.host_format);
+  auto &slot = scratch[key];
+  if (slot && slot->texture && slot->words && slot->depth_framebuffer)
+    return slot.get();
+  plume::RenderDevice *device = Video::Device();
+  auto t = std::make_unique<HostTexture>();
+  t->width = like.width;
+  t->height = like.height;
+  t->scale = like.scale;
+  t->alloc_width = like.alloc_width;
+  t->alloc_height = like.alloc_height;
+  t->host_format = like.host_format;
+  t->render_target = true;
+  plume::RenderTextureDesc desc =
+      plume::RenderTextureDesc::Texture2D(like.alloc_width, like.alloc_height, 1, like.host_format);
+  desc.flags |= plume::RenderTextureFlag::RENDER_TARGET;
+  t->texture = device->createTexture(desc);
+  if (!TextureCreated(t->texture.get()))
+    return nullptr;
+  t->texture->setName("ssasr depth slice scratch");
+  auto words = std::make_unique<HostTexture>();
+  words->width = t->width;
+  words->height = t->height;
+  words->scale = t->scale;
+  words->alloc_width = t->alloc_width;
+  words->alloc_height = t->alloc_height;
+  words->host_format = kDepthResolveWordsFormat;
+  plume::RenderTextureDesc wdesc =
+      plume::RenderTextureDesc::Texture2D(t->alloc_width, t->alloc_height, 1, kDepthResolveWordsFormat);
+  wdesc.flags |= plume::RenderTextureFlag::RENDER_TARGET;
+  words->texture = device->createTexture(wdesc);
+  if (!TextureCreated(words->texture.get())) {
+    Video::RetireLocked(std::move(t->texture));
+    return nullptr;
+  }
+  words->texture->setName("ssasr depth slice scratch words");
+  const plume::RenderTexture *targets[] = {t->texture.get(), words->texture.get()};
+  t->depth_framebuffer = device->createFramebuffer(plume::RenderFramebufferDesc(targets, 2));
+  if (!t->depth_framebuffer) {
+    Video::RetireLocked(std::move(words->texture));
+    Video::RetireLocked(std::move(t->texture));
+    return nullptr;
+  }
+  t->words = std::move(words);
+  slot = std::move(t);
+  RGPU_INFO("[renut] depth resolve slice scratch made: {}x{} (format {}; ssasr-nx, the stacked shadow cascades)",
+            slot->alloc_width, slot->alloc_height, u32(slot->host_format));
+  return slot.get();
 }
 
 namespace {
@@ -2812,5 +3551,43 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
 }
 
 } // namespace
+
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the texture that owns a bindless slot, and what the slot shows of it (draw.cpp's
+// capture names every sampled slot by its owner). A walk over every texture: a capture frame only.
+HostTexture *S4TextureBySlotLocked(uint32_t slot, const char **what) {
+  for (auto &[va, t] : g_textures) {
+    if (!t)
+      continue;
+    if (t->slot == slot) {
+      *what = "texture";
+      return t.get();
+    }
+    if (t->level0_slot == slot) {
+      *what = "texture level 0 view";
+      return t.get();
+    }
+    for (const auto &v : t->swizzle_views)
+      if (v.slot == slot) {
+        *what = "texture swizzle view";
+        return t.get();
+      }
+    for (const auto &v : t->words_views)
+      if (v.slot == slot) {
+        *what = "depth words view";
+        return t.get();
+      }
+    if (t->words && t->words->slot == slot) {
+      *what = "depth words";
+      return t.get();
+    }
+  }
+  return nullptr;
+}
+
+// The resolve destination a texture header's memory is (by its base page), for the capture's after-resolve image.
+HostTexture *S4ResolveTargetByPageLocked(uint32_t base_page) {
+  auto it = g_resolve_targets.find(base_page);
+  return it != g_resolve_targets.end() ? it->second : nullptr;
+}
 
 } // namespace renut::gpu

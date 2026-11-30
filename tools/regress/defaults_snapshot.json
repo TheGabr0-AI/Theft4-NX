@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of b05f2b3",
+ "tree": "WORKTREE of 75dd1b2",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -9,6 +9,106 @@
   "anisotropic_override": {
    "type": "int",
    "value": "3",
+   "source": "cpp"
+  },
+  "asura_deko3d_vtx_slot_bound": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_deko3d_vtx_state_dedupe": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_guest_main_priority_30": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_guest_workers_round_robin": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_input_menu_combo_whole_hidden": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "asura_renut_clear_aliases_32bpp": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_clear_binds_cleared_only": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_fixed16_bias": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_generic_keeps_clamps": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_hw_srgb": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_null_texel_opaque": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_scale_without_composite_list": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_set_texture_null_clears_fetch": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_spec_written_targets": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "asura_renut_stacked_resolve_alias": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_renut_view_sync_32bpp": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_shadow_dirty_rect": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_switch_keep_system_core_threads": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_switch_ui_thread_off_core0": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "asura_vd_interrupt_fallback": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "async_shader_compilation": {
@@ -317,6 +417,11 @@
    "source": "cpp"
   },
   "banjo_deko3d_barrier_merge": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_deko3d_cache_index": {
    "type": "bool",
    "value": "true",
    "source": "cpp"
@@ -776,6 +881,11 @@
    "value": "true",
    "source": "toml"
   },
+  "banjo_display_sync_no_late_snap": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "banjo_fence_waits_exports": {
    "type": "bool",
    "value": "false",
@@ -1104,6 +1214,16 @@
   "banjo_hot_guard_prefix": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "banjo_hot_guard_prefix_repeat": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_hot_merged_loads_verify": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "banjo_hot_poison_dead": {
@@ -1581,6 +1701,11 @@
    "value": "false",
    "source": "cpp"
   },
+  "banjo_renut_diag_rtt_static": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "banjo_renut_diag_shadow_census": {
    "type": "bool",
    "value": "false",
@@ -1601,6 +1726,11 @@
    "value": "\"\"",
    "source": "cpp"
   },
+  "banjo_renut_diag_skip_shaders": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
   "banjo_renut_diag_smaa_compare_s": {
    "type": "int",
    "value": "0",
@@ -1612,6 +1742,11 @@
    "source": "cpp"
   },
   "banjo_renut_diag_terrain": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_renut_diag_tile_twins": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -1648,7 +1783,7 @@
   },
   "banjo_renut_dynamic_docked_low": {
    "type": "int",
-   "value": "720",
+   "value": "972",
    "source": "cpp"
   },
   "banjo_renut_dynamic_gpu_ms": {
@@ -1667,6 +1802,16 @@
    "source": "cpp"
   },
   "banjo_renut_dynamic_resolution": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "banjo_renut_dynamic_resolution_docked": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_renut_dynamic_resolution_handheld": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -2271,7 +2416,22 @@
    "value": "192",
    "source": "cpp"
   },
+  "banjo_renut_tile_screen_viewports": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_renut_tile_twin_merge": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "banjo_renut_touch_compare": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "banjo_renut_ui_scale_handover": {
    "type": "bool",
    "value": "true",
    "source": "cpp"
@@ -2666,6 +2826,21 @@
    "value": "0",
    "source": "cpp"
   },
+  "blur_content_atomic_rewrite": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "blur_content_backup_per_profile": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "blur_content_backup_saves_only": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "blur_guest_cas_relaxed": {
    "type": "bool",
    "value": "true",
@@ -2679,6 +2854,26 @@
   "blur_microbench": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "blur_nv_fail_inject": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "blur_nv_stress_image": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "blur_nv_stress_live": {
+   "type": "int",
+   "value": "1",
+   "source": "cpp"
+  },
+  "blur_nv_stress_s": {
+   "type": "int",
+   "value": "0",
    "source": "cpp"
   },
   "blur_renut_bindings_lockfree": {
@@ -2866,6 +3061,11 @@
    "value": "32",
    "source": "cpp"
   },
+  "blur_xma_cache_governor": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "cache_root": {
    "type": "string",
    "value": "\"\"",
@@ -3001,6 +3201,121 @@
    "value": "true",
    "source": "cpp"
   },
+  "deadpool_capture_binding_reset": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_clip_plane_skip": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_content_robust_io": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_delta_copies": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_dlc_enabled": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_dlc_license_nonzero": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_drop_unused_depth": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_edram_inherit_view_sync": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_fps_overlay_skip_empty": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_frame_diag_at_s": {
+   "type": "float",
+   "value": "0.0",
+   "source": "cpp"
+  },
+  "deadpool_host_path_device_no_throw": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_listfiles_stat_type": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_ntopenfile_share_access": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_overlapped_result_last": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_publish_all_direct": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_push_constants_gpu_valid": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_rs_id_4way": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_rs_key_words": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_switch_profiler_counters": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_up_min_vertex": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "deadpool_whole_sparse_streams": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_wildcard_star_dot_star": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "deadpool_xfile_read_position": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "debug_main_menu": {
    "type": "string",
    "value": "\"main\"",
@@ -3094,6 +3409,101 @@
   "dlc_hidden": {
    "type": "string",
    "value": "\"\"",
+   "source": "cpp"
+  },
+  "dmc_crt_cards_after_write": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_deko3d_blend_words_needed": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_deko3d_srgb_register_kept": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_deko3d_uam_prmt_latency": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_deko3d_uam_rescue_40": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_deko3d_uam_shared_barrier": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_deko3d_uam_uniform_phi": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_dlc_katamari_packs_title_gate": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_end_vertices_flush": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_gpu_depth_resolve_float_only_fb": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_record_index_pending_count": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_renut_color_handover_readonly": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_renut_handover_fullscreen_take": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_renut_hw_srgb_rgba8": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_renut_stencil_keep_readonly": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_renut_target_wide_alpha": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_renut_view_sync_write_seq": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "dmc_static_modules": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "dmc_update_patch_module_path": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "draw_resolution_scale_x": {
@@ -3234,6 +3644,16 @@
   "game_data_root": {
    "type": "string",
    "value": "\"\"",
+   "source": "cpp"
+  },
+  "gamer_picture_file": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "gamer_picture_user": {
+   "type": "int",
+   "value": "-1",
    "source": "cpp"
   },
   "gamma_render_target_as_unorm16": {
@@ -3421,6 +3841,11 @@
    "value": "false",
    "source": "cpp"
   },
+  "guest_thread_entry_cores": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
   "guide_button": {
    "type": "bool",
    "value": "false",
@@ -3474,6 +3899,26 @@
   "ignore_thread_priorities": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "ilomilo_physical_census": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ilomilo_renut_clip_disable": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ilomilo_renut_gs_no_clip": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ilomilo_renut_rect_depth_clamp": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "infinite_fuel_and_ammo": {
@@ -3886,6 +4331,11 @@
    "value": "1000",
    "source": "cpp"
   },
+  "input_switch_player_numbers": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "input_switch_rumble_thread": {
    "type": "bool",
    "value": "true",
@@ -3899,6 +4349,21 @@
   "katamari_diag_game_state": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "katamari_diag_tiles": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "katamari_diag_viewport_log_count": {
+   "type": "int",
+   "value": "400",
+   "source": "cpp"
+  },
+  "katamari_diag_viewport_log_s": {
+   "type": "int",
+   "value": "0",
    "source": "cpp"
   },
   "katamari_dlc_unlock_packs": {
@@ -4001,12 +4466,52 @@
    "value": "true",
    "source": "cpp"
   },
+  "katamari_movie_decode_priority": {
+   "type": "int",
+   "value": "44",
+   "source": "cpp"
+  },
+  "katamari_movie_max_clock": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "katamari_movie_nvdec": {
+   "type": "int",
+   "value": "1",
+   "source": "cpp"
+  },
+  "katamari_movie_verify": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "katamari_movie_verify_dump": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "katamari_movie_vic_copy": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "katamari_wmv_ffmpeg": {
+   "type": "int",
+   "value": "1",
+   "source": "cpp"
+  },
   "keflings_renut_missing_input_w1": {
    "type": "bool",
    "value": "true",
    "source": "cpp"
   },
   "kernel_cert_monitor": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "kernel_critsec_direct_futex": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -4041,6 +4546,16 @@
    "value": "true",
    "source": "cpp"
   },
+  "kernel_handle_lookup_striped": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "kernel_main_thread_cpu0": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "kernel_overlapped_reset_event": {
    "type": "bool",
    "value": "true",
@@ -4054,6 +4569,11 @@
   "kernel_scatter_read_offset_zero": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "kernel_sigwait_alertable_r6": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "kernel_timestamp_interval_ms": {
@@ -4272,6 +4792,11 @@
    "source": "cpp"
   },
   "log_verbose": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "lz4b_load_log": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -6041,6 +6566,16 @@
    "value": "true",
    "source": "cpp"
   },
+  "opus_pcm_dump": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "opus_pcm_log": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "pacman_renut_double_buffer": {
    "type": "bool",
    "value": "false",
@@ -6059,6 +6594,26 @@
   "perf_log_csv": {
    "type": "string",
    "value": "\"\"",
+   "source": "cpp"
+  },
+  "pokersmash_av_host_stack_scan": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "pokersmash_profile_binary_limit": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "pokersmash_profile_save_no_throw": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "pokersmash_profile_settings_lock": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "pre_mask_resolve_l2_block": {
@@ -6246,6 +6801,31 @@
    "value": "\"Auto\"",
    "source": "cpp"
   },
+  "renut_color_info_epoch": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_color_info_epoch_bits": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_deko3d_image_pool_mb": {
+   "type": "int",
+   "value": "64",
+   "source": "cpp"
+  },
+  "renut_delta_layout_guard": {
+   "type": "int",
+   "value": "256",
+   "source": "cpp"
+  },
+  "renut_delta_layout_guard_looks": {
+   "type": "int",
+   "value": "1024",
+   "source": "cpp"
+  },
   "renut_depth_float_no_stencil": {
    "type": "bool",
    "value": "false",
@@ -6256,15 +6836,45 @@
    "value": "true",
    "source": "cpp"
   },
+  "renut_diag_ps_constants": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
   "renut_dlc_folder": {
    "type": "string",
    "value": "\"dlc\"",
+   "source": "cpp"
+  },
+  "renut_draw_counts_by_level": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_export_changed_words": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_fetch_lead_bytes": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "renut_fetch_owner_same_data": {
    "type": "bool",
    "value": "true",
    "source": "cpp"
+  },
+  "renut_fetch_spec_hi_fallback": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_fetch_spec_slots": {
+   "type": "int",
+   "value": "4",
+   "source": "toml"
   },
   "renut_float32_point_filter": {
    "type": "bool",
@@ -6306,9 +6916,39 @@
    "value": "false",
    "source": "cpp"
   },
+  "renut_lock_check_kept": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_lock_textures_always_checked": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_lock_whole_hash": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "renut_memory_report": {
    "type": "float",
    "value": "30.0",
+   "source": "cpp"
+  },
+  "renut_name_host_threads": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_occlusion_real": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "renut_oob_memo": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "renut_pipeline_list": {
@@ -6316,15 +6956,45 @@
    "value": "\"pipeline_list.bin\"",
    "source": "cpp"
   },
+  "renut_pipeline_list_read_whole": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "renut_post_process_precision": {
    "type": "string",
    "value": "\"High\"",
    "source": "cpp"
   },
+  "renut_record_heap_mb": {
+   "type": "int",
+   "value": "1",
+   "source": "toml"
+  },
   "renut_resolution": {
    "type": "string",
    "value": "\"720p\"",
    "source": "cpp"
+  },
+  "renut_restore_guest_tiles": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_restore_stencil": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "renut_restore_zcull_drop": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_ring_sink_mb": {
+   "type": "int",
+   "value": "1",
+   "source": "toml"
   },
   "renut_shader_capture_dir": {
    "type": "string",
@@ -6336,6 +7006,26 @@
    "value": "\"Resolution\"",
    "source": "cpp"
   },
+  "renut_stage_core3_fallback": {
+   "type": "bool",
+   "value": "true",
+   "source": "toml"
+  },
+  "renut_two_component_swizzle": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_ui_target_keep": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "renut_vertices_scratch_mb": {
+   "type": "int",
+   "value": "1",
+   "source": "toml"
+  },
   "renut_vsync": {
    "type": "bool",
    "value": "false",
@@ -6344,6 +7034,11 @@
   "renut_vulkan_debug_layers": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "renut_vulkan_upload_rows": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "replace_textures": {
@@ -6436,6 +7131,56 @@
    "value": "true",
    "source": "cpp"
   },
+  "s4ep2_bad_call_registers": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "s4ep2_capture_auto_s": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "s4ep2_capture_combo": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "s4ep2_deko3d_log_every_compile": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "s4ep2_frame_capture": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "s4ep2_merge_shader_inputs": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "s4ep2_prepare_shaders_list": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "s4ep2_resolve_clamp_7e3": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "s4ep2_view_sync_32float": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "sasrt_compile_threads_core": {
+   "type": "int",
+   "value": "2",
+   "source": "cpp"
+  },
   "sasrt_dedicated_targets": {
    "type": "bool",
    "value": "true",
@@ -6464,6 +7209,11 @@
   "sasrt_dynamic_cpu_aware": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_dynamic_docked_start_top": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "sasrt_dynamic_lines_docked": {
@@ -6758,7 +7508,7 @@
   },
   "sasrt_gpu_seed_cpu_direct": {
    "type": "bool",
-   "value": "true",
+   "value": "false",
    "source": "cpp"
   },
   "sasrt_gpu_seed_no_lead_wait": {
@@ -6841,6 +7591,21 @@
    "value": "true",
    "source": "cpp"
   },
+  "sasrt_memory_cpu_critical_mb": {
+   "type": "int",
+   "value": "96",
+   "source": "cpp"
+  },
+  "sasrt_memory_cpu_governor": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_memory_cpu_low_mb": {
+   "type": "int",
+   "value": "160",
+   "source": "cpp"
+  },
   "sasrt_memory_critical_mb": {
    "type": "int",
    "value": "128",
@@ -6864,6 +7629,11 @@
   "sasrt_region_best_fit": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_region_cpu_reserve_mb": {
+   "type": "int",
+   "value": "160",
    "source": "cpp"
   },
   "sasrt_renut_constant_f4_pending": {
@@ -6944,6 +7714,16 @@
   "sasrt_renut_texture_signs": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "sasrt_resolve_alias_previous": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "sasrt_resolve_remake_carry": {
+   "type": "int",
+   "value": "1",
    "source": "cpp"
   },
   "sasrt_retire_current_idle_frames": {
@@ -7096,12 +7876,137 @@
    "value": "true",
    "source": "cpp"
   },
+  "ssasr_brightness": {
+   "type": "int",
+   "value": "0",
+   "source": "cpp"
+  },
+  "ssasr_capture_pool_mb": {
+   "type": "int",
+   "value": "64",
+   "source": "cpp"
+  },
   "ssasr_code_blocks_data": {
    "type": "bool",
    "value": "true",
    "source": "cpp"
   },
+  "ssasr_depth_slice_direct": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_diag_pingpong_cover": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_diag_watch_cs": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "ssasr_diag_watch_hooks": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "ssasr_draw_runs": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_gpu_round_urgent": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_handover_pingpong": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_oob_triangles": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_renut_depth_slices": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_renut_host50": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_renut_host50_census": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_renut_host50_mark_check": {
+   "type": "int",
+   "value": "256",
+   "source": "cpp"
+  },
+  "ssasr_renut_host50_off": {
+   "type": "string",
+   "value": "\"45,320,323,360,361\"",
+   "source": "cpp"
+  },
+  "ssasr_renut_host50_verify": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "ssasr_resolve_cleared_as_clear": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_resolve_readback_small": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_setter_log": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_submit_worker": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_submit_worker_core": {
+   "type": "int",
+   "value": "2",
+   "source": "cpp"
+  },
+  "ssasr_tags_narrow": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
+  "ssasr_tags_narrow_map": {
+   "type": "string",
+   "value": "\"\"",
+   "source": "cpp"
+  },
+  "ssasr_thread_start_names": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "ssasr_thread_tables_reparse": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "stfs_read_verify": {
    "type": "bool",
    "value": "false",
    "source": "cpp"
@@ -7116,6 +8021,11 @@
    "value": "\"none\"",
    "source": "cpp"
   },
+  "switch_apm_on_thread": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "switch_guest_stack_mb": {
    "type": "int",
    "value": "8",
@@ -7126,9 +8036,19 @@
    "value": "true",
    "source": "cpp"
   },
+  "switch_nv_map_retry_ms": {
+   "type": "int",
+   "value": "10000",
+   "source": "cpp"
+  },
   "switch_perf_count_calls": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "switch_profile_addresses": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "switch_profile_stacks": {
@@ -7164,6 +8084,11 @@
   "switch_thread_stack_pool": {
    "type": "int",
    "value": "4",
+   "source": "cpp"
+  },
+  "switch_xex_hw_crypto": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "switch_yield_backoff": {
@@ -7204,6 +8129,11 @@
   "sync_shader_compile": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "system_core_duty_cap_pct": {
+   "type": "int",
+   "value": "0",
    "source": "cpp"
   },
   "t4_bench_auto_after_s": {
@@ -7451,6 +8381,11 @@
    "value": "false",
    "source": "cpp"
   },
+  "t4_vs_barrier_precise": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "t4_vs_tex_barrier_depth_draws": {
    "type": "bool",
    "value": "false",
@@ -7506,6 +8441,11 @@
    "value": "true",
    "source": "cpp"
   },
+  "thread_event_pulse_exact": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "thread_event_spin": {
    "type": "int",
    "value": "0",
@@ -7514,6 +8454,11 @@
   "thread_multiwait_safety_ms": {
    "type": "int",
    "value": "20",
+   "source": "cpp"
+  },
+  "thread_mutant_acquire_fast": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "thread_mutant_release_lockfree": {
@@ -7836,9 +8781,19 @@
    "value": "true",
    "source": "cpp"
   },
+  "xam_guest_profiles": {
+   "type": "bool",
+   "value": "false",
+   "source": "cpp"
+  },
   "xam_guest_signin": {
    "type": "bool",
    "value": "true",
+   "source": "cpp"
+  },
+  "xam_guest_signin_on_connect": {
+   "type": "bool",
+   "value": "false",
    "source": "cpp"
   },
   "xam_input_clear_disconnected": {
@@ -7847,6 +8802,16 @@
    "source": "cpp"
   },
   "xam_keyboard_cancel_result": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "xam_message_box_pad": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
+  "xam_own_gamer_picture": {
    "type": "bool",
    "value": "true",
    "source": "cpp"

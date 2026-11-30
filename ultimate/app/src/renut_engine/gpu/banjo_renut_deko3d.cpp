@@ -2,11 +2,15 @@
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
 
 #include <algorithm>
+#include <chrono>  // S4ep2-XBLA-nx: PrepareListedVariants
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>  // S4ep2-XBLA-nx: PrepareListedVariants
 #include <cstring>
 #include <condition_variable>
+#include <fstream>  // S4ep2-XBLA-nx: PrepareListedVariants
 #include <mutex>
+#include <thread>  // S4ep2-XBLA-nx: PrepareListedVariants
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -18,18 +22,46 @@
 #include <rex/logging.h>
 #include <zstd.h>
 
+#include "renut_engine/gpu/backend/gpu_profile.h"
+#include "renut_engine/gpu/backend/video.h"  // S4ep2-XBLA-nx: PrepareListedVariants (Video::Device)
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/ultimate.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08)
 #include "renut_engine/gpu/guest/command_buffers.h"  // banjo-nx (2026-10-28): ReleaseSpareBuffersNow
 #include "renut_engine/gpu/shaders/shader_cache.h"  // banjo-nx (2026-10-22): the installed package's shader table
 
+// asura-nx (v1.0.0): Deko3DOptions::vtxSlotBound. Off until checked: the attributes it makes constant read 0, where
+// the zero stream's defaults (keflings_renut_missing_input_w1: w = 1) were meant (they never reach deko3d either way).
+REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_slot_bound, false, "Banjo/Enhancements",
+                    "deko3d (from asura-nx): a vertex element on slot 16 or above (the zero stream) is made a constant "
+                    "attribute instead of pointing at buffer 16, which deko3d never sets up. false: as before. Read at "
+                    "start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // sasrt-nx (2026-11-08, the GPU round after the move to the ultimate base): defined on every platform so the tomls read
 // the same; only the deko3d back end counts.
 // Port 165 (from fnxf_xiii, its notes of 2026-10-25 and 10-29): plume_deko3d.h Deko3DOptions::swapInterval.
 REXCVAR_DEFINE_INT32(banjo_deko3d_swap_interval, 1, "Banjo/Enhancements",
                      "deko3d: the display refreshes each image is held for with vsync on, 1-4 (fnxf_xiii's frame "
                      "interval: 2 shows a 30 fps game evenly at 60 Hz, paced by the display itself). 1: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// asura-nx (v1.0.0): Deko3DOptions::vtxStateChecked. Not measured: the base has measured render-thread trims of this
+// kind slower on the console (docs/off-by-default.md 3a), so off until an A/B.
+REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_state_dedupe, false, "Banjo/Enhancements",
+                    "deko3d (from asura-nx): vertex attribute and buffer state sent only when it differs from what the "
+                    "list bound, with the strides each draw binds. false: as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// dmc_devil-nx (e3cbf45e, its audited "pixel-identical" #15 / #60): plume_deko3d.h Deko3DOptions::blendWordsNeeded and
+// ::srgbRegisterKept. The same registers in the GPU either way: fewer command words a pipeline or framebuffer change. The
+// port's other dedupes (viewports, scissors, depth bias, stencil reference by hash) are left out: Renut keeps its
+// viewports already (blur_renut_viewport_memo) and plume's clears write scissors directly.
+REXCVAR_DEFINE_BOOL(dmc_deko3d_blend_words_needed, true, "Banjo/Enhancements",
+                    "deko3d (from dmc_devil-nx): a blend state's per-target registers written again only for targets "
+                    "whose alpha destination factor differs from the colour one (deko3d 0.5.0's FuncAlphaDst fault). "
+                    "The same state. false: every target's again, as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(dmc_deko3d_srgb_register_kept, true, "Banjo/Enhancements",
+                    "deko3d (from dmc_devil-nx): the framebuffer sRGB register written at a framebuffer bind only when "
+                    "it changes within the command list. The same state. false: at every bind, as before. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 161 (from fnxf_xiii, its note of 2026-11-05): see DiagLogWriter.
 REXCVAR_DEFINE_BOOL(banjo_deko3d_log_writer, true, "Banjo/Enhancements",
@@ -41,10 +73,23 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_log_writer, true, "Banjo/Enhancements",
 // (2026-11-21, blur-nx's console bisect: with it on, Blur's races drew rainbow colour fringes, its release NRO too;
 // docs/off-by-default.md section 1).
 // banjo-nx (2026-11-20, the rebase's console runs: 20,000 stages on the generic variant): plume's logMisses.
+// renut-nx (2026-11-22, the user: the slow boot): the DKSH cache's start took 101-105 s on the console with 195,826
+// variants (one small read a record on the SD card). NAME.idx beside it lists the records (LoadCache).
+REXCVAR_DEFINE_BOOL(banjo_deko3d_cache_index, true, "Banjo/Enhancements",
+                    "The DKSH cache's index file (deko3d_shaders.bin.idx): the start reads the records' keys, offsets "
+                    "and sizes from it in one read and walks only the records added since (false: the whole cache is "
+                    "walked at every start, in 4 MB pieces)");
 REXCVAR_DEFINE_BOOL(banjo_deko3d_log_misses, false, "Banjo/Diagnostics",
                     "deko3d renderer: every shader variant a draw got the generic one for (neither loaded nor in "
                     "deko3d_shaders.bin) is logged once to deko3d.log as a \"run-time variant\" line, for "
                     "tools/deko3d_variant_cache.py --runtime-log: the variants a cache made from the pipeline lists lacks")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// S4ep2-XBLA-nx (github.com/FurryLilManChild/S4ep2-XBLA-nx, GPL-3.0, 0.5.1; its 4d08d3da): plume_deko3d.h
+// Deko3DOptions::logEveryCompile.
+REXCVAR_DEFINE_BOOL(s4ep2_deko3d_log_every_compile, false, "Banjo/Diagnostics",
+                    "deko3d renderer: every shader compile's \"uam: compile\" line with the heap's and the process's free "
+                    "memory, not the first 4 (a console crash inside malloc during a compile, S4ep2-XBLA-nx). A line "
+                    "per compile. false: the first 4, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_copy_run_barriers, false, "Banjo/Enhancements",
                     "deko3d: no barrier between back-to-back buffer copies once a full one has run (the copy engine "
@@ -71,6 +116,15 @@ REXCVAR_DEFINE_BOOL(lo_deko3d_relaxed_descriptor_counters, true, "Banjo/Enhancem
                     "deko3d renderer (from LostOdysseyRecomp): a descriptor write's count and epoch use relaxed atomic "
                     "increments, so the write does not wait for its store into the uncached descriptor memory to drain. "
                     "false: the ordered increments as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// S4ep2-XBLA-nx (github.com/FurryLilManChild/S4ep2-XBLA-nx, GPL-3.0, 0.5.0; its ca03ac30 "Shaders prepared before the game:
+// listed variants made ready behind a progress screen"; the tester's console: "prepared before the game: 1639 variants of
+// 572 shaders in 1.6 s; 0 compiled on the console"): PrepareListedVariants below. A file name next to the NRO, empty for
+// none. Not deko3d_variants.txt by default: banjo_deko3d_variant_log appends its own lines to that name.
+REXCVAR_DEFINE_STRING(s4ep2_prepare_shaders_list, "", "Banjo/Renut",
+                      "deko3d renderer: a file next to the NRO (tools/deko3d_variant_cache.py --export-variants) whose "
+                      "every shader variant is read from deko3d_shaders.bin or compiled before the game draws, behind a "
+                      "progress screen; the rest still compile when first drawn. Empty: none, as before. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if defined(PLUME_DEKO3D)
@@ -338,6 +392,131 @@ struct DkshCache {
 };
 DkshCache g_cache;
 
+// renut-nx (2026-11-22, the user: the slow boot): the cache's start was 101-105 s on the console at every start since
+// at least c40 (195,826 variants). The walk sought to each record and read its 16-byte head: a seek drops stdio's
+// buffer, so each record was a small read at a new place on the SD card. Now (1) NAME.idx beside the cache lists its
+// records' keys, offsets and sizes (16 bytes each, ~3 MB), read in one go; it holds the cache's length when written
+// and the first and last records' heads, checked against the cache; records appended after it (a run's compiles) are
+// walked from its end, and a cache it does not match is walked whole. (2) The walk reads the cache in 4 MB pieces and
+// finds the heads inside them. The index is written again (NAME.idx.new, then renamed) when the walk found records.
+// Credit: the cache format and the walk are banjo-nx's (2026-10-18, its record cut of 2026-10-20).
+struct CacheIndexHead {
+  char magic[4];     // "BDKI"
+  uint32_t version;  // 1
+  char tag[16];      // kCacheTag
+  uint64_t length;   // the cache's end of whole records when the index was written
+  uint64_t count;    // records listed
+  uint64_t first_key, last_key;
+  uint64_t first_at, last_at;  // the first and the last listed record's DKSH offsets
+  uint32_t first_size, last_size;
+};
+struct CacheIndexRecord {
+  uint64_t key;
+  uint64_t at_size;  // the DKSH's offset (low 40 bits) and its size (high 24 bits)
+};
+static_assert(sizeof(CacheIndexRecord) == 16, "16-byte index records");
+constexpr uint64_t kIndexAtMask = 0xFFFFFFFFFFull;
+
+// One record head (key, size, the DKSH magic) at `at`: false when there is not one.
+bool ReadCacheHead(FILE *f, long at, long length, uint64_t &key, uint32_t &size) {
+  uint32_t magic = 0;
+  return at >= 0 && at + 16 <= length && std::fseek(f, at, SEEK_SET) == 0 && std::fread(&key, 8, 1, f) == 1 &&
+         std::fread(&size, 4, 1, f) == 1 && std::fread(&magic, 4, 1, f) == 1 && size >= 64 && size <= (16u << 20) &&
+         at + 12 + long(size) <= length && magic == kDkshMagic;
+}
+
+// The index, when it matches the cache: c.index filled, the end of its records returned; else -1 (nothing kept).
+long ReadCacheIndex(DkshCache &c, long length) {
+  FILE *f = std::fopen((c.path + ".idx").c_str(), "rb");
+  if (!f)
+    return -1;
+  CacheIndexHead h{};
+  bool ok = std::fread(&h, sizeof(h), 1, f) == 1 && std::memcmp(h.magic, "BDKI", 4) == 0 && h.version == 1 &&
+            std::memcmp(h.tag, kCacheTag, sizeof(kCacheTag)) == 0 && long(h.length) <= length && h.count > 0 &&
+            h.count < (16u << 20);
+  std::vector<CacheIndexRecord> records;
+  if (ok) {
+    records.resize(size_t(h.count));
+    ok = std::fread(records.data(), sizeof(CacheIndexRecord), records.size(), f) == records.size();
+  }
+  std::fclose(f);
+  uint64_t key = 0;
+  uint32_t size = 0;
+  if (!ok || !ReadCacheHead(c.file, long(h.first_at) - 12, length, key, size) || key != h.first_key ||
+      size != h.first_size || !ReadCacheHead(c.file, long(h.last_at) - 12, length, key, size) || key != h.last_key ||
+      size != h.last_size || long(h.last_at) + long(size) != long(h.length))
+    return -1;
+  c.index.reserve(records.size() + 4096);
+  for (const CacheIndexRecord &r : records)
+    c.index[r.key] = {long(r.at_size & kIndexAtMask), uint32_t(r.at_size >> 40)};
+  return long(h.length);
+}
+
+// The cache's records from `at` on, read in 4 MB pieces: the end of the last whole record.
+long WalkCacheRecords(DkshCache &c, long at, long length) {
+  constexpr size_t kPiece = 4u << 20;
+  std::vector<uint8_t> buf(kPiece);
+  long buf_at = -1;  // the file offset of buf[0]
+  size_t buf_len = 0;
+  while (at + 16 <= length) {
+    if (buf_at < 0 || at < buf_at || at + 16 > buf_at + long(buf_len)) {
+      if (std::fseek(c.file, at, SEEK_SET) != 0)
+        break;
+      buf_at = at;
+      buf_len = std::fread(buf.data(), 1, std::min<size_t>(kPiece, size_t(length - at)), c.file);
+      if (buf_len < 16)
+        break;
+    }
+    const uint8_t *p = buf.data() + (at - buf_at);
+    uint64_t key;
+    uint32_t size, magic;
+    std::memcpy(&key, p, 8);
+    std::memcpy(&size, p + 8, 4);
+    std::memcpy(&magic, p + 12, 4);
+    if (size < 64 || size > (16u << 20) || at + 12 + long(size) > length || magic != kDkshMagic)
+      break;
+    c.index[key] = {at + 12, size};
+    at += 12 + long(size);
+  }
+  return at;
+}
+
+void WriteCacheIndex(const DkshCache &c) {
+  if (c.index.empty())
+    return;
+  std::vector<CacheIndexRecord> records;
+  records.reserve(c.index.size());
+  for (const auto &[key, v] : c.index)
+    records.push_back({key, uint64_t(v.first) | (uint64_t(v.second) << 40)});
+  std::sort(records.begin(), records.end(), [](const CacheIndexRecord &a, const CacheIndexRecord &b) {
+    return (a.at_size & kIndexAtMask) < (b.at_size & kIndexAtMask);
+  });
+  CacheIndexHead h{};
+  std::memcpy(h.magic, "BDKI", 4);
+  h.version = 1;
+  std::memcpy(h.tag, kCacheTag, sizeof(kCacheTag));
+  h.length = uint64_t(c.end);
+  h.count = records.size();
+  h.first_key = records.front().key;
+  h.first_at = records.front().at_size & kIndexAtMask;
+  h.first_size = uint32_t(records.front().at_size >> 40);
+  h.last_key = records.back().key;
+  h.last_at = records.back().at_size & kIndexAtMask;
+  h.last_size = uint32_t(records.back().at_size >> 40);
+  const std::string path = c.path + ".idx", tmp = path + ".new";
+  FILE *f = std::fopen(tmp.c_str(), "wb");
+  if (!f)
+    return;
+  const bool ok = std::fwrite(&h, sizeof(h), 1, f) == 1 &&
+                  std::fwrite(records.data(), sizeof(CacheIndexRecord), records.size(), f) == records.size();
+  if (std::fclose(f) == 0 && ok) {
+    std::remove(path.c_str());
+    if (std::rename(tmp.c_str(), path.c_str()) == 0)
+      return;
+  }
+  std::remove(tmp.c_str());
+}
+
 void LoadCache() {
   DkshCache &c = g_cache;
   // banjo-nx (2026-10-18): the code uam makes with other flags (banjo_deko3d_uam_prmt, banjo_deko3d_uam_gvn off) has a
@@ -363,39 +542,15 @@ void LoadCache() {
       // the process did not finish). The file is cut there and new records follow the good ones. Before, appends
       // went after such a record, where the next start's walk never found them: Ryujinx runs 20-22 compiled the same
       // ~30 shaders on every start.
-      long at = sizeof(head);
-      // Theft4-NX U38 (doc 22 section 24): the records' heads through a 4 MB buffer. Before, a seek and three small
-      // reads a record: every seek dropped stdio's buffer, so one SD read a record. U37 console, 9,373 records: 52.1 s
-      // at the session's first start (the SD cold), 2.6 s at the next ones; that was the "minute" before the
-      // disclaimer. Now about one read per 4 MB of the file.
-      std::vector<char> walk(size_t(4) << 20);
-      long walk_at = 0;
-      size_t walk_len = 0;
-      auto head_at = [&](long pos, char (&out)[16]) {
-        if (pos < walk_at || pos + 16 > walk_at + long(walk_len)) {
-          if (std::fseek(c.file, pos, SEEK_SET) != 0) return false;
-          walk_len = std::fread(walk.data(), 1, walk.size(), c.file);
-          walk_at = pos;
-          if (walk_len < 16) return false;
-        }
-        std::memcpy(out, walk.data() + (pos - walk_at), 16);
-        return true;
-      };
-      for (;;) {
-        uint64_t key;
-        uint32_t size, magic;
-        char rec[16];
-        if (at + 16 > length || !head_at(at, rec))
-          break;
-        std::memcpy(&key, rec, 8);
-        std::memcpy(&size, rec + 8, 4);
-        std::memcpy(&magic, rec + 12, 4);
-        if (size < 64 || size > (16u << 20) || at + 12 + long(size) > length || magic != kDkshMagic)
-          break;
-        c.index[key] = {at + 12, size};
-        at += 12 + long(size);
-      }
+      // renut-nx (2026-11-22): the index's records, then the walk from where they end (WalkCacheRecords: 4 MB pieces).
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool use_index = REXCVAR_GET(banjo_deko3d_cache_index);
+      const long indexed = use_index ? ReadCacheIndex(c, length) : -1;
+      const size_t from_index = c.index.size();
+      long at = indexed > 0 ? indexed : long(sizeof(head));
+      at = WalkCacheRecords(c, at, length);
       c.end = at;
+      const bool walked = at != (indexed > 0 ? indexed : long(sizeof(head)));
       if (at != length) {
         REXLOG_WARN("[deko3d] DKSH cache {}: {} bytes after the last whole record ({} of them) dropped", c.path,
                     length - at, c.index.size());
@@ -403,6 +558,12 @@ void LoadCache() {
         if (ftruncate(fileno(c.file), at) != 0)
           REXLOG_WARN("[deko3d] DKSH cache {}: could not be cut; new records overwrite the rest", c.path);
       }
+      if (use_index && (walked || indexed < 0))
+        WriteCacheIndex(c);
+      REXLOG_INFO("[deko3d] DKSH cache {}: read in {} ms ({} records from its index{}, {} walked{})", c.path,
+                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+                  from_index, use_index ? (indexed < 0 ? ": none or not this cache's" : "") : ": off",
+                  c.index.size() - from_index, use_index && (walked || indexed < 0) ? "; the index written" : "");
     }
   }
   if (fresh) {
@@ -647,6 +808,7 @@ void InstallShaderCache() {
   options.vsOutputs = Deko3DVsOutputsOn();
   options.uamFlags = Deko3DUamFlags();
   options.logMisses = REXCVAR_GET(banjo_deko3d_log_misses);  // banjo-nx (2026-11-20)
+  options.logEveryCompile = REXCVAR_GET(s4ep2_deko3d_log_every_compile);  // S4ep2-XBLA-nx
   options.mergeBarriers = Deko3DBarrierMergeOn();  // banjo-nx (2026-10-19, GPU)
   options.leanBarriers = Deko3DBarrierLeanOn();
   options.copyRunBarriers = REXCVAR_GET(banjo_deko3d_copy_run_barriers);  // port 161 (from fnxf_xiii)
@@ -654,19 +816,25 @@ void InstallShaderCache() {
   options.asyncVariants = Deko3DAsyncVariantsOn();  // banjo-nx (2026-10-21)
   // The uam thread on the background compile core, below the game's threads (2026-10-18).
   options.compileCore = Deko3DCompileCore();
+  options.placeCompileThread = Deko3DCompileThreadPlacer();  // sasrt-nx (2026-11-22): sasrt_compile_threads_core -1
   options.compilePriority = Deko3DCompilePriority();
   options.backgroundCompileShare = Deko3DBackgroundCompileShare();  // 2026-10-23
   options.compileWaitBoost = Deko3DCompileWaitBoostOn();  // 2026-10-23
   options.fastFirstCompile = Deko3DFastFirstCompileOn();  // port 56 (mk9-nx)
   options.asyncCacheReads = Deko3DAsyncCacheReadsOn();     // 2026-10-23
+  options.vtxSlotBound = REXCVAR_GET(asura_deko3d_vtx_slot_bound);  // asura-nx
   options.userClipEnable = Deko3DUserClipEnable();  // renut-ultimate, from rr6-nx (2026-11-05)
   options.depthResolve = Deko3DDepthResolveOn();  // sasrt-nx (2026-10-21)
   options.depthResolveLazy = Deko3DDepthResolveLazyOn();  // renut-ultimate (2026-11-08)
   options.diagBarriers = REXCVAR_GET(sasrt_deko3d_diag_barriers);  // sasrt-nx (2026-11-08)
   options.descriptorCache = REXCVAR_GET(lo_deko3d_descriptor_cache);                       // port 59
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
+  options.vtxStateChecked = REXCVAR_GET(asura_deko3d_vtx_state_dedupe);  // asura-nx
+  options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx
+  options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx
+  options.nameThread = &banjo::renut_gpu::NameHostThread;  // port 431 (it reads renut_name_host_threads)
   plume::Deko3DSetOptions(options);
-  // Theft4-NX (U30): U29's flicker launch F1 set banjo_deko3d_copy_run_barriers and no log line could confirm it.
+  // Port 433 (2026-11-30; Theft4-NX's U30: a launch set banjo_deko3d_copy_run_barriers and no line could confirm it).
   REXLOG_INFO("[deko3d] barriers: merge {}, lean {}, copy runs without barriers {}, diagnostic {}", options.mergeBarriers,
               options.leanBarriers, options.copyRunBarriers, options.diagBarriers);
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's items in plume (preciseDepthResolve)
@@ -737,6 +905,8 @@ void InstallShaderCache() {
 
 // sasrt-nx (2026-11-08, sasrt_deko3d_diag_trace): one frame's command stream every 600 frames.
 void TraceFrameBoundary() {
+  if (::renut::gpu::gpu_profile::FrameDiagActive())
+    return;
   static const bool on = REXCVAR_GET(sasrt_deko3d_diag_trace);
   if (!on)
     return;
@@ -792,9 +962,19 @@ std::string BarrierCauses() {
 
 std::string ReportBody(const plume::Deko3DStats &st, uint64_t compiles);
 
+}  // namespace banjo::renut_gpu::deko3d
+namespace renut::gpu {
+uint64_t SsasrRoundUrgentBuilds();  // render/pipeline.cpp (ssasr-nx, 2026-11-25: ssasr_gpu_round_urgent)
+}
+namespace banjo::renut_gpu::deko3d {
+
 std::string Report() {
   const plume::Deko3DStats &st = plume::GetDeko3DStats();
-  return ReportBody(st, st.shaderCompiles) + BarrierCauses();
+  return ReportBody(st, st.shaderCompiles) +
+         fmt::format("; specialised pipelines a draw asked for, their variants compiled at once "
+                     "(ssasr_gpu_round_urgent): {}",
+                     renut::gpu::SsasrRoundUrgentBuilds()) +
+         BarrierCauses();
 }
 
 std::string ReportBody(const plume::Deko3DStats &st, uint64_t compiles) {
@@ -832,13 +1012,96 @@ std::string ReportBody(const plume::Deko3DStats &st, uint64_t compiles) {
   return r;
 }
 
+// S4ep2-XBLA-nx (s4ep2_prepare_shaders_list; banjo_renut_deko3d.h).
+void PrepareListedVariants() {
+  static std::atomic<bool> ran{false};
+  if (ran.exchange(true))
+    return;  // once: a game may make a second device (D3D's no-hardware one)
+  const std::string name = REXCVAR_GET(s4ep2_prepare_shaders_list);
+  if (name.empty())
+    return;
+  ShaderPrepProgress &prog = ShaderPrep();
+  const std::string path = NextToExecutable(name).string();
+  std::ifstream in(path);
+  if (!in) {
+    REXLOG_INFO("[shader prep] no {}: no shaders prepared before the game (they compile as they are first drawn)", path);
+    return;
+  }
+  struct Line {
+    uint64_t hash = 0;
+    std::vector<plume::RenderSpecConstant> constants;
+  };
+  std::vector<Line> lines;
+  std::string text;
+  while (std::getline(in, text)) {
+    // "<vs|ps>_<16 hex> <id>=<value>,<id>=<value>" (the constants may be absent: the default variant)
+    if (text.size() < 19 || (text.compare(0, 3, "vs_") != 0 && text.compare(0, 3, "ps_") != 0))
+      continue;
+    Line l;
+    l.hash = std::strtoull(text.substr(3, 16).c_str(), nullptr, 16);
+    size_t at = text.find(' ', 19);
+    while (at != std::string::npos && at + 1 < text.size()) {
+      const size_t eq = text.find('=', at + 1);
+      if (eq == std::string::npos)
+        break;
+      const size_t end = text.find(',', eq + 1);
+      const uint32_t id = uint32_t(std::strtoul(text.substr(at + 1, eq - at - 1).c_str(), nullptr, 10));
+      const uint32_t value = uint32_t(
+          std::strtoul(text.substr(eq + 1, end == std::string::npos ? std::string::npos : end - eq - 1).c_str(), nullptr,
+                       10));
+      l.constants.emplace_back(id, value);
+      at = end;
+    }
+    lines.push_back(std::move(l));
+  }
+  // The host device is made at the app's start (overlay/app_integration.cpp), before the game's CreateDevice; waited
+  // for a little in case it is not yet.
+  plume::RenderDevice *device = nullptr;
+  for (int i = 0; i < 100 && !(device = ::renut::gpu::Video::Device()); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  if (!device || lines.empty()) {
+    REXLOG_WARN("[shader prep] {} lines in {}, device {}: nothing prepared", lines.size(), path,
+                device ? "ready" : "missing");
+    return;
+  }
+  prog.total.store(uint32_t(lines.size()));
+  prog.active.store(true);
+  const auto start = std::chrono::steady_clock::now();
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderShader>> shaders;
+  for (const Line &l : lines) {
+    auto it = shaders.find(l.hash);
+    if (it == shaders.end())
+      it = shaders.emplace(l.hash, CreateGameShader(device, l.hash)).first;
+    bool compiled = false;
+    const bool ok = it->second && plume::Deko3DPrepareVariant(device, it->second.get(), l.constants.data(),
+                                                              uint32_t(l.constants.size()), &compiled);
+    if (!ok)
+      prog.failed.fetch_add(1);
+    if (compiled)
+      prog.compiled.fetch_add(1);
+    prog.done.fetch_add(1);
+  }
+  SaveShaderCache();
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  REXLOG_INFO("[shader prep] prepared before the game: {} variants of {} shaders in {:.1f} s; {} compiled on the "
+              "console (the rest from deko3d_shaders.bin), {} failed (s4ep2_prepare_shaders_list {})",
+              lines.size(), shaders.size(), seconds, prog.compiled.load(), prog.failed.load(), name);
+  prog.active.store(false);
+}
+
 #else
 
+void PrepareListedVariants() {}
 std::unique_ptr<plume::RenderShader> CreateGameShader(plume::RenderDevice *, uint64_t) { return nullptr; }
 void InstallShaderCache() {}
 std::string Report() { return {}; }
 
 #endif
+
+ShaderPrepProgress &ShaderPrep() {  // S4ep2-XBLA-nx
+  static ShaderPrepProgress p;
+  return p;
+}
 
 bool BoolSpecMask(uint64_t hash, uint32_t mask[8]) {
   const PackageEntry *e = Find(OpenInstalled(), hash);

@@ -122,7 +122,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting> debug_, bench_;  // theft4-nx (U20)
   bool loaded_ = false;
   float row_height_ = 0.0f;
-  int draws_since_open_ = 0;  // theft4-nx (U21): the log's proof that the menu is drawn
+  uint32_t draws_since_open_ = 0;  // port 436: the frames drawn since Open (the log's first and 120th)
 };
 
 // banjo-nx (2026-11-19, the user: "the menu ... to have all the current items in the toml exposed to the user from

@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <rex/latched_switch.h>  // port 459
 #include <array>  // port 59: the multiple waits' objects
 #include <atomic>
 #include <chrono>
@@ -43,6 +44,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/thread/atomic.h>
 #include <rex/thread/mutex.h>
+#include <rex/kernel/guest_block_hook.h>  // ssasr-nx (the thread batch F3)
 
 REXCVAR_DEFINE_BOOL(thread_suspend_log, false, "Kernel",
                     "Diagnostic (culdcept-nx, 2026-11-19): log every NtResumeThread and every NtSuspendThread a thread "
@@ -407,6 +409,7 @@ u32 KeQueryPerformanceFrequency_entry() {
 }
 
 u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 interval_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   XThread* thread = XThread::GetCurrentThread();
 
   if (alertable) {
@@ -423,6 +426,7 @@ u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 i
 }
 
 u32 NtYieldExecution_entry() {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   rex::thread::MaybeYield();
   return X_STATUS_SUCCESS;
 }
@@ -861,6 +865,7 @@ u32 NtCancelTimer_entry(u32 timer_handle, mapped_u32 current_state_ptr) {
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_t processor_mode,
                                  uint32_t alertable, uint64_t* timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
 
   if (!object) {
@@ -1088,6 +1093,7 @@ struct Scope {
 
 u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertable,
                                   mapped_u64 timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   X_STATUS result = X_STATUS_SUCCESS;
   wait_census::Scope census(0);
 
@@ -1113,6 +1119,7 @@ static constexpr uint32_t kInlineWaitObjects = 64;
 u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_type,
                                    u32 wait_reason, u32 processor_mode, u32 alertable,
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
   wait_census::Scope census(3);
 
@@ -1151,6 +1158,7 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
 uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles,
                                       uint32_t wait_type, uint32_t wait_mode, uint32_t alertable,
                                       uint64_t* timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
@@ -1194,9 +1202,22 @@ u32 NtWaitForMultipleObjectsEx_entry(u32 count, mapped_u32 handles, u32 wait_typ
   return result;
 }
 
-u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 alertable,
-                                           u32 r6, mapped_u64 timeout_ptr) {
+// Port 398 (tekken6-nx v1.0.1, xsaja/tekken6-nx, GPL-3.0; kernel_sigwait_alertable_r6): the arguments are
+// (SignalHandle r3, WaitHandle r4, WaitMode r5, Alertable r6, Timeout r7), as NtWaitForSingleObjectEx's (handle,
+// wait_mode, alertable, timeout) with the signal handle in front. r5 (WaitMode, 1 in the games' calls) was taken as
+// Alertable, so every SignalObjectAndWait waited alertable (in slices, and could return USER_APC).
+REXCVAR_DEFINE_BOOL(kernel_sigwait_alertable_r6, true, "Kernel",
+                    "NtSignalAndWaitForSingleObjectEx takes Alertable from r6, its 4th argument (r5 is WaitMode), as "
+                    "the 360 does (tekken6-nx). false: r5 taken as Alertable, as before (every SignalObjectAndWait "
+                    "alertable)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 r5_wait_mode,
+                                           u32 r6_alertable, mapped_u64 timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   X_STATUS result = X_STATUS_SUCCESS;
+  static std::atomic<int8_t> alertable_from_r6_latch{0};  // port 459: latched without a guard  // port 398
+  const bool alertable_from_r6 = ::rex::LatchedFlag(alertable_from_r6_latch, [&] { return bool(REXCVAR_GET(kernel_sigwait_alertable_r6)); });
+  const u32 alertable = alertable_from_r6 ? r6_alertable : r5_wait_mode;
 
   auto signal_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(signal_handle);
   auto wait_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(wait_handle);

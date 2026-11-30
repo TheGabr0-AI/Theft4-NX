@@ -3,6 +3,7 @@
 #ifdef RENUT_RECOMP
 #include "banjo_pred_select.h"  // banjo-nx: predicated blocks without a branch
 #include "banjo_bool_spec.h"    // banjo-nx: bool constants as specialization constants
+#include <cstdlib>  // asura-nx: std::getenv (ASURA_LOG_RSQ_ABS)
 #include <set>
 #endif
 
@@ -143,6 +144,205 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
 #endif
 };
 
+// renut-ultimate (ssasr-nx's do-while structuring): RENUT_RECOMP_DO_WHILE=0 in the environment, every backward
+// conditional jump a switch(pc) state machine, as before.
+static bool DoWhileOn()
+{
+    static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_DO_WHILE"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
+#ifdef RENUT_RECOMP
+// renut-ultimate (itc-nx): Xbox 360 shader compiler outlines cold branches inside a LoopStart..LoopEnd past
+// ExecEnd and jumps unconditionally back to the merge point inside the loop. Without splicing them back in,
+// the backward jump defeats structure() and forces a switch(pc) state machine (255 GPRs / 34 KB scratch in uam).
+static bool SpliceOutlinedOn()
+{
+    static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_SPLICE_OUTLINED"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
+static void SpliceOutlinedBranches(std::vector<ControlFlowInstruction>& cfs)
+{
+    const uint32_t n = uint32_t(cfs.size());
+    for (uint32_t pass = 0; pass < n; ++pass)
+    {
+        std::vector<int32_t> bodyLoop(n, -1);
+        std::vector<uint32_t> loopEndAt(n, 0);
+        {
+            std::vector<uint32_t> stack;
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                if (cfs[i].opcode == ControlFlowOpcode::LoopStart)
+                {
+                    if (!stack.empty())
+                        bodyLoop[i] = int32_t(stack.back());
+                    stack.push_back(i);
+                }
+                else if (cfs[i].opcode == ControlFlowOpcode::LoopEnd)
+                {
+                    if (stack.empty())
+                        return;
+                    const uint32_t ls = stack.back();
+                    stack.pop_back();
+                    loopEndAt[ls] = i;
+                    bodyLoop[i] = int32_t(ls);
+                }
+                else if (!stack.empty())
+                {
+                    bodyLoop[i] = int32_t(stack.back());
+                }
+            }
+            if (!stack.empty())
+                return;
+        }
+
+        bool spliced = false;
+        for (uint32_t c = 0; c < n && !spliced; ++c)
+        {
+            if (cfs[c].opcode != ControlFlowOpcode::CondJmp ||
+                cfs[c].condJmp.isUnconditional ||
+                cfs[c].condJmp.direction)
+                continue;
+
+            const int32_t loopId = bodyLoop[c];
+            if (loopId < 0)
+                continue;
+            const uint32_t le = loopEndAt[uint32_t(loopId)];
+            const uint32_t t = uint32_t(cfs[c].condJmp.address);
+            if (!(c < le && le < t && t < n))
+                continue;
+            if (cfs[t - 1].opcode != ControlFlowOpcode::ExecEnd)
+                continue;
+
+            uint32_t uFound = n;
+            uint32_t mFound = 0;
+            for (uint32_t u = t; u < n; ++u)
+            {
+                if (cfs[u].opcode == ControlFlowOpcode::CondJmp && cfs[u].condJmp.isUnconditional)
+                {
+                    const uint32_t target = uint32_t(cfs[u].condJmp.address);
+                    if (c < target && target <= le && bodyLoop[target] == loopId)
+                    {
+                        uFound = u;
+                        mFound = target;
+                        break;
+                    }
+                }
+            }
+            if (uFound >= n)
+                continue;
+
+            // Require single-entry [t, uFound] (via c -> t) with balanced loops and self-contained inner jumps.
+            bool safe = true;
+            uint32_t coldLoopDepth = 0;
+            for (uint32_t k = t; k < uFound && safe; ++k)
+            {
+                const auto op = cfs[k].opcode;
+                if (op == ControlFlowOpcode::CondCall || op == ControlFlowOpcode::Return)
+                    safe = false;
+                else if (op == ControlFlowOpcode::LoopStart)
+                    ++coldLoopDepth;
+                else if (op == ControlFlowOpcode::LoopEnd)
+                {
+                    if (coldLoopDepth == 0)
+                        safe = false;
+                    else
+                        --coldLoopDepth;
+                    if (uint32_t(cfs[k].loopEnd.address) < t || uint32_t(cfs[k].loopEnd.address) > uFound)
+                        safe = false;
+                }
+                else if (op == ControlFlowOpcode::CondJmp)
+                {
+                    const uint32_t tgt = uint32_t(cfs[k].condJmp.address);
+                    if (tgt < t || tgt > uFound)
+                        safe = false;
+                }
+            }
+            if (coldLoopDepth != 0)
+                safe = false;
+
+            for (uint32_t k = 0; k < n && safe; ++k)
+            {
+                if ((k >= t && k <= uFound) || k == c)
+                    continue;
+                const auto op = cfs[k].opcode;
+                if (op == ControlFlowOpcode::CondCall || op == ControlFlowOpcode::Return)
+                    safe = false;
+                else if (op == ControlFlowOpcode::CondJmp)
+                {
+                    const uint32_t tgt = uint32_t(cfs[k].condJmp.address);
+                    if (tgt >= t && tgt <= uFound)
+                        safe = false;
+                }
+                else if (op == ControlFlowOpcode::LoopEnd)
+                {
+                    const uint32_t tgt = uint32_t(cfs[k].loopEnd.address);
+                    if (tgt >= t && tgt <= uFound)
+                        safe = false;
+                }
+            }
+            if (!safe)
+                continue;
+
+            // Splice [t..uFound] directly after c: [0..c] + [t..uFound] + [c+1..mFound-1] + [mFound..t-1] + [uFound+1..n-1].
+            const uint32_t coldLen = uFound - t + 1;
+            const uint32_t uNew = c + coldLen;
+            std::vector<uint32_t> remap(n + 1, n);
+            for (uint32_t i = 0; i <= c; ++i)
+                remap[i] = i;
+            for (uint32_t i = c + 1; i < t; ++i)
+                remap[i] = i + coldLen;
+            for (uint32_t i = t; i <= uFound; ++i)
+                remap[i] = (c + 1) + (i - t);
+            for (uint32_t i = uFound + 1; i < n; ++i)
+                remap[i] = i;
+
+            std::vector<ControlFlowInstruction> reordered(n);
+            for (uint32_t i = 0; i < n; ++i)
+                reordered[remap[i]] = cfs[i];
+
+            for (uint32_t newIdx = 0; newIdx < n; ++newIdx)
+            {
+                auto& cf = reordered[newIdx];
+                if (newIdx == c)
+                {
+                    cf.condJmp.condition ^= 1;
+                    cf.condJmp.address = uNew + 1;
+                    cf.condJmp.direction = 0;
+                }
+                else if (newIdx == uNew)
+                {
+                    cf.condJmp.address = remap[mFound];
+                    cf.condJmp.direction = 0;
+                }
+                else if (cf.opcode == ControlFlowOpcode::CondJmp)
+                {
+                    const uint32_t oldTgt = uint32_t(cf.condJmp.address);
+                    if (oldTgt <= n)
+                    {
+                        const uint32_t newTgt = remap[oldTgt];
+                        cf.condJmp.address = newTgt;
+                        cf.condJmp.direction = (newTgt <= newIdx) ? 1u : 0u;
+                    }
+                }
+                else if (cf.opcode == ControlFlowOpcode::LoopEnd)
+                {
+                    const uint32_t oldTgt = uint32_t(cf.loopEnd.address);
+                    if (oldTgt <= n)
+                        cf.loopEnd.address = remap[oldTgt];
+                }
+            }
+
+            cfs = std::move(reordered);
+            spliced = true;
+        }
+        if (!spliced)
+            break;
+    }
+}
+#endif
+
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
 {
     { DeclUsage::TexCoord, 0 },
@@ -175,6 +375,12 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
     { DeclUsage::Fog, 0 },
     // halo3-nx (tools/halo3_shader_usages.py): 2 vertex shaders and 1 pixel shader pass a vector through POSITION2.
     { DeclUsage::Position, 2 },
+    // ssasr-nx (2026-11-25): Sonic & SEGA All-Stars Racing's shaders pass a vector through POSITION1 (286 pixel shaders read
+    // iPosition1, 22 vertex shaders write oPosition1: the first PC build's DXC errors). Last, so every interpolator before
+    // it keeps its location.
+#ifdef RENUT_INTERPOLATOR_POSITION1  // renut-ultimate: opt-in (every shader declares every interpolator)
+    { DeclUsage::Position, 1 },
+#endif
 #endif
 };
 
@@ -678,17 +884,26 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 #endif
 
 #ifdef RENUT_RECOMP
-    // Vertex shaders have no derivatives, so they always sample an explicit LOD (base level
-    // unless setTexLOD supplied one).
-    const bool explicitLod = instr.opcode == FetchOpcode::TextureFetch && (!isPixelShader || instr.useRegLod);
+    // Port 417 (2026-11-30; sleeping-dogs-nx v1.0.3's Xenos LOD rules, github.com/BanhMi93P/sleeping-dogs-nx 85306b04; the
+    // user: closer to the 360, on by default): a pixel shader fetch with useCompLod samples the computed LOD plus the
+    // register LOD (useRegLod) plus the instruction's bias in 16ths (SampleBias; xenia 8a64861: they add up), for every
+    // dimension; any other fetch samples an explicit LOD, the register's or 0, plus the bias (SampleLevel). Before, a
+    // register LOD was taken as absolute even with useCompLod, a pixel shader fetch without useCompLod used the computed
+    // LOD, and only a 2D fetch without a register LOD took its bias. RENUT_RECOMP_XENOS_LOD=0 (environment, at the
+    // shader translation) keeps those rules. A game whose shaders it changes builds its DKSH cache again.
+    static const bool xenosLod = [] { const char* v = std::getenv("RENUT_RECOMP_XENOS_LOD"); return !(v && v[0] == '0'); }();
+    const bool isTextureFetch = instr.opcode == FetchOpcode::TextureFetch;
+    const bool useCompLod = isPixelShader && instr.useCompLod;
+    const bool explicitLod = xenosLod ? (isTextureFetch && !useCompLod)
+                                      : (isTextureFetch && (!isPixelShader || instr.useRegLod));
+    // vivapinata-nx (2026-11-03): a fetch's own LOD bias, in 16ths, added to the computed LOD (xenia 8a64861). Its ground
+    // layers (0F8483A3 and three more) ask for +2 on one texture; without it those stones were speckled with mips too sharp.
+    const bool biasedLod = xenosLod ? (isTextureFetch && useCompLod && (instr.useRegLod || instr.lodBias != 0))
+                                    : (isTextureFetch && isPixelShader && !instr.useRegLod && instr.useCompLod &&
+                                       instr.lodBias != 0 && instr.dimension == TextureDimension::Texture2D);
     if (explicitLod)
         out += "Level";
-    // vivapinata-nx (2026-11-03): a fetch's own LOD bias, in 16ths, added to the computed LOD (xenia 8a64861). This game's ground
-    // layers (0F8483A3 and three more) ask for +2 on one texture; without it those stones were speckled with mips too sharp.
-    // The census shows no other case with a bias: no register LOD, no vertex shader, no other dimension.
-    const bool biasedLod = instr.opcode == FetchOpcode::TextureFetch && isPixelShader && !instr.useRegLod &&
-        instr.useCompLod && instr.lodBias != 0 && instr.dimension == TextureDimension::Texture2D;
-    if (biasedLod)
+    else if (biasedLod)
         out += "Bias";
 #endif
 
@@ -758,10 +973,26 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 
 #ifdef RENUT_RECOMP
-    if (explicitLod)
-        out += instr.useRegLod ? ", lod" : ", 0.0";
-    if (biasedLod)
-        print(", {:.4f}", instr.lodBias * 0.0625f);
+    if (xenosLod && (explicitLod || biasedLod))
+    {
+        // Port 417: the register LOD and the instruction's bias add up (explicit: the level; computed: the bias).
+        const bool hasBias = instr.lodBias != 0;
+        if (instr.useRegLod && hasBias)
+            print(", lod + ({:.4f})", instr.lodBias * 0.0625f);
+        else if (instr.useRegLod)
+            out += ", lod";
+        else if (hasBias)
+            print(", {:.4f}", instr.lodBias * 0.0625f);
+        else
+            out += ", 0.0";
+    }
+    else
+    {
+        if (explicitLod)
+            out += instr.useRegLod ? ", lod" : ", 0.0";
+        if (biasedLod)
+            print(", {:.4f}", instr.lodBias * 0.0625f);
+    }
 #endif
 
     out += ").";
@@ -798,6 +1029,33 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         indent();
         out += "}\n";
     }
+}
+
+// asura-nx (v1.0.0): scalar LOG / LOGC and RSQ / RSQC of |x| ("avoid NaN on negative log2/inversesqrt inputs", "matching
+// D3D9 LOG/RSQ"; not checked against the Xenos). Off unless ASURA_LOG_RSQ_ABS=1 in the translator's environment: every
+// shader's text as before.
+static bool AsuraLogRsqAbs() {
+    static const bool on = [] {
+        const char* v = std::getenv("ASURA_LOG_RSQ_ABS");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
+// dmc_devil-nx (517b4928, DMC-11: "XenosRecomp omitted AluVectorOpcode::KillEq, KillGt, KillGe, KillNe, and Dst from the
+// 4-lane mask = 0b1111; path ... breaking decal/blood pixel kills during combat"). The Xenos' vector kills compare all
+// four components (kill if any src0.c op src1.c), whatever the write mask; the translator took the operands' lanes from
+// the write mask, so a kill that writes nothing (mask 0) compared only x. DST (1, src0.y * src1.y, src0.z, src1.w) needs
+// whole operands too; its result is then swizzled to the written lanes (the port assigned the whole vector, which takes
+// the wrong lanes for a mask like .yw). Off unless DMC_RECOMP_KILL_LANES=1 in the translator's environment: every
+// shader's text as before. On, only shaders with such a kill or DST change (their GLSL, hence their DKSH keys: the
+// variants are compiled again or come from a cache built from the new package).
+static bool DmcKillAllLanes() {
+    static const bool on = [] {
+        const char* v = std::getenv("DMC_RECOMP_KILL_LANES");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
 }
 
 void ShaderRecompiler::recompile(const AluInstruction& instr)
@@ -1070,31 +1328,39 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             return result;
         };
 
+    // dmc_devil-nx (DMC_RECOMP_KILL_LANES, DmcKillAllLanes above): a vector kill's operands with all four lanes. Off:
+    // killLanes 0, op()'s own default, so the operands follow the write mask as before.
+#ifdef RENUT_RECOMP
+    const uint32_t killLanes = DmcKillAllLanes() ? 0b1111u : 0u;
+#define DMC_KILL_OP(operand) op(operand, killLanes)
+#else
+#define DMC_KILL_OP(operand) op(operand)
+#endif
     switch (instr.vectorOpcode)
     {
     case AluVectorOpcode::KillEq:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;  // banjo-nx (banjo_gpu_depth_only): the four vector kills
         indent();
         // banjo-nx: select(), not ?: (HLSL 2021 short-circuits ?:, DXC writes a branch NAK keeps); same values.
-        println("clip(select(any({} == {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} == {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillGt:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} > {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} > {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillGe:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} >= {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} >= {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillNe:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} != {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} != {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     }
 
@@ -1424,22 +1690,37 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluVectorOpcode::KillEq:
-            print("any({} == {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} == {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillGt:
-            print("any({} > {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} > {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillGe:
-            print("any({} >= {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} >= {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillNe:
-            print("any({} != {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} != {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::Dst:
+#ifdef RENUT_RECOMP
+            // dmc_devil-nx (DMC_RECOMP_KILL_LANES): whole operands, the result's written lanes taken by name (a write
+            // mask of all four is the base's text as it is).
+            if (DmcKillAllLanes() && vectorWriteMask != 0b1111)
+            {
+                std::string lanes;
+                for (size_t i = 0; i < 4; i++)
+                {
+                    if ((vectorWriteMask >> i) & 0x1)
+                        lanes += SWIZZLES[i];
+                }
+                print("dst({}, {}).{}", op(VECTOR_0, 0b1111), op(VECTOR_1, 0b1111), lanes);
+                break;
+            }
+#endif
             print("dst({}, {})", op(VECTOR_0), op(VECTOR_1));
             break;
         }
@@ -1582,7 +1863,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
         case AluScalarOpcode::Logc:
         case AluScalarOpcode::Log:
-            print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            if (AsuraLogRsqAbs())  // asura-nx
+                print("clamp(log2(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            else
+                print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
     #ifdef RENUT_RECOMP
@@ -1608,7 +1892,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluScalarOpcode::Rsqf:
     #endif
         case AluScalarOpcode::Rsq:
-            print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            if (AsuraLogRsqAbs())  // asura-nx
+                print("clamp(rsqrt(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            else
+                print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Subs:
@@ -1833,6 +2120,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += "}\n";
     }
 }
+#undef DMC_KILL_OP  // dmc_devil-nx: recompile(const AluInstruction&)'s alone
 
 #ifdef RENUT_RECOMP
 // N&B constants. Most of its shaders carry no constant table, so float constants are read by
@@ -1948,6 +2236,17 @@ void ShaderRecompiler::recompileConstants(const uint8_t* shaderData)
 }
 #endif
 
+// dmc_devil-nx (DMC-11, dmc_renut_target_wide_alpha): DMC_TARGET_WIDE_ALPHA=1 in the translator's environment defines
+// it ahead of shader_common.h in every shader, whose banjoTrim then leaves the alpha of constant 927's bits 4-7 targets
+// unclamped. Unset: every shader's text as before.
+static bool DmcTargetWideAlpha() {
+    static const bool on = [] {
+        const char* v = std::getenv("DMC_TARGET_WIDE_ALPHA");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
 void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_view& include)
 {
 #ifdef RENUT_RECOMP
@@ -1962,6 +2261,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     assert(shaderContainer->constantTableOffset != NULL);
 #endif
 
+    if (DmcTargetWideAlpha())
+        out += "#define DMC_TARGET_WIDE_ALPHA 1\n";  // dmc_devil-nx: shader_common.h's banjoTrim
     out += include;
     out += '\n';
 
@@ -2681,16 +2982,31 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
 #ifdef RENUT_RECOMP
     // Per-instruction control flow summary for the structurizer below.
-    enum class CfKind : uint8_t { None, Cond, Uncond, LoopStart, LoopEnd };
+    // ssasr-nx (2026-11-25): BackCond, a conditional jump to an earlier instruction (a do-while's back edge).
+    enum class CfKind : uint8_t { None, Cond, Uncond, LoopStart, LoopEnd, BackCond };
     struct CfSummary
     {
         CfKind kind = CfKind::None;
         uint32_t target = 0;
     };
     std::vector<CfSummary> cfSummaries;
+    // fable2-nx (2026-11-15): each conditional jump's test (predicate or bool constant, and its sense), and the jumps
+    // whose test is known true where they stand (see below).
+    struct CfJumpTest
+    {
+        bool predicated = false;
+        uint32_t boolAddress = 0;
+        uint32_t condition = 0;
+    };
+    std::unordered_map<uint32_t, CfJumpTest> cfJumpTests;
+    std::set<uint32_t> knownTakenJumps;
+    std::vector<uint32_t> knownTakenCandidates;  // fable2-nx (2026-11-16): applied only when the structurizer needs them
+    std::set<uint32_t> cfWritesPredicate;  // exec blocks with an ALU instruction that writes p0 (SETP*)
     std::vector<uint32_t> loopStarts;
     std::unordered_map<uint32_t, uint32_t> loopEndFor;
-    uint32_t cfIndex = 0;
+    // ssasr-nx (2026-11-25): a do-while's head (the back edge's target) -> its back edge.
+    std::unordered_map<uint32_t, uint32_t> doWhileEndFor;
+    std::vector<ControlFlowInstruction> cfs;
 
     while (instrAddress < instrSize)
     {
@@ -2722,49 +3038,185 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 address = cfInstr.condExecPred.address;
                 break;
 
-            case ControlFlowOpcode::LoopStart:
-                loopStarts.push_back(cfIndex);
-                cfSummaries.push_back({ CfKind::LoopStart, 0 });
-                break;
-
-            case ControlFlowOpcode::LoopEnd:
-                if (loopStarts.empty())
-                    simpleControlFlow = false;
-                else
-                {
-                    loopEndFor[loopStarts.back()] = cfIndex;
-                    loopStarts.pop_back();
-                }
-                cfSummaries.push_back({ CfKind::LoopEnd, 0 });
-                break;
-
-            case ControlFlowOpcode::CondJmp:
-            {
-                if (cfInstr.condJmp.direction || cfInstr.condJmp.address <= cfIndex)
-                    simpleControlFlow = false;
-
-                cfSummaries.push_back({
-                    cfInstr.condJmp.isUnconditional ? CfKind::Uncond : CfKind::Cond,
-                    uint32_t(cfInstr.condJmp.address) });
+            default:
                 break;
             }
-            }
-
-            if (cfSummaries.size() == cfIndex)
-                cfSummaries.push_back({});
 
             if (address != 0)
                 instrSize = std::min<uint32_t>(instrSize, address * 12);
 
-            ++cfIndex;
+            cfs.push_back(cfInstr);
         }
 
         controlFlowCode += 3;
         instrAddress += 12;
     }
 
+    const uint32_t instrCount = (instrSize / 12) * 2;
+    if (cfs.size() > instrCount)
+        cfs.resize(instrCount);
+
+    if (SpliceOutlinedOn())
+        SpliceOutlinedBranches(cfs);
+
+    // renut-ultimate (port 409): the summaries, jump tests and predicate writers in the spliced order.
+    const uint32_t cfCount = std::min<uint32_t>(instrCount, uint32_t(cfs.size()));
+    for (uint32_t cfIndex = 0; cfIndex < cfCount; ++cfIndex)
+    {
+        const auto& cfInstr = cfs[cfIndex];
+
+        switch (cfInstr.opcode)
+        {
+        case ControlFlowOpcode::LoopStart:
+            loopStarts.push_back(cfIndex);
+            cfSummaries.push_back({ CfKind::LoopStart, 0 });
+            break;
+
+        case ControlFlowOpcode::LoopEnd:
+            if (loopStarts.empty())
+                simpleControlFlow = false;
+            else
+            {
+                loopEndFor[loopStarts.back()] = cfIndex;
+                loopStarts.pop_back();
+            }
+            cfSummaries.push_back({ CfKind::LoopEnd, 0 });
+            break;
+
+        case ControlFlowOpcode::CondJmp:
+        {
+            // ssasr-nx (2026-11-25): a conditional jump back to an earlier instruction closes a do-while loop
+            // [target, this jump] (the compiler's lowering of a loop the Xenos loop instructions do not
+            // carry). Sonic & SEGA All-Stars Racing has 12 pixel shaders with two such loops each; as switch(pc)
+            // state machines their SPIR-V copies thousands of phi values per iteration and uam (deko3d) did not
+            // finish compiling them in 30 minutes (5-13 GB each). One back edge per head; anything else still
+            // falls back to the state machine.
+            if (DoWhileOn() && !cfInstr.condJmp.isUnconditional && cfInstr.condJmp.address <= cfIndex)
+            {
+                const uint32_t head = uint32_t(cfInstr.condJmp.address);
+                if (doWhileEndFor.count(head) != 0)
+                    simpleControlFlow = false;
+                else
+                    doWhileEndFor[head] = cfIndex;
+                cfSummaries.push_back({ CfKind::BackCond, head });
+                break;
+            }
+            if (cfInstr.condJmp.direction || cfInstr.condJmp.address <= cfIndex)
+                simpleControlFlow = false;
+
+            cfSummaries.push_back({
+                cfInstr.condJmp.isUnconditional ? CfKind::Uncond : CfKind::Cond,
+                uint32_t(cfInstr.condJmp.address) });
+            if (!cfInstr.condJmp.isUnconditional)
+                cfJumpTests[cfIndex] = { bool(cfInstr.condJmp.isPredicated), uint32_t(cfInstr.condJmp.boolAddress),
+                                         uint32_t(cfInstr.condJmp.condition) };
+            break;
+        }
+
+        default:
+            break;
+        }
+
+        if (cfSummaries.size() == cfIndex)
+            cfSummaries.push_back({});
+
+        // fable2-nx (port 397): an exec block; does it write the predicate?
+        uint32_t execAddress = 0;
+        switch (cfInstr.opcode)
+        {
+        case ControlFlowOpcode::Exec:
+        case ControlFlowOpcode::ExecEnd:
+            execAddress = cfInstr.exec.address;
+            break;
+        case ControlFlowOpcode::CondExec:
+        case ControlFlowOpcode::CondExecEnd:
+        case ControlFlowOpcode::CondExecPredClean:
+        case ControlFlowOpcode::CondExecPredCleanEnd:
+            execAddress = cfInstr.condExec.address;
+            break;
+        case ControlFlowOpcode::CondExecPred:
+        case ControlFlowOpcode::CondExecPredEnd:
+            execAddress = cfInstr.condExecPred.address;
+            break;
+        default:
+            break;
+        }
+        if (execAddress != 0)
+        {
+            const uint32_t execCount = cfInstr.exec.count, execSequence = cfInstr.exec.sequence;
+            for (uint32_t n = 0; n < execCount; ++n)
+            {
+                if ((execSequence >> (2 * n)) & 1)
+                    continue;  // a fetch
+                const be<uint32_t>* alu = code + (execAddress + n) * 3;
+                const uint32_t scalarOp = uint32_t(alu[0]) >> 26, vectorOp = (uint32_t(alu[2]) >> 24) & 31;
+                if ((scalarOp >= uint32_t(AluScalarOpcode::SetpEq) && scalarOp <= uint32_t(AluScalarOpcode::SetpRstr)) ||
+                    (vectorOp >= uint32_t(AluVectorOpcode::SetpEqPush) && vectorOp <= uint32_t(AluVectorOpcode::SetpGePush)))
+                {
+                    cfWritesPredicate.insert(cfIndex);
+                    break;
+                }
+            }
+        }
+    }
+
     if (!loopStarts.empty())
         simpleControlFlow = false;
+
+    // fable2-nx (2026-11-15, Fable 2's 1 MB shaders): "i: cjmp !p0, j+1; [exec blocks]; j: cjmp p0, B": jump j is reached
+    // only through i's fall-through (no other jump lands in i+1..j), where p0 is known set unless an exec block between
+    // them writes it (SETP*), so j is an unconditional jump: the Xbox 360 compiler's form of "if (!p0) { .. }" when the
+    // then-block ends where the else would. The structurizer took j for a conditional jump out of its region and sent the
+    // whole shader to the switch(pc) state machine: 9 of Fable's 130 shaders, among them the terrain pixel shader
+    // 189401DA (26 control flow instructions, 44499 Maxwell instructions, 255 registers, 52 KB of scratch) and the
+    // 1.1 MB vertex shader C6F41EDC. The same for a bool constant tested with opposite senses (nothing writes those).
+    {
+        std::unordered_map<uint32_t, std::vector<uint32_t>> jumpsInto;
+        for (uint32_t k = 0; k < cfSummaries.size(); ++k)
+            if (cfSummaries[k].kind == CfKind::Cond || cfSummaries[k].kind == CfKind::Uncond)
+                jumpsInto[cfSummaries[k].target].push_back(k);
+        for (uint32_t j = 1; j < cfSummaries.size(); ++j)
+        {
+            const auto b = cfJumpTests.find(j);
+            if (cfSummaries[j].kind != CfKind::Cond || b == cfJumpTests.end())
+                continue;
+            int64_t i = int64_t(j) - 1;
+            bool clean = true;
+            while (i >= 0 && cfSummaries[size_t(i)].kind == CfKind::None)
+            {
+                if (b->second.predicated && cfWritesPredicate.count(uint32_t(i)))
+                {
+                    clean = false;
+                    break;
+                }
+                --i;
+            }
+            if (!clean || i < 0)
+                continue;
+            const auto a = cfJumpTests.find(uint32_t(i));
+            if (cfSummaries[size_t(i)].kind != CfKind::Cond || a == cfJumpTests.end() || cfSummaries[size_t(i)].target != j + 1)
+                continue;
+            const bool sameTest = a->second.predicated == b->second.predicated &&
+                                  (a->second.predicated || a->second.boolAddress == b->second.boolAddress);
+            if (!sameTest || a->second.condition == b->second.condition)
+                continue;
+            bool onlyFallThrough = true;
+            for (uint32_t t = uint32_t(i) + 1; t <= j && onlyFallThrough; ++t)
+            {
+                const auto in = jumpsInto.find(t);
+                if (in != jumpsInto.end())
+                    for (uint32_t from : in->second)
+                        if (from != uint32_t(i))
+                            onlyFallThrough = false;
+            }
+            if (!onlyFallThrough)
+                continue;
+            // fable2-nx (2026-11-16): only a candidate. The rule is applied only to a shader the structurizer rejects
+            // without it (below): with it on every shader, the title screen stuttered and the idle demo froze, while
+            // the shaders it is for (the 9 giants) were all state-machine ones.
+            knownTakenCandidates.push_back(j);
+        }
+    }
 
     if (simpleControlFlow)
     {
@@ -2783,12 +3235,31 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         if (cfSummaries.size() > instrCount)
             cfSummaries.resize(instrCount);
 
+        // ssasr-nx (2026-11-25): do-while heads whose body is being structured (the recursion meets the head again).
+        std::unordered_set<uint32_t> doWhileOpen;
         std::function<bool(uint32_t, uint32_t, uint32_t)> structure =
             [&](uint32_t lo, uint32_t hi, uint32_t cont) -> bool
         {
             uint32_t i = lo;
             while (i < hi)
             {
+                // ssasr-nx (2026-11-25): a do-while [i, e]: its body [i, e) is a region whose continuation is the back
+                // edge e (a jump to e is the loop's "continue"; one past it would leave the loop: rejected), and the
+                // whole loop must lie inside this region.
+                auto doWhile = doWhileEndFor.find(i);
+                if (doWhile != doWhileEndFor.end() && doWhileOpen.count(i) == 0)
+                {
+                    const uint32_t e = doWhile->second;
+                    if (e >= hi)
+                        return false;
+                    doWhileOpen.insert(i);
+                    doLabels.insert(i);
+                    doWhileEnds.insert(e);
+                    if (!structure(i, e, e))
+                        return false;
+                    i = e + 1;
+                    continue;
+                }
                 const CfSummary& summary = cfSummaries[i];
                 switch (summary.kind)
                 {
@@ -2866,6 +3337,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 case CfKind::LoopEnd:
                     return false; // reached without its LoopStart
 
+                case CfKind::BackCond:
+                    return false; // ssasr-nx: a back edge reached outside its do-while (misnested)
+
                 default:
                     ++i;
                     break;
@@ -2875,12 +3349,38 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         };
 
         simpleControlFlow = structure(0, instrCount, instrCount);
+    #ifdef RENUT_RECOMP
+        // fable2-nx (2026-11-16): a shader rejected as it stands gets its known-taken jumps (above) and a second try.
+        // renut-ultimate (port 397): RENUT_RECOMP_KNOWN_TAKEN=0 in the build's environment leaves them out.
+        static const bool knownTakenOn = [] {
+            const char *v = std::getenv("RENUT_RECOMP_KNOWN_TAKEN");
+            return !(v && v[0] == '0');
+        }();
+        if (knownTakenOn && !simpleControlFlow && !knownTakenCandidates.empty())
+        {
+            ifEndLabels.clear();
+            elseLabels.clear();
+            for (const uint32_t j : knownTakenCandidates)
+            {
+                if (j < cfSummaries.size())
+                {
+                    cfSummaries[j].kind = CfKind::Uncond;
+                    knownTakenJumps.insert(j);
+                }
+            }
+            simpleControlFlow = structure(0, instrCount, instrCount);
+            if (!simpleControlFlow)
+                knownTakenJumps.clear();
+        }
+    #endif
     }
 
     if (!simpleControlFlow)
     {
         ifEndLabels.clear();
         elseLabels.clear();
+        doLabels.clear();
+        doWhileEnds.clear();
     }
 #else
     while (instrAddress < instrSize)
@@ -2947,9 +3447,14 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\t\t{\n";
     }
 
+    uint32_t pc = 0;
+
+#ifdef RENUT_RECOMP
+    for (const auto& cfInstr : cfs)
+    {
+#else
     controlFlowCode = code;
     instrAddress = 0;
-    uint32_t pc = 0;
 
     while (instrAddress < instrSize)
     {
@@ -2960,6 +3465,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
         for (auto& cfInstr : controlFlow)
         {
+#endif
             if (!simpleControlFlow)
             {
                 indentation = 3;
@@ -2987,6 +3493,15 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += "}\n";
                     indent();
                     out += "else\n";
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                }
+                // ssasr-nx (2026-11-25): a do-while opens at its head, after the regions closing there.
+                if (doLabels.count(pc) != 0)
+                {
+                    indent();
+                    out += "do\n";
                     indent();
                     out += "{\n";
                     ++indentation;
@@ -3132,7 +3647,12 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             case ControlFlowOpcode::CondJmp:
             {
-                if (cfInstr.condJmp.isUnconditional)
+#ifdef RENUT_RECOMP
+                const bool knownTaken = simpleControlFlow && knownTakenJumps.count(pc - 1) != 0;  // fable2-nx
+#else
+                const bool knownTaken = false;
+#endif
+                if (cfInstr.condJmp.isUnconditional || knownTaken)
                 {
                     // Structured mode: the then-branch exit jump was consumed by
                     // the "} else {" emitted at the next instruction.
@@ -3142,6 +3662,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                         out += "\t\t\tcontinue;\n";
                     }
                 }
+            #ifdef RENUT_RECOMP
+                // ssasr-nx (2026-11-25): a do-while's back edge (pc was advanced past this instruction): the loop
+                // repeats while the jump would be taken, the state machine's own condition (no inversion).
+                else if (simpleControlFlow && doWhileEnds.count(pc - 1) != 0)
+                {
+                    --indentation;
+                    indent();
+                    if (cfInstr.condJmp.isPredicated)
+                    {
+                        println("}} while ({}p0);", cfInstr.condJmp.condition ? "" : "!");
+                    }
+                    else
+                    {
+                        const bool jumpIfSet = cfInstr.condJmp.condition;
+                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
+                        if (findResult != boolConstants.end())
+                            println("}} while ({}{});", jumpIfSet ? "" : "!", findResult->second);
+                        else
+                            println("}} while ({}BOOL_BIT({}));", jumpIfSet ? "" : "!", uint32_t(cfInstr.condJmp.boolAddress));
+                    }
+                }
+            #endif
                 else
                 {
                     indent();
@@ -3388,11 +3930,15 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 indent();
                 out += "}\n";
             }
+#ifdef RENUT_RECOMP
+    }
+#else
         }
 
         controlFlowCode += 3;
         instrAddress += 12;
     }
+#endif
 
     if (!simpleControlFlow)
     {

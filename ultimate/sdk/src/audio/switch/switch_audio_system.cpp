@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <malloc.h>
 
 #include <rex/assert.h>
 #include <rex/audio/conversion.h>
@@ -145,11 +146,17 @@ bool SwitchAudioDriver::MixFrameInto(float* stereo_out, const StereoFold& fold, 
   }
   std::array<float, kChannelSamples * 2> folded;
   bool rest_silent = false;  // blur-nx (2026-11-13, #62)
+  uint32_t non_finite = 0;
   const float frame_gain = gain * StereoFrameGain(frame, kChannelSamples, &rest_silent);
   if (rest_silent) {
-    conversion::front_2_of_6_BE_to_interleaved_2_LE(folded.data(), frame, kChannelSamples, fold.scale * frame_gain);
+    conversion::front_2_of_6_BE_to_interleaved_2_LE(folded.data(), frame, kChannelSamples,
+                                                    fold.scale * frame_gain, &non_finite);
   } else {
-    conversion::sequential_6_BE_to_interleaved_2_LE(folded.data(), frame, kChannelSamples, fold, frame_gain);
+    conversion::sequential_6_BE_to_interleaved_2_LE(folded.data(), frame, kChannelSamples, fold,
+                                                    frame_gain, &non_finite);
+  }
+  if (non_finite != 0) [[unlikely]] {
+    RexSwitchPerfAdd(59, non_finite);
   }
   for (size_t i = 0; i < folded.size(); ++i) {
     stereo_out[i] += folded[i];
@@ -285,7 +292,7 @@ bool SwitchAudioSystem::StartOutput() {
   }
 
   for (size_t i = 0; i < kBufferCount; ++i) {
-    output->samples[i] = static_cast<s16*>(std::aligned_alloc(0x1000, kBufferAllocBytes));
+    output->samples[i] = static_cast<s16*>(memalign(0x1000, kBufferAllocBytes));
     if (!output->samples[i]) {
       REXLOG_ERROR("SwitchAudioSystem: out of memory for audio buffers");
       output_ = std::move(output);
@@ -382,17 +389,25 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
   // How much the mix saturates before it is clipped (the crackling in handheld mode). Counting only.
   float pico = 0.0f;
   uint32_t saturated = 0;
+  uint32_t extra_non_finite = 0;
   if (REXCVAR_GET(audio_mute)) {
     std::memset(samples, 0, kBufferBytes);
   } else {
     for (size_t i = 0; i < output.mix.size(); ++i) {
-      const float value = std::isfinite(output.mix[i]) ? output.mix[i] : 0.0f;
+      float value = output.mix[i];
+      if (!std::isfinite(value)) [[unlikely]] {
+        ++extra_non_finite;
+        value = 0.0f;
+      }
       const float magnitude = std::fabs(value);
       pico = std::max(pico, magnitude);
       saturated += magnitude > 1.0f ? 1 : 0;
       samples[i] = static_cast<s16>(std::lrint(std::clamp(value, -1.0f, 1.0f) * 32767.0f));
       pcm_nonzero |= samples[i] != 0;
     }
+  }
+  if (extra_non_finite != 0) [[unlikely]] {
+    RexSwitchPerfAdd(59, extra_non_finite);
   }
   RexSwitchPerfAdd(21, saturated);
   RexSwitchPerfAdd(22, pico >= 0.98f ? 1 : 0);

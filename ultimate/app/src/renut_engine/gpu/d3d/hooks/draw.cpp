@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 
 #include "renut_engine/gpu/banjo_renut_select.h"
@@ -39,6 +40,20 @@
 #include "renut_engine/gpu/backend/video.h"
 #include "profiler/profiler.h"  // katamari-nx: the frame boundary at Present
 #include <atomic>
+#include <rex/cvar.h>
+
+// deadpool-nx (2026-11-17, its checkpoint 8c90b5ca): D3DDevice_DrawIndexedVerticesUP below.
+// Port 441 (Theft4-NX's R3: one inline draw's vertices fit in 1 MiB in GTA IV, whose guest physical memory is short).
+REXCVAR_DEFINE_INT32(renut_vertices_scratch_mb, 4, "Renut",
+                     "The guest scratch Begin*Vertices hands out, per device, in MiB: 1 to 16 (a draw larger than it is "
+                     "refused, as before at 4). A port short of guest physical memory can take 1. 4: as before")
+    .range(1, 16)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(deadpool_up_min_vertex, true, "Banjo/Enhancements",
+                    "deadpool-nx (exact for legal indices): DrawIndexedVerticesUP copies the NumVertices vertices from "
+                    "MinVertexIndex on (the base vertex -MinVertexIndex), not MinVertexIndex + NumVertices from vertex 0, "
+                    "and a draw with no vertex or no index is not queued. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 using namespace renut::gpu;
 
@@ -74,7 +89,7 @@ u32 VerticesScratch(u32 device) {
   std::lock_guard lock(g_vertices_scratch_mutex);
   u32 &scratch = g_vertices_scratch[device];
   if (!scratch)
-    scratch = records::AllocPhysicalBlock(kVerticesScratchSize);
+    scratch = records::AllocPhysicalBlock(VerticesScratchSize());
   t_device[slot] = device;
   t_scratch[slot] = scratch;
   return scratch;
@@ -196,15 +211,22 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
                                           u32 index_format, u32 vertex_data, u32 stride) {
   if (!Active() || !index_data || !vertex_data)
     return;
+  // deadpool-nx (deadpool_up_min_vertex): the vertices the indices can name only (D3D: MinVertexIndex <= every index <
+  // MinVertexIndex + NumVertices); BindStreams reads from base vertex + the lowest index, the same vertex as before.
+  static const bool up_min_vertex = REXCVAR_GET(deadpool_up_min_vertex);
+  if (up_min_vertex && (!num_vertices || !index_count))
+    return;
   DrawCall call;
   call.primitive = primitive;
   call.indexed = true;
+  if (up_min_vertex)
+    call.base_vertex = -i32(min_vertex);
   call.count = index_count;
   call.up_indices = GuestPtr<const u8>(index_data);
   call.up_indices_32 = (index_format & 4) != 0;  // D3DFMT_INDEX32
-  call.up_vertices = GuestPtr<const u8>(vertex_data);
+  call.up_vertices = GuestPtr<const u8>(up_min_vertex ? vertex_data + min_vertex * stride : vertex_data);
   call.up_stride = stride;
-  call.up_vertex_count = min_vertex + num_vertices;
+  call.up_vertex_count = up_min_vertex ? num_vertices : min_vertex + num_vertices;
   const u32 vertex_bytes = call.up_vertex_count * stride;
   const u32 index_bytes = index_count * (call.up_indices_32 ? 4 : 2);
   if (IsRecordingCommandBuffer(device))
@@ -220,7 +242,7 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
 // device's next hook (FlushDeferredVertices).
 u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride) {
   const u64 bytes = u64(vertex_count) * stride;
-  if (!bytes || bytes > kVerticesScratchSize)
+  if (!bytes || bytes > VerticesScratchSize())
     return 0;
   // The inline end: m_pRing = [device + kDeviceOffsetVerticesRingEnd].
   StoreU32(device + d3d::kDeviceOffsetVerticesRingEnd,
@@ -409,7 +431,7 @@ static void BeginTilingImpl(u32 device, u32 count, u32 rects_va, u32 color_va, u
     // after the clear.
     float viewport[6];
     for (u32 i = 0; i < 6; ++i)
-      viewport[i] = d.F(0x3160 + i * 4);  // katamari-nx: 0x3170->0x3160
+      viewport[i] = d.F(d3d::kDeviceOffsetViewport + i * 4);  // dmc_devil-nx: d3d.h's (katamari-nx: 0x3170->0x3160)
     i32 scissor[4];
     for (u32 i = 0; i < 4; ++i)
       scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));
@@ -581,7 +603,7 @@ void D3DDevice_Present_hook(u32 device) {
   FlushDeferredVertices(device);
   float viewport[6];
   for (u32 i = 0; i < 6; ++i)
-    viewport[i] = d.F(0x3160 + i * 4);  // katamari-nx: 0x3170->0x3160
+    viewport[i] = d.F(d3d::kDeviceOffsetViewport + i * 4);  // dmc_devil-nx: d3d.h's (katamari-nx: 0x3170->0x3160)
   i32 scissor[4];
   for (u32 i = 0; i < 4; ++i)
     scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));

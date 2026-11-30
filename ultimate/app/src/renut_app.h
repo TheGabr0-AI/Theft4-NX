@@ -14,7 +14,7 @@
 #include "renut_engine/mnk_controls.h"
 #include "renut_engine/Timer.h"
 #include "renut_engine/Fps.h"
-#include "renut_engine/perf/frame_stats.h"  // Theft4-NX (U22): the debug overlay's frame statistics
+#include "renut_engine/perf/frame_stats.h"  // port 430 (Theft4-NX U22): the debug overlay's frame statistics
 #include "renut_engine/hooks.h"
 // katamari-nx: N&B's title update is not part of this port (Beautiful Katamari has no title update in the user's
 // files). The DLC installer is (2026-10-31, the user's 16 DLC packages): reNut upstream's, game-agnostic.
@@ -22,6 +22,7 @@
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
+#include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
 #include "me/me_native_system.h"
 // banjo-nx (2026-10-16): Renut's Direct3D-level renderer, the boot choice banjo_renderer = "renut"
 // (app/src/renut_engine/gpu, tools/renut_gpu_import.py, docs/renut-renderer-port.md).
@@ -47,12 +48,25 @@ void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur
 #endif
 #include <rex/ui/window.h>
 //#include <rex/discord_rpc.h>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <thread>
 
 REXCVAR_DECLARE(bool, banjo_show_fps);  // banjo-nx (2026-10-21): profiler/profiler.cpp
+REXCVAR_DECLARE(bool, switch_apm_on_thread);  // port 395 (Gears-NX): main.cpp
+REXCVAR_DECLARE(bool, banjo_diag_runtime_census);  // cpu/banjo_codegen_checks.cpp
+// S4ep2-XBLA-nx (s4ep2_frame_capture, s4ep2_capture_combo): the frame captures' request (render/draw.cpp) and the
+// Switch input driver's L3 + R3 hook (sdk/src/input/switch/switch_input_driver.cpp).
+namespace renut::gpu {
+void S4CaptureRequest(int delay_ms, const char *why);
+}
+#if REX_PLATFORM_SWITCH
+extern void (*rex_switch_capture_combo)();
+#endif
 
 REXCVAR_DECLARE(bool, banjo_mesa_disk_cache_off);
 REXCVAR_DECLARE(bool, masseffect_nvk_cache_per_stage);
@@ -124,9 +138,9 @@ public:
         // no context at all. The emulated GPU is a reference image: no overlays.
         if (!banjo::renut_gpu::Active()) return;
 #endif
-        // Theft4-NX (U22): the SDK's debug overlay (F3, the "Debug" window; L+R+Up opened it on the Switch until U20)
-        // drew an empty window: nothing ever gave it the game's frame statistics (SetGuestFrameStats had no caller).
-        // Renut's own (one game frame = one D3DDevice_Swap).
+        // Port 430 (2026-11-30; Theft4-NX's U22): the SDK's debug overlay (F3, the "Debug" window) drew an empty
+        // window: nothing gave it the game's frame statistics (SetGuestFrameStats had no caller). Renut's own (one game
+        // frame = one D3DDevice_Swap). UI only.
         SetGuestFrameStats([] {
             const renut::frame_stats::Snapshot snap = renut::frame_stats::Get();
             rex::ui::FrameStats f;
@@ -142,9 +156,17 @@ public:
         fpsManager.GetCreateCounter("Shown");  // port 196 (S4ep1-nx's): made here, before the display thread ticks it
         drawer->AddDialog(fps_dialog_.get());
         drawer->AddDialog(new RenuLogOverlayDialog(drawer));
+#if REX_PLATFORM_SWITCH
+        // S4ep2-XBLA-nx (s4ep2_capture_combo): L3 + R3 asks for a frame capture (nothing without s4ep2_frame_capture).
+        if (REXCVAR_QUERY(bool, s4ep2_capture_combo) && REXCVAR_QUERY(bool, s4ep2_frame_capture))
+          rex_switch_capture_combo = [] { renut::gpu::S4CaptureRequest(0, "button (L3 + R3)"); };
+#endif
         // CPU/GPU profiler window ported from UnleashedRecomp (F5 / banjo_show_profiler).
         profiler_dialog_ = std::make_unique<ProfilerOverlayDialog>(drawer);
         drawer->AddDialog(profiler_dialog_.get());
+        // S4ep2-XBLA-nx (2026-11-19): the shaders prepared before the game (s4ep2_prepare_shaders_list); no frame asked
+        // for unless that runs (Switch builds only).
+        RegisterShaderPrepScreen(drawer);
         // blur-nx (2026-11-18, the user's request): the game menu. Attached for good (its constructor adds it), it
         // asks for no ImGui frame while closed (WantsFrame), so the drawer builds none for it then.
         game_menu_ = std::make_unique<blur::GameMenuDialog>(drawer, config_path(), [this] { return runtime(); },
@@ -200,7 +222,13 @@ public:
         // (rex_stderr.log) and requests nothing when docked.
         if (banjo::EnhancementActive(banjo::EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_boost))) {
             RexSwitchApmRequestGpuMhz(460);
-            RexSwitchApmApply();
+            // Port 395 (Gears-NX, 2026-11-27): on a thread of its own (switch_apm_on_thread): its StillMemoryDuring poll
+            // held the start about 1.5 s before the window was made. Joined at OnShutdown (std::thread::detach throws
+            // ENOSYS on the Switch).
+            if (REXCVAR_GET(switch_apm_on_thread))
+                apm_thread_ = std::thread([] { RexSwitchApmApply(); });
+            else
+                RexSwitchApmApply();
         }
 #endif
 #if BANJO_RENUT_RENDERER
@@ -278,6 +306,24 @@ public:
 #endif
         // The PGO-instrumented build (BANJO_PGO=generate) saves its counts to pgo/ every 2 minutes (nothing otherwise).
         banjo::pgo::Start();
+        // Port 395 (Gears-NX): the runtime census's "[census]" lines come with Renut's 10 s line, which the emulated GPU
+        // (banjo_renderer = "emulated") never runs: with Renut off and banjo_diag_runtime_census on, a thread of its own
+        // reports them every 10 s (CG-13's census of a game on the emulated GPU).
+        bool renut_active = false;
+#if BANJO_RENUT_RENDERER
+        renut_active = banjo::renut_gpu::Active();
+#endif
+        if (!renut_active && REXCVAR_GET(banjo_diag_runtime_census)) {
+            census_reporter_ = std::thread([this] {
+                auto next = std::chrono::steady_clock::now();
+                while (!census_stop_.load(std::memory_order_relaxed)) {
+                    next += std::chrono::seconds(10);
+                    while (!census_stop_.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < next)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                    if (!census_stop_.load(std::memory_order_relaxed)) banjo::CodegenChecksReport(10);
+                }
+            });
+        }
     }
 
     // The PGO-instrumented build saves its counts when the game loses focus (HOME menu): it may be closed from there.
@@ -286,6 +332,23 @@ public:
     }
 
     void OnShutdown() override {
+        // Port 269 (2026-11-24, the Peggle 2 session's finding): the app's own dialogs go first, while the SDK's
+        // ImGuiDrawer still exists. ReXApp::OnDestroy frees the drawer right after OnShutdown, and these members
+        // were destroyed only later, in the app's destructor: each ImGuiDialog destructor calls the freed drawer's
+        // RemoveDialog, and Peggle 1's normal quit (the game ending its title) faulted at 0x0 in
+        // ImGui::IsAnyMouseDown (~GameMenuDialog -> ~ImGuiDialog -> ImGuiDrawer::ClearInput). The game menu first, as
+        // Peggle's fix; the overlays the same way. OnDestroy runs this on the UI thread, where the overlay pump records
+        // them (app_integration.cpp); port 159's close path runs it on a worker while the UI thread waits for it.
+        game_menu_.reset();
+        profiler_dialog_.reset();
+        fps_dialog_.reset();
+        // Port 395 (Gears-NX): the census reporter and the APM thread (both empty unless started).
+        census_stop_.store(true, std::memory_order_relaxed);
+        if (census_reporter_.joinable()) census_reporter_.join();
+        if (apm_thread_.joinable()) apm_thread_.join();
+#if !REX_PLATFORM_SWITCH
+        mnk_dialog_.reset();
+#endif
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();
 #endif
@@ -375,4 +438,7 @@ private:
     std::unique_ptr<FpsOverlayDialog> fps_dialog_;
     std::unique_ptr<ProfilerOverlayDialog> profiler_dialog_;
     std::unique_ptr<blur::GameMenuDialog> game_menu_;  // blur-nx (2026-11-18)
+    std::thread census_reporter_;  // port 395 (Gears-NX): the census under the emulated GPU (OnPostSetup)
+    std::thread apm_thread_;       // port 395 (Gears-NX): the handheld GPU profile (OnPreSetup)
+    std::atomic<bool> census_stop_{false};
 };

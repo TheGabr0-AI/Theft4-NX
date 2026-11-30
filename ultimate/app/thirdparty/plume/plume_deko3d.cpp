@@ -26,6 +26,9 @@
 extern "C" u32 __nx_nv_transfermem_size;
 // theft4-nx (2026-11-19, U20): the uam and spare-chunk threads named for the profile and GTA IV's thread layout.
 extern "C" void RexSwitchPerfSetThreadName(u32 handle, const char* name);
+// blur-nx (2026-11-23, the boot crash): switch_perf.cpp's nvMapCreate / GPU-mapping retries report through it (set at
+// device creation to this log).
+extern "C" void (*RexSwitchNvRetryLogHook)(const char *line);
 
 namespace plume {
     // ---- helpers
@@ -152,6 +155,7 @@ namespace plume {
     // Deko3DSetDedicatedTargets.
     static Deko3DDevice *g_imageDevice = nullptr;
     static std::atomic<bool> g_dedicatedTargets{true};
+    static std::atomic<uint32_t> g_imagePoolMb{64};  // fable2-nx (2026-11-17): Deko3DSetImagePoolMb
     // banjo-nx (2026-11-20, Deko3DHurryCompiles): threads waiting for a pipeline a background thread builds; while any
     // does, the blocking compiles skip the compile rest (banjo_deko3d_background_compile_share).
     static std::atomic<int> g_compileHurry{0};
@@ -194,13 +198,24 @@ namespace plume {
     static std::unordered_map<DkMemBlock, std::pair<uintptr_t, uint64_t>> g_regionBlocks;
     static uint64_t g_regionRefused = 0;
 
-    // newlib's end moved to 'end' under malloc's lock; lowering keeps kRegionNewlibSlack above its break.
+    // sasrt-nx 1.0.1 (2026-11-24): the room left to newlib (plume_deko3d.h, Deko3DSetRegionCpuReserve); kRegionNewlibSlack
+    // until set. g_regionReserveRefused counts the growths and newlib fallbacks it refused.
+    static std::atomic<uint64_t> g_regionCpuReserve{kRegionNewlibSlack};
+    static std::atomic<uint64_t> g_regionReserveRefused{0};
+    void Deko3DSetRegionCpuReserve(uint64_t bytes) {
+        g_regionCpuReserve.store(std::max<uint64_t>(bytes, kRegionNewlibSlack), std::memory_order_relaxed);
+    }
+
+    // newlib's end moved to 'end' under malloc's lock; lowering keeps the CPU side's reserve (kRegionNewlibSlack before
+    // sasrt-nx 1.0.1) above its break.
     static bool regionMoveHeapEnd(uintptr_t end, bool lowering) {
         __malloc_lock(_REENT);
         const uintptr_t brk = reinterpret_cast<uintptr_t>(sbrk(0));
-        const bool ok = !lowering || end >= brk + kRegionNewlibSlack;
+        const bool ok = !lowering || end >= brk + g_regionCpuReserve.load(std::memory_order_relaxed);
         if (ok)
             fake_heap_end = reinterpret_cast<char *>(end);
+        else
+            g_regionReserveRefused.fetch_add(1, std::memory_order_relaxed);
         __malloc_unlock(_REENT);
         return ok;
     }
@@ -210,6 +225,23 @@ namespace plume {
         if (!g_regionOn || !g_region.high)
             return 0;
         return g_region.giveBackBottom(kRegionStep, [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
+    }
+
+    // sasrt-nx 1.0.1 (2026-11-24): newlib's last chance. The app's _sbrk_r (app/src/blur_small_alloc.cpp, under malloc's
+    // lock) calls this when a move of the break would pass the heap's end: the region's free bottom goes back to newlib
+    // and the move is tried again. The region's lock is only tried: its holders take malloc's lock inside it
+    // (regionMoveHeapEnd), so waiting for it here, under malloc's lock, could deadlock; held (another thread, or this one
+    // allocating inside the region's code: libnx's mutex refuses a try by its owner too), nothing is given and malloc
+    // fails as before. regionMoveHeapEnd takes malloc's lock again on this thread: it is recursive.
+    // giveBackBottomInPlace, not giveBackBottom (sasrt-nx, 2026-11-24, after 1.0.1): this runs inside newlib's
+    // malloc_extend_top, which keeps the old top chunk's address and size across its sbrk call; giveBackBottom's map
+    // erase and emplace would free and malloc a node there, and a node freed into the top chunk or carved from it leaves
+    // the top chunk's recorded size wrong.
+    extern "C" uint64_t plume_region_give_back_for_sbrk(void) {
+        std::unique_lock<std::mutex> lock(g_regionMutex, std::try_to_lock);
+        if (!lock.owns_lock() || !g_regionOn || !g_region.high)
+            return 0;
+        return g_region.giveBackBottomInPlace(kRegionStep, [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
     }
 
     static std::atomic<bool> g_imageBestFit{true};  // sasrt-nx (2026-11-09 night; port 58): Deko3DSetImageBestFit
@@ -236,6 +268,8 @@ namespace plume {
         out.givebacks = g_region.givebacks;
         out.givenBack = g_region.givenBack;
         out.refused = g_regionRefused;
+        out.freeBottom = g_region.freeBottom();  // sasrt-nx 1.0.1
+        out.reserveRefused = g_regionReserveRefused.load(std::memory_order_relaxed);
     }
 
     // FNV-1a 64: the variant cache key (tools/deko3d_shaders.py computes the same over the same text).
@@ -303,10 +337,12 @@ namespace plume {
         case RenderFormat::R32G32_SINT: return DkImageFormat_RG32_Sint;
         case RenderFormat::R8G8B8A8_TYPELESS:
         case RenderFormat::R8G8B8A8_UNORM: return DkImageFormat_RGBA8_Unorm;
+        case RenderFormat::R8G8B8A8_UNORM_SRGB: return DkImageFormat_RGBA8_Unorm_sRGB;  // dmc_devil-nx
         case RenderFormat::R8G8B8A8_UINT: return DkImageFormat_RGBA8_Uint;
         case RenderFormat::R8G8B8A8_SNORM: return DkImageFormat_RGBA8_Snorm;
         case RenderFormat::R8G8B8A8_SINT: return DkImageFormat_RGBA8_Sint;
         case RenderFormat::B8G8R8A8_UNORM: return DkImageFormat_BGRA8_Unorm;
+        case RenderFormat::B8G8R8A8_UNORM_SRGB: return DkImageFormat_BGRA8_Unorm_sRGB;  // dmc_devil-nx
         case RenderFormat::R16G16_TYPELESS:
         case RenderFormat::R16G16_FLOAT: return DkImageFormat_RG16_Float;
         case RenderFormat::R16G16_UNORM: return DkImageFormat_RG16_Unorm;
@@ -769,7 +805,21 @@ namespace plume {
         const uint32_t alignment = dkImageLayoutGetAlignment(&layout);
         // sasrt-nx (2026-11-09, Deko3DSetDedicatedTargets; port 58): a render or depth target of 1 MB or more in its own chunk.
         const bool dedicated = render && size >= (uint64_t(1) << 20) && g_dedicatedTargets.load(std::memory_order_relaxed);
-        if (size > 0xFFFFFFFFull || !device->imageAlloc(uint32_t(size), alignment, alloc, dedicated)) {
+        // fable2-nx (2026-11-17, Deko3DSetImagePoolMb): the layout's key (what dkImageLayoutInitialize was given, after
+        // tileSizeFix) and the memory's kind; a ready pooled image of the same key is this texture, as made before.
+        poolKey[0] = uint64_t(m.type) | uint64_t(m.format) << 8 | uint64_t(m.msMode) << 16 | uint64_t(m.mipLevels) << 24 |
+                     uint64_t(m.flags) << 32 | uint64_t(dedicated) << 63;
+        poolKey[1] = uint64_t(m.dimensions[0]) | uint64_t(m.dimensions[1]) << 32;
+        poolKey[2] = uint64_t(m.dimensions[2]) | uint64_t(m.pitchStride) << 32;  // pitchStride: a union with tileSize
+        if (g_imagePoolMb.load(std::memory_order_relaxed) && size <= 0xFFFFFFFFull &&
+            device->takePooledImage(poolKey, alloc, image, compressed)) {
+            g_deko3dStats.imageBytes += alloc.size;
+            valid = true;
+            return;
+        }
+        if (size > 0xFFFFFFFFull || (!device->imageAlloc(uint32_t(size), alignment, alloc, dedicated) &&
+                                     !(device->dropImagePool() &&
+                                       device->imageAlloc(uint32_t(size), alignment, alloc, dedicated)))) {
             g_memoryEmergency.store(true, std::memory_order_relaxed);  // sasrt-nx (2026-11-09 night; port 58)
             logf("texture %ux%ux%u format %d: no memory for %" PRIu64 " bytes", desc.width, desc.height, desc.depth,
                  int(desc.format), size);
@@ -784,8 +834,77 @@ namespace plume {
         Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
         if (valid && ownsMemory) {
             g_deko3dStats.imageBytes -= alloc.size;
-            device->retire(alloc, nullptr);
+            if (g_imagePoolMb.load(std::memory_order_relaxed) && alloc.chunk >= 0 && poolKey[0])
+                device->retirePooled(poolKey, alloc, image, compressed);
+            else
+                device->retire(alloc, nullptr);
         }
+    }
+
+    // ssasr-nx (2026-11-28, ssasr_handover_pingpong): see plume_deko3d.h. The layout maker as the constructor fills it for
+    // a 2D single-sampled colour image of one level, at the alias's height; the image over the source's memory block and
+    // offset. deko3d lays a block-linear image out in blocks of 16 GOBs (128 rows) for both heights here (tileSizeFix leaves
+    // either alone: neither image is short enough to shrink its tiles), so row r of the alias is row r of the source.
+    RenderTexture *Deko3DRowAlias(const RenderTexture *source, uint32_t rows) {
+        const auto *src = static_cast<const Deko3DTexture *>(source);
+        if (!src || !src->valid || src->aliasOf || src->type != DkImageType_2D)
+            return nullptr;
+        const RenderTextureDesc &d = src->desc;
+        if ((d.flags & RenderTextureFlag::DEPTH_TARGET) || d.multisampling.sampleCount > RenderSampleCount::COUNT_1 ||
+            d.mipLevels > 1 || d.arraySize > 1 || rows >= d.height)
+            return nullptr;
+        if (src->rowAlias && src->rowAliasRows == rows)
+            return src->rowAlias.get();
+        if (rows < 256 || (rows + 127) / 128 != (d.height + 127) / 128)
+            return nullptr;
+        auto maker = [&](uint32_t height, DkImageLayout &layout) {
+            DkImageLayoutMaker m;
+            dkImageLayoutMakerDefaults(&m, src->device->dk);
+            m.type = DkImageType_2D;
+            m.format = src->format;
+            m.msMode = DkMsMode_1x;
+            m.dimensions[0] = std::max<uint32_t>(d.width, 1);
+            m.dimensions[1] = height;
+            m.dimensions[2] = 0;
+            m.mipLevels = 1;
+            uint32_t flags = 0;
+            if (d.flags & RenderTextureFlag::RENDER_TARGET) {
+                flags |= DkImageFlags_UsageRender;
+                if (src->compressed)
+                    flags |= DkImageFlags_HwCompression;
+            }
+            if (d.flags & (RenderTextureFlag::UNORDERED_ACCESS | RenderTextureFlag::STORAGE))
+                flags |= DkImageFlags_UsageLoadStore;
+            if (canUse2DEngine(src->format))
+                flags |= DkImageFlags_Usage2DEngine;
+            m.flags = flags;
+            tileSizeFix(m, height);
+            dkImageLayoutInitialize(&layout, &m);
+            return m.flags & DkImageFlags_CustomTileSize;
+        };
+        DkImageLayout whole{}, part{};
+        // Neither height may have had its tiles shrunk (the same 16-GOB tiles), and the alias may not reach past the source.
+        if (maker(d.height, whole) || maker(rows, part))
+            return nullptr;
+        if (dkImageLayoutGetSize(&whole) != dkImageLayoutGetSize(&src->layout) ||
+            dkImageLayoutGetAlignment(&whole) != dkImageLayoutGetAlignment(&src->layout) ||
+            dkImageLayoutGetSize(&part) > dkImageLayoutGetSize(&whole) ||
+            dkImageLayoutGetAlignment(&part) != dkImageLayoutGetAlignment(&whole))
+            return nullptr;
+        auto t = std::make_unique<Deko3DTexture>(src->device);
+        t->desc = d;
+        t->desc.height = rows;
+        t->layout = part;
+        t->format = src->format;
+        t->type = DkImageType_2D;
+        t->ownsMemory = false;
+        t->compressed = src->compressed;
+        t->aliasOf = src;
+        dkImageInitialize(&t->image, &t->layout, src->alloc.block, src->alloc.offset);
+        t->valid = true;
+        src->rowAlias = std::move(t);
+        src->rowAliasRows = rows;
+        return src->rowAlias.get();
     }
 
     DkImageView Deko3DTexture::defaultView() const {
@@ -1088,6 +1207,7 @@ namespace plume {
     }
 
     void Deko3DSetDedicatedTargets(bool on) { g_dedicatedTargets.store(on, std::memory_order_relaxed); }
+    void Deko3DSetImagePoolMb(uint32_t mb) { g_imagePoolMb.store(mb, std::memory_order_relaxed); }
 
     // sasrt-nx (2026-11-11, Deko3DSetTargetBlockCacheMb)
     static std::atomic<uint64_t> g_targetCacheCap{0};
@@ -1198,6 +1318,7 @@ namespace plume {
                      __nx_nv_transfermem_size >> 10, used >> 10, total >> 10);
             }
         }
+        RexSwitchNvRetryLogHook = [](const char *line) { logf("%s", line); };  // blur-nx (2026-11-23)
         DkDeviceMaker dm;
         dkDeviceMakerDefaults(&dm);
         dm.cbDebug = debugCallback;
@@ -1219,7 +1340,9 @@ namespace plume {
         qm.flushThreshold = qm.commandMemorySize / 8;
         // Scratch (local) memory per warp: Renut's biggest vertex shaders need 32 KB (uam's DKSH headers; 81 of the 4,881
         // need some), variants maybe more: 64 KB a warp (about 8 MB for the GPU's warps).
-        qm.perWarpScratchMemorySize = 64u << 10;
+        // fable2-nx (2026-11-11): 128 KB; Fable 2's biggest mesh vertex shader (vs_C6F41EDC5FB1189C) needed 96,256
+        // bytes and was not loaded ("needs 96256 bytes of scratch a warp, the queue has 65536").
+        qm.perWarpScratchMemorySize = 128u << 10;
         perWarpScratch = qm.perWarpScratchMemorySize;
         queue = dkQueueCreate(&qm);
         if (!queue) {
@@ -1431,6 +1554,25 @@ namespace plume {
                 return block;
             }
             // No room above newlib's break: newlib's heap, as before.
+            // sasrt-nx 1.0.1 (2026-11-24): but not below the CPU side's reserve (Deko3DSetRegionCpuReserve): the region
+            // was refused for it, and taking the same bytes from newlib here would spend it all the same. The block
+            // fails as one newlib cannot give does (below: the memory emergency), which the governor answers.
+            if (g_region.high) {
+                const uintptr_t brk = reinterpret_cast<uintptr_t>(sbrk(0));
+                const uintptr_t end = reinterpret_cast<uintptr_t>(fake_heap_end);
+                const uint64_t room = end > brk ? uint64_t(end - brk) : 0;
+                if (room < uint64_t(m.size) + g_regionCpuReserve.load(std::memory_order_relaxed)) {
+                    g_regionReserveRefused.fetch_add(1, std::memory_order_relaxed);
+                    total.fetch_sub(m.size);
+                    g_memoryEmergency.store(true, std::memory_order_relaxed);
+                    static std::atomic<uint32_t> reserveLogged{0};
+                    if (reserveLogged.fetch_add(1, std::memory_order_relaxed) < 16)
+                        logf("GPU region: a %s of %u KiB not made from the heap: %" PRIu64 " MB left there, under the CPU "
+                             "side's reserve of %" PRIu64 " MB (sasrt_region_cpu_reserve_mb)", what, size >> 10,
+                             room >> 20, g_regionCpuReserve.load(std::memory_order_relaxed) >> 20);
+                    return nullptr;
+                }
+            }
         }
         void *probe = memalign(DK_MEMBLOCK_ALIGNMENT, m.size);
         if (!probe) {
@@ -1638,7 +1780,9 @@ namespace plume {
     void Deko3DDevice::spareWorker() {
         // The uam thread's place: off the render thread's core, below the game's threads (the priority the process
         // allows at or above the asked one, as compileWorker takes it).
-        if (g_deko3dOptions.compileCore >= 0)
+        if (g_deko3dOptions.placeCompileThread)  // sasrt-nx (2026-11-22): the compiles float (see the option)
+            g_deko3dOptions.placeCompileThread();
+        else if (g_deko3dOptions.compileCore >= 0)
             svcSetThreadCoreMask(CUR_THREAD_HANDLE, g_deko3dOptions.compileCore, 1u << g_deko3dOptions.compileCore);
         s32 asked = g_deko3dOptions.compilePriority, priority = -1;
         if (asked > 0) {
@@ -1651,6 +1795,8 @@ namespace plume {
             }
             svcSetThreadPriority(CUR_THREAD_HANDLE, u32(asked));
         }
+        if (g_deko3dOptions.nameThread)  // port 431
+            g_deko3dOptions.nameThread("rnbg spare");
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
         logf("image heap: the spare-chunk thread started (core %d, priority 0x%X; Deko3DSetImageSpareChunk)",
              g_deko3dOptions.compileCore, uint32_t(priority));
@@ -1828,6 +1974,71 @@ namespace plume {
         retired.push_back({submitSerial.load(std::memory_order_acquire), image, block});
     }
 
+    // fable2-nx (2026-11-17, Deko3DSetImagePoolMb).
+    bool Deko3DDevice::takePooledImage(const uint64_t key[3], Deko3DImageAlloc &alloc, DkImage &image, bool &compressed) {
+        // Port 451: no lock, no scan while no pooled image is ready (poolReadyCount mirrors poolReady.size(), written under
+        // retireMutex); a miss counted as before.
+        if (poolReadyCount.load(std::memory_order_acquire) == 0) {
+            poolMissesUnlocked.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(retireMutex);
+        for (size_t i = poolReady.size(); i-- > 0;) {
+            PooledImage &p = poolReady[i];
+            if (p.key[0] == key[0] && p.key[1] == key[1] && p.key[2] == key[2]) {
+                alloc = p.alloc;
+                image = p.image;
+                compressed = p.compressed;
+                poolReadyBytes -= p.alloc.size;
+                poolReady.erase(poolReady.begin() + ptrdiff_t(i));
+                poolReadyCount.store(poolReady.size(), std::memory_order_release);  // port 451
+                ++poolHits;
+                return true;
+            }
+        }
+        ++poolMisses;
+        poolMisses += poolMissesUnlocked.exchange(0, std::memory_order_relaxed);  // port 451: the unlocked ones
+        if (((poolHits + poolMisses) & 1023) == 0)
+            logf("image pool (Deko3DSetImagePoolMb): %llu textures from the pool, %llu made; %zu ready (%llu KB), %zu "
+                 "waiting for the GPU", (unsigned long long)poolHits, (unsigned long long)poolMisses, poolReady.size(),
+                 (unsigned long long)(poolReadyBytes >> 10), poolPending.size());
+        return false;
+    }
+
+    void Deko3DDevice::retirePooled(const uint64_t key[3], const Deko3DImageAlloc &alloc, const DkImage &image,
+                                    bool compressed) {
+        std::lock_guard<std::mutex> lock(retireMutex);
+        PooledImage p;
+        std::memcpy(p.key, key, sizeof(p.key));
+        p.serial = submitSerial.load(std::memory_order_acquire);
+        p.alloc = alloc;
+        p.image = image;
+        p.compressed = compressed;
+        poolPending.push_back(p);
+    }
+
+    void Deko3DDevice::trimPoolLocked(uint64_t max_bytes) {
+        size_t drop = 0;  // the oldest first
+        while (drop < poolReady.size() && poolReadyBytes > max_bytes) {
+            poolReadyBytes -= poolReady[drop].alloc.size;
+            retired.push_back({0, poolReady[drop].alloc, nullptr});  // serial 0: freed by the next collectRetired
+            ++drop;
+        }
+        poolReady.erase(poolReady.begin(), poolReady.begin() + ptrdiff_t(drop));
+        poolReadyCount.store(poolReady.size(), std::memory_order_release);  // port 451
+    }
+
+    bool Deko3DDevice::dropImagePool() {
+        {
+            std::lock_guard<std::mutex> lock(retireMutex);
+            if (poolReady.empty())
+                return false;
+            trimPoolLocked(0);
+        }
+        collectRetired();
+        return true;
+    }
+
     void Deko3DDevice::noteSubmission() {
         // A fence per submission serial (16 in a ring): what was retired before a submission is freed once its fence
         // signalled.
@@ -1846,7 +2057,10 @@ namespace plume {
 
     void Deko3DDevice::collectRetired() {
         std::lock_guard<std::mutex> lock(retireMutex);
-        if (retired.empty())
+        // Port 451 (2026-11-30; found by the review of the day's ports): the pool's own lists too. Pooled images go to
+        // poolPending, not retired, so with nothing else retired they never became ready (never reused) and were never
+        // trimmed to the pool's size: every destroyed texture kept its memory, uncounted, while textures alone churned.
+        if (retired.empty() && poolPending.empty() && poolReady.empty())
             return;
         uint64_t done = completedSerial.load();
         for (uint32_t i = 0; i < SerialFences; i++) {
@@ -1854,6 +2068,25 @@ namespace plume {
                 done = std::max(done, serialFenceValue[i]);
         }
         completedSerial.store(done);
+        // fable2-nx (2026-11-17, Deko3DSetImagePoolMb): pooled images the GPU has passed become ready; the pool keeps
+        // at most its size (and nothing while the heap's room is short), the rest freed below as retired memory.
+        if (!poolPending.empty()) {
+            size_t still = 0;
+            for (size_t i = 0; i < poolPending.size(); i++) {
+                if (poolPending[i].serial <= done) {
+                    poolReadyBytes += poolPending[i].alloc.size;
+                    poolReady.push_back(poolPending[i]);
+                } else {
+                    poolPending[still++] = poolPending[i];
+                }
+            }
+            poolPending.resize(still);
+            poolReadyCount.store(poolReady.size(), std::memory_order_release);  // port 451
+        }
+        if (!poolReady.empty()) {
+            const uint64_t cap = heapRoomShort() ? 0 : uint64_t(g_imagePoolMb.load(std::memory_order_relaxed)) << 20;
+            trimPoolLocked(cap);
+        }
         size_t kept = 0;
         for (size_t i = 0; i < retired.size(); i++) {
             Retired &r = retired[i];
@@ -1911,6 +2144,8 @@ namespace plume {
         usage.ssboMask = uint32_t(strtoul(field("ssbo=").c_str(), nullptr, 16));
         usage.textures = field("tex=") == "1";
         usage.txqMask = uint32_t(strtoul(field("txq=").c_str(), nullptr, 16));  // banjo-nx (2026-10-19)
+        if (const std::string twin = field("twin="); !twin.empty())  // banjo-nx (2026-11-23): one register (twinsel)
+            usage.twinRegPlusOne = uint32_t(strtoul(twin.c_str(), nullptr, 10)) + 1;
         // texb=k:textureWord:samplerWord,... in binding order
         const std::string texb = field("texb=");
         size_t q = 0;
@@ -2048,6 +2283,8 @@ namespace plume {
         // variant's defines only remove code): its draws may give their base vertex to the draw (Renut's whole-buffer
         // draws), the vertex index it does not read being the only thing that differs.
         shader->usage.readsVertexId = shader->stage != DkStage_Vertex || text.find("gl_VertexID") != std::string::npos;
+        // banjo-nx (2026-11-23, banjo_renut_tile_twin_merge): twinsel's own read of it counts (dk_twin_lower).
+        shader->usage.readsFragCoord = shader->stage != DkStage_Fragment || text.find("gl_FragCoord") != std::string::npos;
         // vivapinata-nx (2026-11-03, tools/deko3d_glsl_opt.py vskill): a vertex shader with the kill's constant 914.
         shader->usage.writesVertexKill = shader->stage == DkStage_Vertex && text.find("SPIRV_CROSS_CONSTANT_ID_914") != std::string::npos;
         // blur-nx (2026-11-12): see Deko3DShaderUsage::writesClipDistance.
@@ -2102,7 +2339,9 @@ namespace plume {
             std::lock_guard<std::mutex> lock(compileMutex);  // compile() reads it under the lock
             compileThreadHandle = threadGetCurHandle();
         }
-        if (g_deko3dOptions.compileCore >= 0)
+        if (g_deko3dOptions.placeCompileThread)  // sasrt-nx (2026-11-22): the compiles float (see the option)
+            g_deko3dOptions.placeCompileThread();
+        else if (g_deko3dOptions.compileCore >= 0)
             svcSetThreadCoreMask(CUR_THREAD_HANDLE, g_deko3dOptions.compileCore, 1u << g_deko3dOptions.compileCore);
         // banjo-nx (2026-10-23): the priority the process may give (the console's profile showed this thread at 0x3B in
         // every report: 0x3E is below an application's lowest, the game threads' 0x3B, and the kernel refused it while
@@ -2119,6 +2358,8 @@ namespace plume {
             }
             setResult = svcSetThreadPriority(CUR_THREAD_HANDLE, u32(asked));
         }
+        if (g_deko3dOptions.nameThread)  // port 431: before the base priority is read back (a named one is lent from)
+            g_deko3dOptions.nameThread("uam compile");
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
         {
             std::lock_guard<std::mutex> lock(compileMutex);
@@ -2223,7 +2464,8 @@ namespace plume {
             const uint64_t t0 = armTicksToNs(armGetSystemTick());
             {
                 static uint32_t logged = 0;
-                if (logged < 4) {
+                // S4ep2-XBLA-nx (Deko3DOptions::logEveryCompile): every compile, not the first 4.
+                if (logged < 4 || g_deko3dOptions.logEveryCompile) {
                     logged++;
                     uint64_t hf = 0, pf = 0;
                     memoryFiguresQuick(hf, pf);  // port 161: no heap walk
@@ -2513,6 +2755,30 @@ namespace plume {
 
     bool Deko3DShaderWritesVertexKill(const RenderShader *shader) {
         return shader != nullptr && static_cast<const Deko3DShader *>(shader)->usage.writesVertexKill;
+    }
+
+    // S4ep2-XBLA-nx (github.com/FurryLilManChild/S4ep2-XBLA-nx, GPL-3.0, 0.5.0; its ca03ac30): see plume_deko3d.h.
+    bool Deko3DPrepareVariant(RenderDevice *device, RenderShader *shader, const RenderSpecConstant *specConstants,
+                              uint32_t specConstantsCount, bool *compiled) {
+        auto *d = static_cast<Deko3DDevice *>(device);
+        if (compiled)
+            *compiled = false;
+        if (!d || !shader)
+            return false;
+        const uint64_t before = g_deko3dStats.shaderCompiles.load(std::memory_order_relaxed);
+        const bool ok = d->loadVariant(static_cast<const Deko3DShader *>(shader), specConstants, specConstantsCount,
+                                       nullptr) != nullptr;
+        if (compiled)
+            *compiled = g_deko3dStats.shaderCompiles.load(std::memory_order_relaxed) != before;
+        return ok;
+    }
+
+    bool Deko3DShaderReadsFragCoord(const RenderShader *shader) {
+        return shader == nullptr || static_cast<const Deko3DShader *>(shader)->usage.readsFragCoord;
+    }
+
+    uint32_t Deko3DShaderTwinRegPlusOne(const RenderShader *shader) {
+        return shader != nullptr ? static_cast<const Deko3DShader *>(shader)->usage.twinRegPlusOne : 0;
     }
 
     bool Deko3DShaderReadsVertexId(const RenderShader *shader) {
@@ -3175,6 +3441,8 @@ namespace plume {
                 s.alphaBlendOp = toDk(b.blendOpAlpha);
                 s.srcAlphaBlendFactor = toDkAlpha(b.srcBlendAlpha);
                 s.dstAlphaBlendFactor = toDkAlpha(b.dstBlendAlpha);
+                if (s.dstAlphaBlendFactor != s.dstColorBlendFactor)  // dmc_devil-nx (Deko3DOptions::blendWordsNeeded)
+                    p->blendWordsMask |= 1u << i;
                 for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
                     p->usesBlendConstant = p->usesBlendConstant || f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR;
             }
@@ -3245,6 +3513,10 @@ namespace plume {
                 const RenderInputElement &el = desc.inputElements[e];
                 if (el.location != vin[a])
                     continue;
+                // asura-nx (Deko3DOptions::vtxSlotBound): an element on slot 16 or above (the zero stream's,
+                // kZeroStreamSlot) is left a constant: deko3d configures buffers 0-15 only.
+                if (Deko3DGetOptions().vtxSlotBound && el.slotIndex >= 16)
+                    break;
                 DkVtxAttribSize size;
                 DkVtxAttribType type;
                 bool bgra;

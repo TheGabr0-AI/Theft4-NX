@@ -43,6 +43,13 @@ REXCVAR_DEFINE_INT32(banjo_renut_record_worker_core, 0, "Banjo",
 // banjo-nx (2026-11-21, the user's "build core 3"): banjo_renut_record.h.
 // banjo-nx (2026-11-21): on by default on the Switch after console runs c42 (A/B 182: render thread -5.0 % a draw,
 // 68 of 68 pairs; fps +2.8 %) and c43 (batch 2 with it: 6.83 us a draw by day against 7.35). 4-core mode only.
+// Port 440 (2026-11-30; Theft4-NX's U31: its stage never started under banjo_system_core 0): see StageCore.
+REXCVAR_DEFINE_BOOL(renut_stage_core3_fallback, false, "Renut",
+                    "deko3d command stage without the base's system core (banjo_system_core 0, a port with its own "
+                    "thread layout): the stage on core 3 when the process has it, at its priority, sharing the core "
+                    "with whatever the port put there (a placement change, so off by default). false: the stage needs "
+                    "the system core or banjo_deko3d_command_stage_any_core, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // theft4-nx (U32): off by default until a console run shows the stage safe with GTA IV (U31 B crashed at the first
 // depth restore, a Zcull drop called on the proxy; fixed, kD3InvalidateZcull); the STAGE launch turns it on.
 REXCVAR_DEFINE_BOOL(banjo_deko3d_command_stage, false, "Banjo/Enhancements",
@@ -118,6 +125,7 @@ REXCVAR_DECLARE(bool, banjo_cpu_verify);
 extern "C" int RexSwitchSystemCore(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char *name);
+extern "C" unsigned RexSwitchProcessCoreMask(void);  // port 440
 #endif
 
 namespace banjo::renut_gpu::record {
@@ -142,7 +150,7 @@ enum Op : uint16_t {
   kD3ReportCounter, kD3ImageTrack, kD3VerifyShared,
   kStageCall,  // banjo-nx (2026-11-21, item 5): StageCall
   kD3PushUniformRaw,  // banjo-nx (2026-11-21, item 3): detail::PushUniformRawBegin
-  kD3InvalidateZcull,  // theft4-nx (U32): the depth restore's Zcull drop (U31 B crashed calling it on the proxy)
+  kD3InvalidateZcull,  // port 426 (Theft4-NX U32): the depth restore's Zcull drop (its U31 crashed calling plume on the proxy)
   kOpCount
 };
 
@@ -189,22 +197,23 @@ bool On() {
   static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(banjo_renut_record_worker));
   return on && RecordWorkerAbOn();
 }
-// Theft4-NX (U31): the stage's core. GTA IV runs banjo_system_core 0 (its t4_core_* layout places its own threads on
-// core 3), so the base's system core is -1 and in U30 the stage never started (renut_002.log: "system core -1"). With
-// the four cores granted, core 3 is the stage's here too.
 #if REX_PLATFORM_SWITCH
+// Port 440 (2026-11-30; Theft4-NX's U31, renut_stage_core3_fallback): the stage's core. The base's system core when there
+// is one; without it (a port that runs banjo_system_core 0 and places its own threads), core 3 when the key is on and the
+// process has core 3; else -1 (as before: the stage needs the system core or banjo_deko3d_command_stage_any_core).
 int StageCore() {
   const int sys = RexSwitchSystemCore();
   if (sys >= 0)
     return sys;
-  return (RexSwitchProcessCoreMask() & 0x8u) ? 3 : -1;
+  static const bool fallback = REXCVAR_GET(renut_stage_core3_fallback);
+  return fallback && (RexSwitchProcessCoreMask() & 0x8u) ? 3 : -1;
 }
 #endif
 // banjo-nx (2026-11-21): the deko3d command stage, in 4-core mode only (on the game's cores it would take their time).
 bool StageOn() {
 #if defined(PLUME_DEKO3D) && REX_PLATFORM_SWITCH
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) &&
-                         (StageCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));
+                         (StageCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));  // port 440
   return on && g_ab_off.load(std::memory_order_relaxed) != 182;
 #elif defined(PLUME_DEKO3D)
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) && REXCVAR_GET(banjo_deko3d_command_stage_any_core);
@@ -236,19 +245,22 @@ void Worker() {
 #if REX_PLATFORM_SWITCH
   if (g_deko3d_stage) {
     const int priority = REXCVAR_GET(banjo_deko3d_command_stage_priority);
-    // Theft4-NX (U31): without the base's system core, pinned to StageCore() (core 3) at the same priority (the real
-    // svc: the wrapped one takes core 3 out of a mask when banjo_system_core is 0).
+    // Port 440: without the base's system core, pinned to core 3 (StageCore, renut_stage_core3_fallback) at the same
+    // priority, through the wrap that keeps core 3 in the mask; otherwise as before.
     const bool system = RexSwitchSystemCore() >= 0;
-    const bool moved = system ? RexSwitchMoveCurrentThreadToSystemCore(priority)
-                              : RexSwitchSetCurrentThreadCoresWithSystem(StageCore(), 1u << StageCore()) &&
-                                    RexSwitchSetCurrentThreadPriorityOk(priority);
-    RexSwitchPerfSetThreadName(threadGetCurHandle(), "renut stage");  // the benchmark's thread list
-    REXLOG_INFO("[renut] deko3d command stage: thread on {} core {}{} at priority 0x{:X}", system ? "the system" : "the",
-                StageCore(), moved ? "" : " (NOT accepted)", priority);
+    const int core = StageCore();
+    const bool moved = system || core < 0 ? RexSwitchMoveCurrentThreadToSystemCore(priority)
+                                          : RexSwitchSetCurrentThreadCoresWithSystem(core, 1u << core) &&
+                                                RexSwitchSetCurrentThreadPriorityOk(priority);
+    NameHostThread("renut stage");  // port 431 (Theft4-NX's U20)
+    REXLOG_INFO("[renut] deko3d command stage: thread on {} core {}{} at priority 0x{:X}",
+                system ? "the system" : core >= 0 ? "the fallback (renut_stage_core3_fallback)" : "no", core,
+                moved ? "" : " (NOT accepted)", priority);
   } else {
   const int core = REXCVAR_GET(banjo_renut_record_worker_core);
   const bool priority_ok = RexSwitchSetCurrentThreadPriorityOk(kWorkerPriority);
   const bool core_ok = core < 0 || RexSwitchPinCurrentThreadToCore(core);
+  NameHostThread("renut record");  // port 431
   REXLOG_INFO("[renut] record worker at priority 0x{:X}{}, {}", kWorkerPriority, priority_ok ? "" : " (NOT accepted)",
               core < 0 ? std::string("not pinned") : fmt::format("core {}{}", core, core_ok ? "" : " (NOT accepted)"));
   }
@@ -635,7 +647,7 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     }
     case kD3FlushL2: plume::Deko3DFlushL2(cmd); break;
     case kD3DiscardNextDraw: plume::Deko3DDiscardNextDraw(cmd); break;
-    case kD3InvalidateZcull: plume::Deko3DInvalidateZcull(cmd); break;
+    case kD3InvalidateZcull: plume::Deko3DInvalidateZcull(cmd); break;  // port 426
     case kD3SampleMask: plume::Deko3DSetSampleMask(cmd, At<CountHead>(p).count); break;
     case kD3NextPrimitive: plume::Deko3DSetNextPrimitive(cmd, At<CountHead>(p).count); break;
     case kD3BufferWait: {
@@ -1198,7 +1210,7 @@ void BindMemExport(const plume::RenderBuffer *buffer) { g_recorder.D3Ptr(kD3Bind
 void BindFetchData(uint64_t address, uint32_t size) { g_recorder.D3FetchData(address, size); }
 void FlushL2() { g_recorder.D3Bare(kD3FlushL2); }
 void DiscardNextDraw() { g_recorder.D3Bare(kD3DiscardNextDraw); }
-void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }
+void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }  // port 426
 void SetSampleMask(uint32_t mask) { g_recorder.D3Word(kD3SampleMask, mask); }
 void SetNextPrimitive(uint32_t primitive) { g_recorder.D3Word(kD3NextPrimitive, primitive); }
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait) { g_recorder.D3BufferWait(invalidate, countsAsBufferWait); }

@@ -98,6 +98,9 @@ struct HostTexture {
   uint64_t last_hash = 0;
   uint64_t hash_interval = UINT64_MAX;
   uint64_t read_interval = UINT64_MAX;
+  uint64_t lock_seen = 0;  // port 407: the CPU lock serial its last check saw (LockedSinceCheck)
+  uint64_t lock_whole_hash = 0;   // port 447: the whole hash at its last check after a lock (renut_lock_check_kept)
+  bool lock_whole_known = false;  // port 447: lock_whole_hash taken
   uint64_t trace_frame = UINT64_MAX;  // banjo-nx: banjo_renut_diag_resolve_trace's frame
   bool uploaded = false;
   uint64_t content_hash = 0;
@@ -129,9 +132,24 @@ struct HostTexture {
   // 'resolves' counts the resolves into it.
   std::unique_ptr<HostTexture> words;  // a bare target: texture and layout
   std::unique_ptr<plume::RenderFramebuffer> depth_framebuffer;
+  // dmc_devil-nx (dmc_gpu_depth_resolve_float_only_fb): the float target alone, made at its first resolve without words.
+  std::unique_ptr<plume::RenderFramebuffer> dmc_depth_float_framebuffer;
+  // ssasr-nx (2026-11-26, ssasr_depth_slice_direct): a stacked depth resolve destination's framebuffers for its slices
+  // other than 0 (a view of that layer of 'texture', and 'words'), made at the first resolve into each; 'slice_images'
+  // the two images they were made over (made again if either changes).
+  std::vector<std::unique_ptr<plume::RenderTextureView>> slice_views;
+  std::vector<std::unique_ptr<plume::RenderFramebuffer>> slice_framebuffers;
+  const plume::RenderTexture *slice_images[2] = {};
   // banjo-nx (2026-10-18): a resolve destination as the target of DrawResolveCopy (draw.cpp), made at its first one.
   std::unique_ptr<plume::RenderFramebuffer> copy_framebuffer;
   uint64_t resolves = 0;
+  // asura-nx (asura_renut_stacked_resolve_alias): a sequence bumped each time a color resolve writes this
+  // destination, and whether a stacked 2D array texture aliases its tiled slices (textures.cpp
+  // StackedResolveSource); the stacked texture's per-layer views and framebuffers for the copy draw.
+  uint64_t color_resolve_seq = 0;
+  bool has_stacked_alias = false;
+  std::vector<std::unique_ptr<plume::RenderTextureView>> stacked_layer_views;
+  std::vector<std::unique_ptr<plume::RenderFramebuffer>> stacked_layer_framebuffers;
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the signature of the last resolve into it (render/draw.cpp), 0 once
   // anything else wrote it (an upload, a words copy).
   uint64_t resolve_signature = 0;
@@ -151,6 +169,10 @@ struct HostTexture {
   // before; skipped, its last resolve was left out (the last_* fields above say from where and what).
   bool depth_read = false;
   bool depth_skipped = false;
+  // asura-nx (asura_shadow_dirty_rect): the guest-pixel region the last float-only ResolveDepth from a tracked
+  // clear=1.0 depth target modified.
+  bool depth_resolved_clean = false;
+  int32_t depth_resolved_x1 = 0, depth_resolved_y1 = 0, depth_resolved_x2 = 0, depth_resolved_y2 = 0;
   // A texture over a depth resolve's memory: the resolve its words were
   // copied from last.
   uint64_t copied_resolve = 0;
@@ -183,6 +205,7 @@ struct TextureBinding {
   // The scale its host levels reach (HostTexture::extra_levels), 1x without
   // them; the sampler takes it (SamplerSlotLocked).
   RenderScale lod_scale;
+  bool hw_srgb = false;  // asura-nx (asura_renut_hw_srgb): the slot is an sRGB view; never true with the key off
 };
 
 // Flags on a stacked texture's 3D descriptor index (RENUT_STACKED_TEXTURE,
@@ -208,7 +231,16 @@ inline uint64_t TextureFrameLocked() { return g_texture_frame; }
 
 // D3D::UnlockResource: the CPU has written the resource at 'resource_va'. Any
 // thread; does not need State().mutex.
-void NoteTextureUnlocked(u32 resource_va);
+// Port 459: lock_range false: not a texture or surface (no lock range to end; the 64-entry scan left out).
+void NoteTextureUnlocked(u32 resource_va, bool lock_range = true);
+
+// Port 407 (Fable 2 NX's of 2026-11-14; renut_lock_whole_hash): a texture or surface lock's guest range, by serial. A
+// tiled texture whose guest extent a lock overlapped since its last check is hashed whole (ContentHash) instead of by
+// SampleHash's ends and probes, which missed a video decoder's new frames (most of the bright frames' texels are the
+// same white): the older frame was drawn again. Any thread. The unlock notes the same range again, so a check that
+// ran between the lock and the end of the writes is followed by a whole hash of the finished data.
+void NoteTextureLockRange(u32 resource, u32 guest_address, u32 size);
+void NoteTextureUnlockRange(u32 resource);
 
 // Reads the guest data of uploads recorded with a deferred read (linear
 // textures) into their staging memory. Before the command list is submitted.
@@ -309,6 +341,9 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
 // through such a header). Bumps 'resolves'.
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
                                           const d3d::TextureFetchConstant *header_format = nullptr);
+// ssasr-nx (2026-11-25): a 2D depth resolve target the size of a stacked depth destination, for a resolve into one of
+// its slices other than 0 (drawn there, then copied into the slice).
+HostTexture *GetDepthSliceScratchLocked(const HostTexture &like);
 
 // Existing host texture for a guest texture VA, or nullptr.
 HostTexture *FindHostTextureLocked(u32 texture_va);
@@ -334,7 +369,12 @@ bool ReadOnlyLayout(plume::RenderTextureLayout layout);
 // Port 161 (banjo_deko3d_vertex_texture_barrier): every layout move notes a GPU write; a draw whose vertex shader
 // samples textures calls the barrier first.
 void NoteGpuWriteLayoutLocked(plume::RenderTextureLayout layout);
-void VertexTextureBarrierLocked();
+// theft4-nx (U43, t4_vs_barrier_precise): an image moved into or out of a write layout (its t4WriteSerial), and the
+// image each bindless slot shows (Video::SetTextureSlotLocked / FreeTextureSlotLocked).
+void NoteImageLayoutLocked(plume::RenderTexture *image, plume::RenderTextureLayout from, plume::RenderTextureLayout to);
+void NoteSlotImageLocked(uint32_t slot, plume::RenderTexture *image);
+// vs_mask: the vertex shader's fetch constants (textureFetchMask); indices: the draw's [2D, 3D, cube][fetch] words.
+void VertexTextureBarrierLocked(u32 vs_mask, const u32 (*indices)[32]);
 void NoteDepthDrawWriteLocked();  // theft4-nx (U40): t4_vs_tex_barrier_depth_draws
 
 // Rebuilds the host levels of a resolve destination (HostTexture::extra_levels)

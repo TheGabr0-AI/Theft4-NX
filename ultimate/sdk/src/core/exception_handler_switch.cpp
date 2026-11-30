@@ -527,6 +527,7 @@ void WriteCrashFile(const char* data, size_t len) {
 extern "C" __attribute__((weak)) const char* RexSwitchStderrRecent(size_t* len);
 
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
+extern "C" int RexCrashCurrentGuestBacktrace(uint32_t* out_addrs, int max_frames);
 
 extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump* ctx,
                                   uint64_t stack, uint64_t pc) {
@@ -600,6 +601,16 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   }
 
   ScanStack(b, ctx ? ctx->sp.x : stack, base, text_lo, text_hi);
+  {
+    uint32_t guest_frames[24];
+    const int n_guest = RexCrashCurrentGuestBacktrace(guest_frames, 24);
+    if (n_guest > 0) {
+      Append(b, "guest backtrace (PPC LR + stack):\n");
+      for (int i = 0; i < n_guest; ++i) {
+        Append(b, "  #%02d 0x%08x\n", i, guest_frames[i]);
+      }
+    }
+  }
   Append(b, "\n");
   WriteCrashFile(b.data, b.len);
   // blur-nx (2026-11-18): with every log off, stderr is kept in memory (switch_crash_hooks.c): its last lines go into

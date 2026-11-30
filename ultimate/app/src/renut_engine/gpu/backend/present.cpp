@@ -3,6 +3,9 @@
  * @brief   End of frame: swapchain acquire, guest image scan-out, overlay,
  *          submit and present.
  */
+#include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
+#include <cstring>
+#include <cmath>  // ssasr-nx (2026-11-28): ssasr_brightness
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -12,8 +15,10 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <vector>
+#include <filesystem>  // S4ep2-XBLA-nx: the frame captures' scan-out
 #include <mutex>
 #include <string>
+#include <vector>  // port 443
 
 #include <plume_render_interface.h>
 
@@ -53,10 +58,12 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_show_texture, "", "Banjo/Renut",
                       "resolve lines name them) instead of the frame, on screen and in captures");
 REXCVAR_DEFINE_DOUBLE(banjo_renut_diag_show_gamma, 1.0, "Banjo/Renut",
                       "Diagnostic: banjo_renut_diag_show_texture's exponent (depth near 1 shows with 64 or so)");
-// Theft4-NX (2026-11-15, U12): see DiagTextureImageLocked.
+// Port 443 (2026-11-30; Theft4-NX's U12): see DiagTextureImageLocked.
 REXCVAR_DEFINE_INT32(banjo_renut_diag_show_cycle_s, 20, "Banjo/Renut",
-                     "Diagnostic: with a list in banjo_renut_diag_show_texture, the seconds each entry (and the frame "
-                     "itself, first) stays on screen");
+                     "Diagnostic: with a list in banjo_renut_diag_show_texture (\"HEADER@GAMMA,HEADER@GAMMA,...\"), "
+                     "the seconds each entry, and the frame itself first, stays on screen: 1 to 3600")
+    .range(1, 3600)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // banjo-nx (2026-10-20): see GameGamma below.
 // theft4-nx (2026-11-13): on for GTA IV, as its display shows it on the Xbox 360 and as Theft4-NX's ReNut renderer did
@@ -66,6 +73,13 @@ REXCVAR_DEFINE_INT32(banjo_renut_diag_show_cycle_s, 20, "Banjo/Renut",
 REXCVAR_DEFINE_BOOL(banjo_renut_game_gamma, true, "Banjo/Renut",
                     "Apply the gamma ramp the game loads to the output, as the Xbox 360's display and banjo-nx's own "
                     "renderer do (N&B's darkens the midtones, about x^1.17). Off: Renut's output as before");
+// ssasr-nx (2026-11-28, the user: "could we also add an option in the games config in game menu to adjust the gamma or
+// something like that because it's so bright"; sasrt-nx's sasrt_display_gamma, as steps): the menu's Brightness row.
+REXCVAR_DEFINE_INT32(ssasr_brightness, 0, "SSASR",
+                     "Display: the picture's midtones at scan-out, -5 (darker) to +3 (brighter); 0 is the game's own "
+                     "look. An exponent of 1 - 0.1 x this on the game's gamma ramp (banjo_renut_game_gamma), so black "
+                     "and white stay and it costs nothing a pixel. Applied at once (the game menu's Brightness row)")
+    .range(-5, 3);
 
 // theft4-nx (2026-11-13, as Theft4-NX's 4c0eb6c measured on its own tree): off by default on the PC. GTA IV on this
 // base, D3D12: with the swapchain's SyncInterval 1, 5 of 12 boots stopped before the device existed (the UI thread's
@@ -95,6 +109,8 @@ REXCVAR_DEFINE_BOOL(vivapinata_present_lut_check, false, "Banjo/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
+
+void S4QueueFile(std::filesystem::path path, std::vector<uint8_t> bytes);  // render/draw.cpp (s4ep2_frame_capture)
 
 namespace {
 
@@ -265,6 +281,25 @@ void PrepareGameGammaLocked(VideoState &s) {
   }
   if (!version || !Video::EnsureCommandListLocked())
     return;
+  // ssasr-nx (2026-11-28, ssasr_brightness): the step's exponent on the ramp's entries (worked out again only when the
+  // ramp or the step changes), and the step in the version, so a new step is uploaded as a new ramp is.
+  {
+    static std::array<uint16_t, 3 * 1024> adjusted;
+    static uint32_t adjusted_version = 0;
+    static int adjusted_step = 0;
+    const int step = std::clamp(int(REXCVAR_GET(ssasr_brightness)), -5, 3);
+    if (step != 0) {
+      if (adjusted_version != version || adjusted_step != step) {
+        const double exponent = 1.0 - 0.1 * step;
+        for (size_t i = 0; i < ramp.size(); ++i)
+          adjusted[i] = uint16_t(std::lround(1023.0 * std::pow(std::min(double(ramp[i]), 1023.0) / 1023.0, exponent)));
+        adjusted_version = version;
+        adjusted_step = step;
+      }
+      ramp = adjusted;
+    }
+    version += uint32_t(step + 5) << 24;  // the game's ramp versions stay far below 2^24
+  }
   // kameo-nx (2026-11-03): 8 bits, not 32-bit floats: a quarter of the bytes for each of a pixel's three fetches. Each entry
   // is what the 8-bit swapchain would make of its float: n / 1023 is never nearer an 8-bit rounding tie than 0.0014 of a
   // level (checked for all 1024 values), so round() and the render output agree.
@@ -568,9 +603,26 @@ bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawIm
   return true;
 }
 
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the capture frame's picture as the present scans it out (the game's gamma ramp,
+// the scale and fit applied), RGBX 8-bit after a one-line header; asked for by S4RequestScanOutLocked.
+std::filesystem::path g_s4_scanout_file;
+
 // From PresentLocked: one relaxed load when nobody asked.
 void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
   FrameCapture &c = g_capture;
+  if (!g_s4_scanout_file.empty() && image && image->texture && image->descriptor != kInvalidDescriptor) [[unlikely]] {
+    rex::ui::RawImage out;
+    const bool ok = CaptureFrameLocked(s, *image, out);
+    if (ok) {
+      const std::string head = fmt::format("S4SCAN1 width {} height {} stride {} format RGBX8 (scanned out, gamma ramp {})\n",
+                                           out.width, out.height, out.stride, g_gamma.param != 0.0f ? "applied" : "not applied");
+      std::vector<uint8_t> bytes(head.begin(), head.end());
+      bytes.insert(bytes.end(), out.data.begin(), out.data.end());
+      S4QueueFile(g_s4_scanout_file, std::move(bytes));
+    }
+    REXLOG_INFO("[capture] scanned-out picture {}: {}", ok ? "read" : "NOT read", g_s4_scanout_file.string());
+    g_s4_scanout_file.clear();
+  }
   const uint64_t requested = c.requested.load(std::memory_order_acquire);
   if (requested == c.served_render || !image || !image->texture || image->descriptor == kInvalidDescriptor)
     return;
@@ -587,10 +639,10 @@ void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
 }
 
 // banjo_renut_diag_show_texture: the texture to show instead of the frame, when it has a 2D host texture and slot.
-// Theft4-NX (2026-11-15, U12, docs/switch-port/20 section 2.18): also a list "HEADER@GAMMA,HEADER@GAMMA,..." shown in
-// turn, each for banjo_renut_diag_show_cycle_s seconds from the first frame shown (the frame itself first, for one turn),
-// so one console run without input captures every buffer of a chain at the same view; "@GAMMA" may be left out
-// (banjo_renut_diag_show_gamma). The log names each change ([showtex]).
+// Port 443 (2026-11-30; Theft4-NX's U12, the audit's P5): also a list "HEADER@GAMMA,HEADER@GAMMA,..." shown in turn,
+// each for banjo_renut_diag_show_cycle_s seconds from the first frame shown (the frame itself first, for one turn), so
+// one console run without input captures every buffer of a chain at the same view; "@GAMMA" may be left out
+// (banjo_renut_diag_show_gamma). The log names each change ([showtex]). One entry: that texture always, as before.
 bool DiagTextureImageLocked(PresentImage &out) {
   struct Item {
     u32 va;
@@ -599,17 +651,21 @@ bool DiagTextureImageLocked(PresentImage &out) {
   static const std::vector<Item> items = [] {
     std::vector<Item> list;
     const std::string v = REXCVAR_GET(banjo_renut_diag_show_texture);
+    const float default_gamma = float(REXCVAR_GET(banjo_renut_diag_show_gamma));
     size_t at = 0;
-    while (at < v.size()) {
+    while (at < v.size() && list.size() < 64) {
       size_t end = v.find(',', at);
-      if (end == std::string::npos) end = v.size();
+      if (end == std::string::npos)
+        end = v.size();
       const std::string item = v.substr(at, end - at);
       at = end + 1;
       const size_t g = item.find('@');
       const u32 va = u32(std::strtoul(item.substr(0, g).c_str(), nullptr, 16));
-      const float gamma = g == std::string::npos ? float(REXCVAR_GET(banjo_renut_diag_show_gamma))
-                                                 : float(std::atof(item.substr(g + 1).c_str()));
-      if (va) list.push_back({va, gamma});
+      float gamma = g == std::string::npos ? default_gamma : float(std::atof(item.substr(g + 1).c_str()));
+      if (!(gamma > 0.0f) || gamma > 1000.0f)  // a gamma that cannot be read: the key's
+        gamma = default_gamma;
+      if (va)
+        list.push_back({va, gamma});
     }
     return list;
   }();
@@ -617,9 +673,9 @@ bool DiagTextureImageLocked(PresentImage &out) {
     return false;
   u32 va = items[0].va;
   float gamma = items[0].gamma;
-  if (items.size() > 1) {  // one entry: always that texture, as before
+  if (items.size() > 1) {
     static const auto start = std::chrono::steady_clock::now();
-    const int64_t period = std::max(1, REXCVAR_GET(banjo_renut_diag_show_cycle_s));
+    static const int64_t period = std::clamp<int64_t>(REXCVAR_GET(banjo_renut_diag_show_cycle_s), 1, 3600);
     const int64_t turn =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count() / period;
     const int64_t index = turn % int64_t(items.size() + 1) - 1;  // -1: the frame itself
@@ -629,7 +685,8 @@ bool DiagTextureImageLocked(PresentImage &out) {
       if (index < 0)
         RGPU_INFO("[showtex] turn {}: the frame", turn);
       else
-        RGPU_INFO("[showtex] turn {}: texture {:08X} at gamma {}", turn, items[size_t(index)].va, items[size_t(index)].gamma);
+        RGPU_INFO("[showtex] turn {}: texture {:08X} at gamma {}", turn, items[size_t(index)].va,
+                  items[size_t(index)].gamma);
     }
     if (index < 0)
       return false;
@@ -645,7 +702,7 @@ bool DiagTextureImageLocked(PresentImage &out) {
   out.descriptor = t->slot;
   out.width = t->alloc_width;
   out.height = t->alloc_height;
-  out.gamma = gamma;
+  out.gamma = gamma;  // port 443: the entry's
   return true;
 }
 
@@ -768,6 +825,28 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
 
 } // namespace
 
+// S4ep2-XBLA-nx (s4ep2_frame_capture): see ServeCaptureLocked; the render thread, State().mutex held.
+void S4RequestScanOutLocked(const std::filesystem::path &file) {
+  g_s4_scanout_file = file;
+}
+
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the game's gamma ramp as the present has it, every entry.
+std::string S4GammaRampText() {
+  std::array<uint16_t, 3 * 1024> ramp;
+  uint32_t version;
+  {
+    std::lock_guard lock(g_gamma.mutex);
+    ramp = g_gamma.ramp;
+    version = g_gamma.version;
+  }
+  std::string out = fmt::format("version {} (0: the game loaded none), applied {} (banjo_renut_game_gamma {}), identity {}\n"
+                                "entry red green blue (of 1024, by 10-bit value)\n",
+                                version, g_gamma.param != 0.0f, REXCVAR_GET(banjo_renut_game_gamma), g_gamma.identity);
+  for (uint32_t i = 0; i < 1024; ++i)
+    out += fmt::format("{} {} {} {}\n", i, ramp[i], ramp[1024 + i], ramp[2048 + i]);
+  return out;
+}
+
 namespace {
 
 // A guest that has not presented for this long is stalled (loading, movie
@@ -849,6 +928,18 @@ int Video::PresentDone(uint64_t index) {
 void Video::NoteGameGamma(const uint8_t *ramp, bool piecewise) {
   if (!ramp || !REXCVAR_GET(banjo_renut_game_gamma))
     return;
+  // ssasr-nx (2026-11-26, batch 4 #23, ssasr_renut_host50): the ramp's guest words (3 x 256 halves, 1.5 KB) against
+  // the ones last expanded: the same words and form give the same 3 x 1024 values, which the expansion below and its
+  // compare under the lock made again at every Swap (0.03 ms a frame of the game thread). The game thread alone calls it.
+  static uint8_t last_raw[3 * 256 * 2];
+  static bool last_piecewise = false, last_valid = false;
+  if (::ssasr::host50::On(23)) {
+    if (last_valid && last_piecewise == piecewise && std::memcmp(last_raw, ramp, sizeof(last_raw)) == 0)
+      return;
+    std::memcpy(last_raw, ramp, sizeof(last_raw));
+    last_piecewise = piecewise;
+    last_valid = true;
+  }
   const auto word = [ramp](uint32_t i) { return (uint32_t(ramp[i * 2]) << 8 | ramp[i * 2 + 1]) >> 6 & 0x3FF; };
   std::array<uint16_t, 3 * 1024> r;
   for (uint32_t c = 0; c < 3; ++c) {

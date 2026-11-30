@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <cstddef>  // port 415: offsetof
 #include <cstdint>
 #include <vector>  // port 196
 #include <memory>
@@ -26,6 +27,17 @@ constexpr u32 kCommonD3DCreated = 0x100000;
 struct VertexDeclarationRecord {
   d3d::Shader x360;  // D3DVertexDeclaration header
 
+  // Port 415 (2026-11-30; Fable 2 NX's of 2026-11-07, github.com/Ad0ky/Fable-2-Recomp Fable2NX c9217e51): the rest of
+  // the original D3DVertexDeclaration as the guest sees it. Code that reads a declaration (Fable 2's declaration
+  // builder, the XDK's own GetDeclaration) takes its element count at +24 and its elements at +52 (12 bytes each, no
+  // D3DDECL_END); these offsets held Renut's host fields, so Fable 2 read a count of 0x02000000 and wrote far past its
+  // table. Written once, by D3DDevice_CreateVertexDeclaration_hook (renut_declaration_guest_fields).
+  be_u32 guest_count = 0;                 // +24: elements, without D3DDECL_END
+  be_u32 guest_max_stream = 0;            // +28: the highest stream an element reads
+  u8 guest_streams[16] = {};              // +32: 0xFF for each stream an element reads
+  be_u32 guest_48 = 0;                    // +48: 0
+  GuestVertexElement guest_elements[64];  // +52
+
   RecordKind kind = RecordKind::VertexDeclaration;
   u32 self_va = 0;
 
@@ -40,6 +52,8 @@ struct VertexDeclarationRecord {
   std::vector<GuestVertexElement> elements;  // without D3DDECL_END
   HostVertexLayout layout;
 };
+static_assert(offsetof(VertexDeclarationRecord, guest_count) == 24 &&
+              offsetof(VertexDeclarationRecord, guest_elements) == 52);  // port 415: the original's layout
 
 struct ShaderRecord {
   d3d::Shader x360;  // D3DVertexShader / D3DPixelShader header
@@ -99,6 +113,9 @@ struct ShaderRecord {
     // a miss on the host shader at most vertex shader changes), -1 until a draw asks; the host is set once per record.
     int8_t reads_vertex_id = -1;
     u32 valid[8] = {};  // the groups' registers (a whole upload's 'valid'; the first upload only)
+    // deadpool-nx (deadpool_whole_sparse_streams): the input locations the vertex shader reads through the input layout
+    // (bit per location; ~0: all, with the key off or without a cache entry).
+    u32 vs_input_locations = ~0u;
   };
   mutable DrawSummary draw_summary;
   // banjo-nx (banjo_gpu_bool_spec): the bools the shader's SPIR-V specialises (ShaderBoolSpecMask), read on the
@@ -159,6 +176,13 @@ void BuildDeclarationLayout(VertexDeclarationRecord &declaration);
 // The vertex shader's fetch declaration (see ShaderRecord::fetch_declaration).
 // Requires State().mutex.
 const VertexDeclarationRecord *ShaderFetchDeclarationLocked(ShaderRecord &vs);
+
+// S4ep2-XBLA-nx (s4ep2_merge_shader_inputs, d3d/hooks/shader.cpp): the device's declaration plus, for each vertex shader
+// input it has no element for (same usage and index), the element the shader's own vfetch describes (its stream, offset
+// and format). The draw paths call it only with the key on (render/draw.cpp S4ep2MergeShaderInputsOn). Requires
+// State().mutex.
+const VertexDeclarationRecord *DeclarationWithShaderInputsLocked(const VertexDeclarationRecord *declaration,
+                                                                 ShaderRecord &vs);
 
 // The shader's host object, building it on first call. nullptr if the shader
 // is missing from the cache or creation failed. Requires State().mutex.

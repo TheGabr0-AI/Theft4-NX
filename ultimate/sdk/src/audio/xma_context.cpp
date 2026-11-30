@@ -20,7 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <new>
+#include <new>  // port 421: std::nothrow, std::bad_alloc
 #include <set>
 #include <system_error>
 #include <thread>
@@ -36,6 +36,11 @@
 #include <rex/stream.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <cmath>
+
+#include <rex/filesystem/xmo.h>  // culdcept-nx (2026-11-20)
+
+#include "xmo_opus.h"
 
 #if defined(__aarch64__) && !REX_ARCH_AMD64
 #include <arm_neon.h>
@@ -346,10 +351,209 @@ using stream::BitStream;
 const uint32_t XmaContext::kBitsPerPacketHeader;
 const uint32_t XmaContext::kOutputMaxSizeBytes;
 
+/*
+ * culdcept-nx (2026-11-20, the user: re-encode the game's audio to Opus, music at 128 kbit/s): NAME.xmo frames
+ * (rex/filesystem/xmo.h). The game and this emulation walk the XMA packets and frames as before (loops, subframes and
+ * the output are theirs); the frame's packet has a tag naming the sound and the packet, the frame's position in the
+ * sound gives its index k, and its samples are [512 k, 512 k + 512) of the sound's Opus stream after its pre-skip.
+ * Each context keeps one Opus decoder, which goes on from where the last frame left it; any other frame (a loop back,
+ * a jump) puts it 320 ms of packets before the frame and decodes up to it. Measured on the game's music and effects (52
+ * seeks): the first frame after a seek against the frames decoded in order, 80 ms (RFC 7845's pre-roll) 20-25 dB, 160
+ * ms 45-49 dB, 320 ms 92 dB or better (a loop's seam as clean as the rest; Ryujinx xmo4, bgm_01_01's loop at frame
+ * 745, had 24.6 dB at 80 ms).
+ *
+ * sasrt-nx (2026-11-21, the user: "please compress all the videos and audio"; NAME.xmop, SASRT's Wwise packages): the
+ * Opus decoder at the sound's Opus rate (24 kHz sounds: 24 kHz Opus, 480-sample packets), and a 44.1 kHz sound's
+ * frames resampled from its 48 kHz Opus (Opus has no 44.1 kHz).
+ */
+namespace {
+constexpr uint32_t kXmoPreroll = 16;         // packets: 320 ms
+constexpr uint32_t kXmoDecodeThrough = 25;   // a jump ahead of up to this many packets is decoded through
+constexpr int kXmoMaxPacketSamples = 5760;   // 120 ms at 48 kHz, Opus's longest packet
+std::atomic<uint32_t> g_xmo_warnings{0};
+std::atomic<uint32_t> g_xmo_started{0};  // the first sounds played from Opus are logged
+
+// sasrt-nx (2026-11-21): a 44.1 kHz sound's Opus is 48 kHz (Opus has no 44.1 kHz): output sample n is the 48 kHz
+// stream at n x 160 / 147, through a 16-tap Blackman-windowed sinc low-passed at 22.05 kHz, one of 147 phases.
+constexpr int kResampleTaps = 8;  // a side
+constexpr uint32_t kResampleUp = 160, kResampleDown = 147;  // 48000 / 44100
+struct ResampleTable {
+  float w[kResampleDown][2 * kResampleTaps];
+  ResampleTable() {
+    const double cutoff = double(kResampleDown) / double(kResampleUp);  // the output's Nyquist in input terms
+    for (uint32_t ph = 0; ph < kResampleDown; ++ph) {
+      const double frac = double(ph) / double(kResampleDown);
+      double sum = 0;
+      for (int k = 0; k < 2 * kResampleTaps; ++k) {
+        const double t = double(k - (kResampleTaps - 1)) - frac;
+        const double x = 3.14159265358979323846 * cutoff * t;
+        const double sinc = std::abs(x) < 1e-9 ? 1.0 : std::sin(x) / x;
+        const double u = t / double(kResampleTaps);  // -1..1 over the window
+        const double win = std::abs(u) >= 1.0 ? 0.0
+                                              : 0.42 + 0.5 * std::cos(3.14159265358979323846 * u) +
+                                                    0.08 * std::cos(2.0 * 3.14159265358979323846 * u);
+        w[ph][k] = float(sinc * win);
+        sum += w[ph][k];
+      }
+      for (int k = 0; k < 2 * kResampleTaps; ++k) w[ph][k] = float(w[ph][k] / sum);  // unity gain at DC
+    }
+  }
+};
+const ResampleTable& GetResampleTable() {
+  static const ResampleTable table;
+  return table;
+}
+}  // namespace
+
+struct XmaContext::XmoState {
+  std::shared_ptr<const rex::filesystem::XmoSound> sound;
+  rex::audio::xmo_opus::Decoder* decoder = nullptr;
+  int decoder_channels = 0;
+  uint32_t decoder_rate = 0;
+  bool positioned = false;   // the decoder goes on from next_packet, and pcm holds [pcm_start, pcm_start + pcm samples)
+  uint32_t next_packet = 0;
+  uint64_t pcm_start = 0;    // a sample of the stream (the pre-skip counted), at the Opus rate
+  std::vector<float> pcm;    // interleaved, the sound's channels
+  std::vector<float> packet_pcm;
+  uint32_t missing_id = 0;   // the sound last found unreadable (logged once)
+};
+
+int XmaContext::DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, bool stereo) {
+  if (!rex::filesystem::AnyXmoSound()) return -1;  // base port 259: no .xmo / .xmop opened
+  uint32_t id = 0, packet_index = 0;
+  if (!rex::filesystem::ReadXmoPacketTag(packet, &id, &packet_index) || !rex::filesystem::XmoSoundKnown(id)) {
+    return -1;
+  }
+  if (!xmo_) xmo_ = new XmoState();
+  XmoState& x = *xmo_;
+  // The frame cache keys a frame by the one before it: the next XMA frame of this context has none it knows.
+  cache_prev_ = CachePrev::kUnknown;
+  cache_behind_ = false;
+
+  if (!x.sound || x.sound->id != id) {
+    x.sound = rex::filesystem::FindXmoSound(id);
+    x.positioned = false;
+    if (x.sound && g_xmo_started.fetch_add(1, std::memory_order_relaxed) < 40)
+      REXAPU_INFO("[xmo] context {}: sound {:08X} from Opus ({} ch, {} Hz from {} Hz Opus, {} frames, {} Opus packets)",
+                  id_, id, x.sound->channels, x.sound->sample_rate, x.sound->opus_rate, x.sound->frame_pos.size(),
+                  x.sound->opus_offset.size() - 1);
+  }
+  const rex::filesystem::XmoSound* s = x.sound.get();
+  const int channels = s ? s->channels : 0;
+  const int64_t found = s ? rex::filesystem::FindXmoFrame(
+                                *s, uint64_t(packet_index) * kBitsPerPacket + frame_offset) : -1;
+  if (s && found < 0) {
+    if (g_xmo_warnings.fetch_add(1, std::memory_order_relaxed) < 20)
+      REXAPU_WARN("[xmo] context {}: sound {:08X} has no frame at packet {} bit {}: silent", id_, id, packet_index,
+                  frame_offset);
+    s = nullptr;
+  }
+  const uint32_t index = found < 0 ? 0 : uint32_t(found);
+  if (s && (!x.decoder || x.decoder_channels != channels || x.decoder_rate != s->opus_rate)) {
+    rex::audio::xmo_opus::Destroy(x.decoder);
+    x.decoder = rex::audio::xmo_opus::Create(channels, int(s->opus_rate));
+    x.decoder_channels = x.decoder ? channels : 0;
+    x.decoder_rate = x.decoder ? s->opus_rate : 0;
+    x.positioned = false;
+  }
+  alignas(16) float planes[2][kSamplesPerFrame] = {};
+  if (!s || !x.decoder) {
+    if (x.missing_id != id && g_xmo_warnings.fetch_add(1, std::memory_order_relaxed) < 20)
+      REXAPU_WARN("[xmo] context {}: sound {:08X} has no Opus to play: silent", id_, id);
+    x.missing_id = id;
+  } else {
+    const uint32_t packet_samples = s->opus_rate / 50;  // 20 ms (the installer's packets)
+    const uint32_t packets = uint32_t(s->opus_offset.size() - 1);
+    const bool resample = s->sample_rate != s->opus_rate;  // 44.1 kHz from 48 kHz
+    // The stream samples (at the Opus rate, the pre-skip counted) this frame needs: [a, b).
+    const uint64_t n0 = uint64_t(index) * kSamplesPerFrame;  // the frame's first sample at the XMA's rate
+    uint64_t a, b;
+    if (!resample) {
+      a = n0 + s->pre_skip;
+      b = a + kSamplesPerFrame;
+    } else {
+      const uint64_t first = n0 * kResampleUp / kResampleDown, last = (n0 + kSamplesPerFrame - 1) * kResampleUp / kResampleDown;
+      a = first + s->pre_skip >= uint64_t(kResampleTaps - 1) ? first + s->pre_skip - (kResampleTaps - 1) : 0;
+      b = last + s->pre_skip + kResampleTaps + 1;
+    }
+    const uint64_t pcm_end = x.pcm_start + x.pcm.size() / channels;
+    if (!x.positioned || a < x.pcm_start || a > pcm_end + uint64_t(kXmoDecodeThrough) * packet_samples) {
+      rex::audio::xmo_opus::Reset(x.decoder);
+      const uint32_t p = uint32_t(std::min<uint64_t>(a / packet_samples, packets));
+      x.next_packet = p > kXmoPreroll ? p - kXmoPreroll : 0;
+      x.pcm_start = uint64_t(x.next_packet) * packet_samples;
+      x.pcm.clear();
+      x.positioned = true;
+    }
+    x.packet_pcm.resize(size_t(kXmoMaxPacketSamples) * channels);
+    while (x.pcm_start + x.pcm.size() / channels < b && x.next_packet < packets) {
+      const uint32_t at = s->opus_offset[x.next_packet], size = s->opus_offset[x.next_packet + 1] - at;
+      int n = rex::audio::xmo_opus::Decode(x.decoder, s->opus.data() + at, int(size), x.packet_pcm.data(),
+                                          kXmoMaxPacketSamples);
+      if (n < 0) {
+        if (g_xmo_warnings.fetch_add(1, std::memory_order_relaxed) < 20)
+          REXAPU_WARN("[xmo] context {}: sound {:08X} packet {}: Opus error {}: silent", id_, id, x.next_packet, n);
+        n = int(packet_samples);
+        std::fill_n(x.packet_pcm.begin(), size_t(n) * channels, 0.0f);
+      }
+      x.pcm.insert(x.pcm.end(), x.packet_pcm.begin(), x.packet_pcm.begin() + size_t(n) * channels);
+      ++x.next_packet;
+    }
+    // Keep from this frame's first input on (it may be asked for again: a loop of one frame).
+    if (a > x.pcm_start) {
+      const size_t drop = size_t(std::min<uint64_t>(a - x.pcm_start, x.pcm.size() / channels)) * channels;
+      x.pcm.erase(x.pcm.begin(), x.pcm.begin() + drop);
+      x.pcm_start += drop / channels;
+    }
+    const float* in = x.pcm.data();
+    const uint64_t have_end = x.pcm_start + x.pcm.size() / channels;  // short at the stream's end
+    if (!resample) {
+      const size_t have = size_t(std::min<uint64_t>(kSamplesPerFrame, have_end > a ? have_end - a : 0));
+      const float* f = in + size_t(a - x.pcm_start) * channels;
+      for (size_t i = 0; i < have; ++i) {
+        if (channels == 2) {
+          planes[0][i] = f[i * 2];
+          planes[1][i] = f[i * 2 + 1];
+        } else {
+          planes[0][i] = planes[1][i] = f[i];
+        }
+      }
+    } else {
+      const ResampleTable& rt = GetResampleTable();
+      for (uint32_t i = 0; i < kSamplesPerFrame; ++i) {
+        const uint64_t num = (n0 + i) * kResampleUp;
+        const int64_t ip = int64_t(num / kResampleDown) + s->pre_skip;  // stream index of the tap at t = 0
+        const float* w = rt.w[num % kResampleDown];
+        float acc0 = 0.0f, acc1 = 0.0f;
+        for (int k = 0; k < 2 * kResampleTaps; ++k) {
+          const int64_t at = ip + k - (kResampleTaps - 1);
+          if (at < int64_t(x.pcm_start) || at >= int64_t(have_end)) continue;  // before the stream, or past its end
+          const float* f = in + size_t(at - int64_t(x.pcm_start)) * channels;
+          acc0 += w[k] * f[0];
+          if (channels == 2) acc1 += w[k] * f[1];
+        }
+        planes[0][i] = acc0;
+        planes[1][i] = channels == 2 ? acc1 : acc0;
+      }
+    }
+    if (!stereo && channels == 2) {
+      for (size_t i = 0; i < kSamplesPerFrame; ++i) planes[0][i] = 0.5f * (planes[0][i] + planes[1][i]);
+    }
+  }
+  const uint8_t* samples[2] = {reinterpret_cast<const uint8_t*>(planes[0]),
+                               reinterpret_cast<const uint8_t*>(planes[1])};
+  ConvertFrame(samples, stereo, raw_frame_.data());
+  return 1;
+}
+
 XmaContext::XmaContext()
     : work_completion_event_(rex::thread::Event::CreateAutoResetEvent(false)) {}
 
 XmaContext::~XmaContext() {
+  if (xmo_) {  // culdcept-nx (2026-11-20)
+    rex::audio::xmo_opus::Destroy(xmo_->decoder);
+    delete xmo_;
+  }
   if (av_context_) {
     avcodec_free_context(&av_context_);
   }
@@ -481,18 +685,25 @@ uint64_t PairKey(uint64_t prev_hash, uint64_t hash) {
 // The key table's first slot for a key (the keys are CRC / multiply-xor mixes: their low bits are spread).
 size_t SlotOf(const FrameCache& c, uint64_t key) { return size_t(key ^ (key >> 32)) & (c.table.size() - 1); }
 
+// True when one more key would pass half the key table (InsertKey doubles it first).
+bool KeysFull(const FrameCache& c) { return (c.table_used + 1) * 2 > c.table.size(); }
+
+// The key table doubled. Port 421: std::bad_alloc from the new array leaves the table as it was (it is made before the
+// swap); AddNode makes this room before it takes a node. Under the cache's lock.
+void GrowKeys(FrameCache& c) {
+  std::vector<FrameCache::KeySlot> old(c.table.size() * 2);
+  old.swap(c.table);
+  for (const FrameCache::KeySlot& s : old) {
+    if (!s.index_plus1) continue;
+    size_t i = SlotOf(c, s.key);
+    while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
+    c.table[i] = s;
+  }
+}
+
 // One more (key, node) in the key table, doubled when it would pass half full. Under the cache's lock.
 void InsertKey(FrameCache& c, uint64_t key, uint32_t index) {
-  if ((c.table_used + 1) * 2 > c.table.size()) {
-    std::vector<FrameCache::KeySlot> old(c.table.size() * 2);
-    old.swap(c.table);
-    for (const FrameCache::KeySlot& s : old) {
-      if (!s.index_plus1) continue;
-      size_t i = SlotOf(c, s.key);
-      while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
-      c.table[i] = s;
-    }
-  }
+  if (KeysFull(c)) GrowKeys(c);  // (from AddNode never: it has made the room already, port 421)
   size_t i = SlotOf(c, key);
   while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
   c.table[i].key = key;
@@ -556,40 +767,74 @@ bool EvictOne(FrameCache& c) {
     c.bytes -= n.cost;
     n.cost = 0;
     n.data.reset();
-    c.free_nodes.push_back(index);
+    c.free_nodes.push_back(index);  // (within the capacity AddNode reserved: no allocation, port 421)
     --c.live;
     ++c.evicted;
     return true;
   }
 }
 
+// blur-nx 1.0.2 (issue #9): the memory governor's cap below the cvar's (0: none); see SetXmaFrameCacheCeiling.
+std::atomic<size_t> g_frame_cache_ceiling{0};
+
+// Port 421: a refused allocation's line, at most 8 of them.
+void NodeRefused(const FrameCache& c, size_t need, const char* what) {
+  static std::atomic<uint32_t> refused{0};
+  if (refused.fetch_add(1, std::memory_order_relaxed) < 8)
+    REXAPU_WARN("XMA frame cache: the allocator refused {} ({} bytes of frame; {} nodes, {:.1f} MB cached): the frame "
+                "is not cached",
+                what, need, c.live, double(c.bytes) / double(1 << 20));
+}
+
 // A new node (room made first: EvictOne). Under the cache's lock.
+// Port 421 (2026-11-30; Theft4-NX's XMA frame cache fail-soft, its U30 commit 37bf5bcc): the cache is optional, so an
+// allocation refused here leaves the frame uncached (it was decoded; only its node is missing) instead of ending the
+// game: Theft4's console run ended on std::bad_alloc from the node's new[] on the XMA worker. Everything a new node
+// allocates is allocated before the cache changes: the node's bytes (new (std::nothrow)), a node at the end of the
+// deque, room in free_nodes for every node (so EvictOne's push_back never allocates), the key table's doubling (so
+// InsertKey's never does); a refusal takes the deque's new node back and returns with the cache as it was (the
+// nodes evicted for the room stay evicted). No key: only the out-of-memory path changes, the rest is as before.
 void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, uint32_t prev_size, const uint8_t* data,
              uint32_t size, const uint8_t* pcm, uint32_t pcm_bytes) {
   const size_t need = size_t(prev_size) + size + pcm_bytes;
   const size_t cost = sizeof(FrameNode) + need;
-  const size_t limit = size_t(REXCVAR_GET(banjo_xma_frame_cache_mb)) << 20;
+  size_t limit = size_t(REXCVAR_GET(banjo_xma_frame_cache_mb)) << 20;
+  // blur-nx 1.0.2 (2026-11-26, GitHub issue #9): Blur's 384 MB cache, filled over a session of races, took that much of
+  // the heap the GPU region and the game also grow into (a player's career ran out of heap after a few events). Under
+  // memory pressure the governor caps it lower.
+  if (const size_t ceiling = g_frame_cache_ceiling.load(std::memory_order_relaxed); ceiling && ceiling < limit)
+    limit = ceiling;
   if (cost > limit) return;
   while (c.bytes + cost > limit && EvictOne(c)) {
   }
-  // Theft4-NX (U30): the cache is optional, so a refused allocation skips the frame instead of terminating the game.
-  // U29's console run ended there: std::bad_alloc from this new[] (rex_crash.log, the XMA worker, 4 s after a report
-  // of 1.5 GB of heap free). The frame decodes as without the cache; the line says how much was asked.
-  std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[need]);
-  if (!buffer) [[unlikely]] {
-    static std::atomic<uint32_t> refused{0};
-    if (refused.fetch_add(1, std::memory_order_relaxed) < 8)
-      REXAPU_WARN("XMA frame cache: {} bytes refused by the allocator ({} nodes, {:.1f} MB cached): frame not cached",
-                  need, c.live, double(c.bytes) / (1 << 20));
+  std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[need]);  // port 421
+  if (!bytes) [[unlikely]] {
+    NodeRefused(c, need, "the node's bytes");
+    return;
+  }
+  const bool append = c.free_nodes.empty();
+  int step = 0;  // what is being allocated: 0 the deque's node, 1 room in free_nodes, 2 the key table's doubling
+  try {
+    if (append) {
+      c.nodes.emplace_back();
+      step = 1;
+      if (c.free_nodes.capacity() < c.nodes.size())
+        c.free_nodes.reserve(std::max(c.nodes.size(), c.free_nodes.capacity() * 2));
+    }
+    step = 2;
+    if (KeysFull(c)) GrowKeys(c);
+  } catch (const std::bad_alloc&) {
+    if (append && step > 0) c.nodes.pop_back();  // (a default node, in no table and not in free_nodes)
+    static constexpr const char* kWhat[] = {"a new node", "room in the free list", "the key table's doubling"};
+    NodeRefused(c, need, kWhat[step]);
     return;
   }
   uint32_t index;
-  if (!c.free_nodes.empty()) {
+  if (!append) {
     index = c.free_nodes.back();
     c.free_nodes.pop_back();
   } else {
-    index = uint32_t(c.nodes.size());
-    c.nodes.emplace_back();
+    index = uint32_t(c.nodes.size() - 1);
   }
   FrameNode& n = c.nodes[index];
   n.key = key;
@@ -599,7 +844,7 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   n.pcm_bytes = pcm_bytes;
   n.cost = uint32_t(cost);
   n.referenced = 0;
-  n.data = std::move(buffer);
+  n.data = std::move(bytes);
   std::memcpy(n.data.get(), prev, prev_size);
   std::memcpy(n.data.get() + prev_size, data, size);
   std::memcpy(n.data.get() + prev_size + size, pcm, pcm_bytes);
@@ -609,6 +854,26 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
 }
 
 }  // namespace
+
+// blur-nx 1.0.2 (2026-11-26, GitHub issue #9): see context.h.
+size_t LimitXmaFrameCache(uint32_t percent) {
+  const size_t full = size_t(REXCVAR_GET(banjo_xma_frame_cache_mb)) << 20;
+  const size_t keep = percent >= 100 ? 0 : full / 100 * std::max<uint32_t>(percent, 1);
+  g_frame_cache_ceiling.store(keep, std::memory_order_relaxed);
+  if (!keep) return 0;
+  FrameCache& c = Cache();
+  std::lock_guard<std::mutex> lock(c.mutex);
+  const size_t before = c.bytes;
+  while (c.bytes > keep && EvictOne(c)) {
+  }
+  return before - c.bytes;
+}
+
+size_t XmaFrameCacheBytes() {
+  FrameCache& c = Cache();
+  std::lock_guard<std::mutex> lock(c.mutex);
+  return c.bytes;
+}
 
 static std::string XmaFrameCacheReport() {
   FrameCache& c = Cache();
@@ -1157,6 +1422,7 @@ void XmaContext::ResetDecoderState() {
   current_frame_remaining_subframes_ = 0;
   loop_frame_output_limit_ = 0;
   loop_start_skip_pending_ = false;
+  if (xmo_) xmo_->positioned = false;  // culdcept-nx (2026-11-20): a new sound (its decoder is kept)
 }
 
 void XmaContext::Disable() {
@@ -1746,6 +2012,11 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   // blur-nx (2026-11-13, M-03): no raw_frame_.fill(0): DecodeFrame writes every byte that is read (ConvertFrame the
   // whole 512 samples of each channel, an answer the node's same bytes), and a frame that fails is not output.
 
+  // culdcept-nx (2026-11-20): a frame of a NAME.xmo takes its samples from Opus (DecodeXmoFrame); FFmpeg is not asked.
+  bool decoded = false;
+  if (DecodeXmoFrame(packet, relative_offset, bool(data->is_stereo)) > 0) {
+    decoded = true;
+  } else {
   const int prepared = PrepareDecoder(data->sample_rate, bool(data->is_stereo));
   if (prepared < 0) {
     data->error_status = 4;
@@ -1753,12 +2024,13 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   }
   PreparePacket(packet_info.current_frame_size_, padding_start);
   // banjo-nx (2026-10-27, #4): decoded, or answered by the frame cache (DecodeFrame converts it into raw_frame_).
-  const bool decoded = DecodeFrame(prepared, GetSampleRate(data->sample_rate), bool(data->is_stereo));
+  decoded = DecodeFrame(prepared, GetSampleRate(data->sample_rate), bool(data->is_stereo));
   if (codec_open_failed_) {
     // blur-nx (2026-11-13, M-05 lazy open): the codec failed to open (PrepareDecoder's -1 before).
     codec_open_failed_ = false;
     data->error_status = 4;
     return;
+  }
   }
   if (decoded) {
     // Diagnostic (audio_dump_xma_s): the whole frame as it comes out of FFmpeg.

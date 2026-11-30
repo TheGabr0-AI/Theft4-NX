@@ -85,6 +85,12 @@ extern "C" char *fake_heap_end;  // banjo-nx (2026-10-28): libnx: the end of the
 #endif
 #endif
 
+// Port 395 (Gears-NX, 2026-11-27): LoadList reads the file whole (a 7.7 MB list read a byte at a time through
+// istreambuf_iterator held its console start about 1.5 s before the window's first frame).
+REXCVAR_DEFINE_BOOL(renut_pipeline_list_read_whole, true, "Nuts&Bolts/Graphics",
+                    "The pipeline list read in one read (Gears-NX: 1.5 s off a 7.7 MB list's start on the console). "
+                    "false: a byte at a time, as before; the same bytes")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Graphics",
                       "The pipelines the renderer has built, which it builds ahead of use at the "
                       "next start (delete it to start over)");
@@ -314,6 +320,14 @@ uint32_t OutputTrimMask(const PipelineKey &key) {
 
 namespace {
 
+// renut-ultimate (port 284's hardening): the one place that says when a pipeline's vertex shader writes no clip
+// distance (sasrt_gpu_clip_spec: key bit 3 clear, constant 929 = 0 below). The geometry shader's choice
+// (ilomilo_renut_gs_no_clip) asks the same, so the two cannot disagree: a vertex shader that writes the clip
+// distance always gets the geometry shaders that pass it on.
+inline bool VertexShaderWritesNoClip(const PipelineKey &key) {
+  return key.vertex_shader && !(key.reserved & 8u);
+}
+
 // Any thread: reads only what device creation set up.
 std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs) {
   // banjo-nx (a test, banjo_renut_diag_build_delay_ms): console-slow compiles on the PC.
@@ -327,10 +341,16 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   desc.pipelineLayout = s.draw_layout.get();
   desc.vertexShader = inputs.vertex_shader;
   desc.pixelShader = inputs.pixel_shader;
+  // ilomilo-nx (2026-11-25, ilomilo_renut_gs_no_clip): key bit 3 of reserved clear is exactly when the vertex shader
+  // gets constant 929 = 0 below (sasrt_gpu_clip_spec: no plane), so it writes no clip distance: the geometry shader
+  // then writes none either (the usual one passed the unwritten output on, which Ryujinx clipped with).
+  const bool gs_no_clip = VertexShaderWritesNoClip(key);
   if (key.rectangle_list)
-    desc.geometryShader = s.rectangle_list_gs.get();
+    desc.geometryShader = gs_no_clip && s.rectangle_list_noclip_gs ? s.rectangle_list_noclip_gs.get()
+                                                                   : s.rectangle_list_gs.get();
   if (key.point_sprite)
-    desc.geometryShader = s.point_sprite_gs.get();
+    desc.geometryShader = gs_no_clip && s.point_sprite_noclip_gs ? s.point_sprite_noclip_gs.get()
+                                                                 : s.point_sprite_gs.get();
   desc.primitiveTopology = key.topology;
 
   // PA_SU_SC_MODE_CNTL: cull front 0, cull back 1, front face clockwise 2.
@@ -343,7 +363,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
                                              : plume::RenderCullMode::NONE;
   desc.frontFace = (key.mode_control & 4) ? plume::RenderFrontFace::CLOCKWISE
                                           : plume::RenderFrontFace::COUNTER_CLOCKWISE;
-  desc.depthClipEnabled = true;
+  // ilomilo-nx (2026-11-25, ilomilo_renut_clip_disable / ilomilo_renut_rect_depth_clamp; renut-ultimate port 289):
+  // mode_control bit 3 (MakeKey): depth clamped there instead of clipped.
+  desc.depthClipEnabled = !(key.mode_control & 8u);
   // rr6-nx (2026-11-03, rr6_depth_bias): set per draw (SetDrawDepthBias), so no value of it makes a pipeline.
   desc.dynamicDepthBiasEnabled = banjo::renut_gpu::DepthBiasOn() && s.device->getCapabilities().dynamicDepthBias;
 
@@ -414,7 +436,7 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
 
   // banjo-nx (banjo_gpu_bool_spec): the key's bools as the shaders' specialization constants (banjo_bool_spec.h). One
   // list for every stage: a stage takes the ids it declares (vertex and pixel shader bools have distinct ones).
-  plume::RenderSpecConstant spec[340];  // 256 bools, 900-914, 920-930 and sasrt-nx's 932-945, 950-973
+  plume::RenderSpecConstant spec[340];  // 256 bools, 900-914, 920-930, sasrt-nx's 932-945, 950-973 and port 419's 980-984
   uint32_t spec_count = 0;
   for (uint32_t w = 0; w < 8; ++w) {
     for (uint32_t m = key.bool_mask[w]; m; m &= m - 1) {
@@ -433,8 +455,15 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
     spec[spec_count++] = plume::RenderSpecConstant(925, key.reserved >> 8);
     // blur-nx (2026-11-17, blur_renut_target_bias_rgb): the colour scaled by the bias too (shader_common.h, constant 927).
     // One value for the whole run, so not in the key: a variant is keyed by the values of the constants it declares.
-    if (banjo::renut_gpu::TargetBiasRgbOn())
-      spec[spec_count++] = plume::RenderSpecConstant(927, 1);
+    // dmc_devil-nx (dmc_renut_target_wide_alpha): bits 4-7, the targets whose biased alpha stays unclamped (sasrt_words[7]
+    // bits 24-27), beside bit 0; never with asura-nx's fixed16 value 2 (its GLSL pass compares 927 == 2), whose draw
+    // keeps the clamp. The key off (bits 24-27 never set): the base's value.
+    if (banjo::renut_gpu::TargetBiasRgbOn() && banjo::renut_gpu::DmcWideAlphaOn() && !(key.sasrt_words[7] & 0x10000u) &&
+        (key.sasrt_words[7] & 0x0F000000u))
+      spec[spec_count++] = plume::RenderSpecConstant(927, 1u | (((key.sasrt_words[7] >> 24) & 0xFu) << 4));
+    else if (banjo::renut_gpu::TargetBiasRgbOn())
+      spec[spec_count++] = plume::RenderSpecConstant(927, (key.sasrt_words[7] & 0x10000u) ? 2u : 1u);  // asura-nx: 2
+                                                    // fixed16 (bit 16 is set only with asura_renut_fixed16_bias)
   }
   // banjo-nx (banjo_gpu_output_trim): the colour channels the pixel shader leaves 0.
   if (key.output_trim) {
@@ -460,7 +489,7 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec; the second GPU round): a draw without a user clip plane (key bit 3
   // clear): the vertex shader without its clip distance (constant 929 = 0, pass clipspec); plume_deko3d sets the clip slot
   // off for the pipeline (Deko3DGraphicsPipeline::noUserClip).
-  if (key.vertex_shader && !(key.reserved & 8u)) {
+  if (VertexShaderWritesNoClip(key)) {
     spec[spec_count++] = plume::RenderSpecConstant(929, 0);
     sasrt::gpu_round::Count(sasrt::gpu_round::kClipSpec, 1, 1);  // pipelines built without it (the 10 s line, /n)
   }
@@ -484,6 +513,10 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   for (uint32_t k = 0; k < 4; ++k) {
     if (key.fetch_types[k])
       spec[spec_count++] = plume::RenderSpecConstant(920 + k, key.fetch_types[k]);
+  }
+  for (uint32_t k = 0; k < 5; ++k) {  // port 419: fetches 4-8
+    if (key.fetch_types_hi[k])
+      spec[spec_count++] = plume::RenderSpecConstant(980 + k, key.fetch_types_hi[k]);
   }
   // sasrt-nx (2026-11-08, the third GPU round; render/draw.cpp SasrtSpecWordsOf): the vertex shader's epilogue (932) and
   // memory fetches' byte order (937-939), the pixel shader's 3D fetches (934-936), as the draw has them.
@@ -655,12 +688,14 @@ constexpr char kListMagic[4] = {'R', 'N', 'P', 'L'};
 // vivapinata-nx: 5, fetch_types and tess_kind (banjo_gpu_fetch_spec; a version 4 list is kept the same way).
 // sasrt-nx (2026-11-08): 6, sasrt_words (the third GPU round; a version 5 list is kept the same way).
 // sasrt-nx (2026-11-09): 7, sasrt_words[12]-[19] (the fifth round; a version 6 list is kept the same way).
-constexpr u32 kListVersion = 7;
+// Port 419 (sleeping-dogs-nx): 8, fetch_types_hi (fetches 4-8; a version 7 list is kept the same way).
+constexpr u32 kListVersion = 8;
 constexpr u32 kListV3KeySize = 184;  // the key up to output_trim
 constexpr u32 kListV4KeySize = 192;  // the key up to reserved
 constexpr u32 kListV5KeySize = 216;  // the key up to fetch_pad
 constexpr u32 kListV6KeySize = 264;  // twelve sasrt_words
-static_assert(sizeof(PipelineKey) == kListV5KeySize + 80, "the version 7 key: version 5's and twenty words");
+constexpr u32 kListV7KeySize = 296;  // twenty sasrt_words
+static_assert(sizeof(PipelineKey) == kListV7KeySize + 24, "the version 8 key: version 7's, fetch_types_hi and a pad word");
 
 struct ListHeader {
   char magic[4];
@@ -759,8 +794,38 @@ bool FetchSpecialised(const PipelineKey &key) {
     if (w)
       return true;
   }
+  for (const uint32_t w : key.fetch_types_hi) {  // port 419
+    if (w)
+      return true;
+  }
   return false;
 }
+
+// ssasr-nx (2026-11-25, the user's GPU goal: "pixel identical gpu changes ... GPU ms down to 33.33ms"): the console's
+// race (rc2_1 run 4) drew about 530 shader stages with their generic variants (1,874 instructions and 43 registers
+// for the heaviest pixel shader against 311 and 34 for its own), their own variants queued behind
+// banjo_deko3d_background_compile_share's rests: about 0.3 compiles a second, half an hour of play for one track's
+// variants. A pipeline a draw asked for whose key has the GPU rounds' words (the alpha function, the plain fetches and
+// the 1x fold, the third and fifth rounds' words) is built as the fetch-specialised ones are: its missing variants
+// compiled at once on the prebuild worker (no rest), the draws on the generic pipeline meanwhile as before. Same
+// pixels: a pipeline draws the same with its generic or its own variants; only when its own arrive changes. Not for the
+// pipeline list's boot prebuild (no draw has asked for those yet).
+REXCVAR_DEFINE_BOOL(ssasr_gpu_round_urgent, true, "SSASR/GPU",
+                    "deko3d renderer: a specialised pipeline a draw asked for (alpha function, plain fetches, 1x, "
+                    "stacked 3D, fetch conversion words) compiles its missing shader variants at once on the prebuild "
+                    "worker, not behind the background compile share's rests (same pixels: only when the draws get "
+                    "their own variants changes). false: as before (banjo_deko3d_background_compile_share)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool RoundSpecialised(const PipelineKey &key) {
+  if (key.alpha_func || key.fetch_pad)
+    return true;
+  for (const uint32_t w : key.sasrt_words) {
+    if (w)
+      return true;
+  }
+  return false;
+}
+std::atomic<uint64_t> g_round_urgent_builds{0};
 
 struct Job {
   PipelineKey key{};
@@ -818,6 +883,7 @@ bool DecodeRecord(const char *data, size_t size, Job &job) {
     job.key.fetch_pad = 0;
   if (!banjo::renut_gpu::FetchSpecOn()) {
     std::memset(job.key.fetch_types, 0, sizeof(job.key.fetch_types));
+    std::memset(job.key.fetch_types_hi, 0, sizeof(job.key.fetch_types_hi));  // port 419
     job.key.tess_kind = 0;
   }
   {  // sasrt-nx (2026-11-08, the third round): a listed key's words of items now off
@@ -992,7 +1058,19 @@ std::vector<std::unique_ptr<Job>> LoadList() {
   std::ifstream in(path, std::ios::binary);
   if (!in)
     return jobs;
-  const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::vector<char> bytes;
+  if (REXCVAR_GET(renut_pipeline_list_read_whole)) {  // port 395 (Gears-NX): one read
+    in.seekg(0, std::ios::end);
+    const std::streamoff length = in.tellg();
+    in.seekg(0, std::ios::beg);
+    if (length > 0) {
+      bytes.resize(size_t(length));
+      if (!in.read(bytes.data(), std::streamsize(bytes.size())))
+        bytes.resize(size_t(std::max<std::streamsize>(in.gcount(), 0)));  // (a short read: what came, as before)
+    }
+  } else {
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
   in.close();
   ListHeader header{};
   if (bytes.size() >= sizeof(header))
@@ -1010,8 +1088,9 @@ std::vector<std::unique_ptr<Job>> LoadList() {
                            : header.version == 4 && header.key_size == kListV4KeySize ? kListV4KeySize
                            : header.version == 5 && header.key_size == kListV5KeySize ? kListV5KeySize
                            : header.version == 6 && header.key_size == kListV6KeySize ? kListV6KeySize
+                           : header.version == 7 && header.key_size == kListV7KeySize ? kListV7KeySize  // port 419
                                                                                      : 0;
-  const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5 or 6)
+  const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5, 6 or 7)
   if (!valid && !v3) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
@@ -1136,7 +1215,12 @@ void PrebuildWorker() {
     // banjo-nx (2026-11-01): a pipeline with the draw's own vertex fetch or patch kind (banjo_gpu_fetch_spec: here the terrain) is
     // built with its own variants, compiled now on this thread (plume::Deko3DSetUrgentVariants); the draws use the generic
     // pipeline meanwhile. Queued in the background, a console run might never get to it (banjo-nx: one variant every 30-40 s).
-    const bool urgent = FetchSpecialised(job.key);
+    const bool fetch_urgent = FetchSpecialised(job.key);
+    static const bool round_urgent_on = REXCVAR_GET(ssasr_gpu_round_urgent);  // ssasr-nx (2026-11-25)
+    const bool round_urgent = !fetch_urgent && round_urgent_on && job.for_draw && RoundSpecialised(job.key);
+    const bool urgent = fetch_urgent || round_urgent;
+    if (round_urgent)
+      g_round_urgent_builds.fetch_add(1, std::memory_order_relaxed);
     const auto build_start = std::chrono::steady_clock::now();
     lock.unlock();
 #if defined(PLUME_DEKO3D)
@@ -1148,7 +1232,7 @@ void PrebuildWorker() {
     plume::Deko3DSetDrawVariants(false);
     plume::Deko3DSetUrgentVariants(false);
 #endif
-    if (urgent) {
+    if (fetch_urgent) {  // ssasr-nx (2026-11-25): not the round's urgent builds (counted, in the 10 s line)
       const auto *vs_entry = static_cast<const ShaderCacheEntry *>(job.key.vertex_shader);
       const auto &t = job.key.fetch_types;
       RGPU_INFO("fetch spec (banjo_gpu_fetch_spec): VS {:016X}'s pipeline with patch kind {} and fetch types "
@@ -1266,14 +1350,44 @@ SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostV
   return SpecState::Pending;
 }
 
+// asura-nx (v1.0.0): while a specialised pipeline builds, the generic one a draw takes keeps sasrt_words[7] bits 28-31
+// (constant 990, the 7e3 clamp) and bit 16 (constant 927 = 2, asura_renut_fixed16_bias): "so generic fallbacks stay
+// non-specialised while preserving clamping". false: every spec word cleared, as before (a 7e3 target drew unclamped
+// until its variant was built).
+// Port 390 (2026-11-28, the user: "turn this off please"): off by default. A clamped generic is not one the prebuild
+// makes ahead, so a draw that needs one waits for its compile: a Gears of War port logged "BLOCKING (a draw waits)"
+// stalls of the render thread up to 492 ms (bursts near a second with the compiles on core 3) at doors, path choices
+// and short cutscenes, where new shaders come. Off, the draw takes the plain generic the prebuild already has, and a 7e3
+// target goes unclamped only for the frames its own variant takes.
+REXCVAR_DEFINE_BOOL(asura_renut_generic_keeps_clamps, false, "Banjo/Renut",
+                    "From asura-nx: the generic pipeline a draw takes while its variant builds keeps the 7e3 and 16-bit "
+                    "fixed-point clamps (more generic variants in the DKSH cache; a clamped generic the prebuild has not "
+                    "made makes the draw wait for its compile). Off by default (port 390): the plain generic, as before. "
+                    "Read at start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+inline uint32_t AsuraGenericKeptWord7() {
+  // dmc_devil-nx (dmc_renut_target_wide_alpha): bits 24-27 kept as well, with both keys on (0xF0010000 otherwise).
+  static const uint32_t keep = REXCVAR_GET(asura_renut_generic_keeps_clamps)
+                                   ? (0xF0010000u | (banjo::renut_gpu::DmcWideAlphaOn() ? 0x0F000000u : 0u))
+                                   : 0u;
+  return keep;
+}
+
 bool Specialised(const PipelineKey &key) {
   if (key.alpha_func || key.tess_kind || key.fetch_pad)  // port 44: fetch_pad, constant 926
     return true;
-  for (const uint32_t w : key.sasrt_words) {  // sasrt-nx (2026-11-08, the third round)
+  const uint32_t kept7 = AsuraGenericKeptWord7();  // asura-nx: 0 with the key off
+  for (uint32_t i = 0; i < 20; ++i) {  // sasrt-nx (2026-11-08, the third round)
+    // asura-nx: the clamps a generic fallback keeps are not a specialisation.
+    const uint32_t w = (i == 7) ? (key.sasrt_words[7] & ~kept7) : key.sasrt_words[i];
     if (w)
       return true;
   }
   for (const uint32_t w : key.fetch_types) {
+    if (w)
+      return true;
+  }
+  for (const uint32_t w : key.fetch_types_hi) {  // port 419
     if (w)
       return true;
   }
@@ -1286,6 +1400,50 @@ bool Specialised(const PipelineKey &key) {
 
 // Render thread: specialised keys whose build failed (they draw with the generic pipeline).
 std::unordered_set<uint64_t> g_spec_failed;
+
+// Port 445 (2026-11-30; the user: "Try and optimise 1-5 on the list a little more"): port 419 gave a draw with more than
+// four bound vertex fetches a key of its own (fetch_types_hi), so until that variant is built (a prebuild worker; on
+// the console a compile unless the DKSH cache has it) its draws took the plain generic pipeline, although the
+// four-slot pipeline they drew with before port 419 (the same key with fetch_types_hi 0: fetches 4-8 decoded by the
+// generic switch) was often built already, or prebuilt from a version 7 list. With the key, that one is taken while
+// the nine-slot variant builds, or for good when its build failed. Exact: a specialisation; the same decode either way.
+// Never a build of its own: only a pipeline already built (or a prebuilt job already done) is taken.
+REXCVAR_DEFINE_BOOL(renut_fetch_spec_hi_fallback, true, "Renut",
+                    "While a pipeline specialised for fetches 4-8 (renut_fetch_spec_slots) builds, its draws take the "
+                    "four-slot pipeline of the same key when that one is built already (as before port 419), not the "
+                    "plain generic one; never builds one for it. false: the plain generic one")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_fetch_hi_fallback_draws = 0;  // port 445: lookups answered with the four-slot pipeline (the log's count)
+
+// Port 445: the pipeline for 'key' when it is built already: in g_pipelines, or a prebuild job already done (moved
+// into g_pipelines here, as SpecialisedPipeline's Ready would). Nothing queued, nothing waited for. Render thread.
+plume::RenderPipeline *BuiltPipelineNoQueue(const PipelineKey &key, uint64_t hash) {
+  if (auto it = g_pipelines.find(hash); it != g_pipelines.end()) {
+    for (auto &cached : it->second) {
+      if (std::memcmp(&cached.key, &key, sizeof(key)) == 0)  // (KeyEqual is defined below)
+        return cached.pipeline.get();  // (null: its build failed)
+    }
+  }
+  std::unique_ptr<plume::RenderPipeline> done;
+  {
+    std::lock_guard lock(g_prebuild.mutex);
+    auto it = g_prebuild.by_hash.find(hash);
+    if (it == g_prebuild.by_hash.end())
+      return nullptr;
+    for (Job *j : it->second) {
+      if (std::memcmp(&j->key, &key, sizeof(key)) != 0)
+        continue;
+      if (j->stage == Job::Stage::Done && j->pipeline)
+        done = std::move(j->pipeline);
+      break;
+    }
+  }
+  if (!done)
+    return nullptr;
+  auto &bucket = g_pipelines[hash];
+  bucket.push_back({key, std::move(done)});
+  return bucket.back().pipeline.get();
+}
 
 // The listed pipeline for the key, when the list has it: built by a worker
 // (waited for when one is building it), or nullptr with 'claimed' set when no
@@ -1508,15 +1666,44 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     }
     if (state == SpecState::Failed)
       g_spec_failed.insert(hash);
+    // Port 445 (renut_fetch_spec_hi_fallback): the four-slot pipeline of this key, when built already.
+    static const bool hi_fallback = REXCVAR_GET(renut_fetch_spec_hi_fallback);
+    if (hi_fallback) {
+      PipelineKey four = key;
+      std::memset(four.fetch_types_hi, 0, sizeof(four.fetch_types_hi));
+      if (std::memcmp(&four, &key, sizeof(key)) != 0) {
+        if (plume::RenderPipeline *built = BuiltPipelineNoQueue(four, HashKey(four))) {
+          banjo::renut_gpu::CountBoolSpec(banjo::renut_gpu::BoolSpecEvent::kGeneric);
+          const uint64_t n = ++g_fetch_hi_fallback_draws;
+          if ((n & (n - 1)) == 0 || (n & 0xFFFFu) == 0)
+            RGPU_INFO("[renut] renut_fetch_spec_hi_fallback: {} lookups took the four-slot pipeline while their "
+                      "nine-slot one builds (or failed)", n);
+          if (state == SpecState::Pending) {
+            SpecPending &p = g_spec_pending[hash];
+            p.key = key;
+            p.epoch = epoch;
+            p.generic = built;
+            kind = 1;
+            memo_epoch = epoch;
+          } else {
+            kind = 2;  // failed: the four-slot one from now on
+          }
+          return built;
+        }
+      }
+    }
     banjo::renut_gpu::CountBoolSpec(banjo::renut_gpu::BoolSpecEvent::kGeneric);
     PipelineKey generic = key;
     std::memset(generic.bool_mask, 0, sizeof(generic.bool_mask));
     std::memset(generic.bool_values, 0, sizeof(generic.bool_values));
     generic.alpha_func = 0;  // banjo-nx (banjo_deko3d_alpha_spec): the function read at run time
     std::memset(generic.fetch_types, 0, sizeof(generic.fetch_types));  // banjo-nx (banjo_gpu_fetch_spec)
+    std::memset(generic.fetch_types_hi, 0, sizeof(generic.fetch_types_hi));  // port 419
     generic.tess_kind = 0;
     generic.fetch_pad = 0;  // port 44 (sasrt_gpu_plain_fetches)
     std::memset(generic.sasrt_words, 0, sizeof(generic.sasrt_words));  // sasrt-nx (2026-11-08, the third round)
+    if (const uint32_t kept7 = AsuraGenericKeptWord7())  // asura-nx: keep 990 clamp7e3 & 927 fixed16
+      generic.sasrt_words[7] = key.sasrt_words[7] & kept7;
     plume::RenderPipeline *pipeline = GetPipelineLocked(generic, inputs);
     if (state == SpecState::Pending) {
       SpecPending &p = g_spec_pending[hash];
@@ -1670,5 +1857,8 @@ PipelineCounts PipelineCountsLocked() {
   }
   return counts;
 }
+
+// ssasr-nx (2026-11-25): ssasr_gpu_round_urgent's pipelines so far (the deko3d 10 s line).
+uint64_t SsasrRoundUrgentBuilds() { return g_round_urgent_builds.load(std::memory_order_relaxed); }
 
 } // namespace renut::gpu

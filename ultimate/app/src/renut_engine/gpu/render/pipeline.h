@@ -110,7 +110,13 @@ struct PipelineKey {
   //   [8] the vertex shader's 940: bit r set: float constant r (r < 31) is an export address register whose z word (as
   //       the shader's constant buffer has it) is [9], [10] or [11] (941-943) by its order among the set bits
   uint32_t sasrt_words[20];  // sasrt-nx: [12]-[19] the fifth round (2026-11-09, constants 950-973)
+  // Port 419 (2026-11-30; sleeping-dogs-nx v1.0.3's 9 fetch-type slots; list version 8): the type words (+1) of bound
+  // fetches 4-8, constants 980-984, as fetch_types are 0-3's (render/draw.cpp FetchSpecWords, renut_fetch_spec_slots).
+  uint32_t fetch_types_hi[5];
+  uint32_t fetch_types_pad;  // port 419: 0, so the key stays a multiple of 8 bytes (compared in words)
 };
+static_assert(offsetof(PipelineKey, fetch_types_pad) == offsetof(PipelineKey, fetch_types_hi) + 20,
+              "port 419: the pad follows fetch_types_hi (FetchSpecDiffers compares the 24 bytes)");
 
 // banjo-nx (banjo_gpu_blend_skip): for the key's other fields, 1 when its one target keeps its value for a source alpha
 // of 0 or less, 2 when it does for a whole source of 0 or less, 0 otherwise (shader_common.h, banjoBlendSkip).

@@ -23,6 +23,7 @@ console run needs the console owner's word first.
   ls [PATH]                  ftp listing (default: the port's folder)
   get REMOTE [LOCAL]         ftp download (a folder: every file in it, one level)
   put LOCAL REMOTE           ftp upload (overwrites a file of that name in the folder)
+  append LOCAL REMOTE        ftp append (APPE): LOCAL's bytes added at the end of REMOTE in the folder
   mv REMOTE NEW              ftp rename inside the port's folder; refused when NEW exists (it would be replaced)
   raw "CMD ..."              a sys-botbase command as it is, the reply printed
   album-ls [PATH]            the Album, read only: /Nintendo/Album... or /emuMMC/<folder>/Nintendo/Album...
@@ -51,7 +52,9 @@ RAW_ALLOWED = ('click', 'press', 'release', 'setStick', 'pixelPeek', 'getTitleID
                'configure',
                # sasrt-nx (2026-11-10): the virtual controller dropped while the console slept (presses ignored after
                # the wake); detaching makes the next press attach a new one. No memory, no files.
-               'detachController')
+               'detachController',
+               # ssasr-nx (2026-11-28): the four-pad build's extra virtual pads taken away after a split-screen test.
+               'detachPad')
 
 
 def root_of(args):
@@ -317,6 +320,14 @@ def ftp_sizes(host, remote):
 def main():
     global SD_ROOT
     args = sys.argv[1:]
+    # ssasr-nx (2026-11-28, from sasrt-nx's of 2026-11-19; the user: "test 2 and 4 player multiplayer ... sysbot base
+    # lets you connect multiple controllers"): --pad N (1-4), the virtual pad the presses go to (sys-botbase
+    # "2.6-files-kill-pads": its "pad N" command; pads 2-4 attach when first selected). Pad 1 is selected again after.
+    pad = 0
+    if '--pad' in args:
+        i = args.index('--pad')
+        pad = int(args[i + 1])
+        del args[i:i + 2]
     host = host_of(args)
     SD_ROOT = root_of(args)
     if not args:
@@ -324,6 +335,8 @@ def main():
     cmd, rest = args[0], args[1:]
     if cmd in ('shot', 'click', 'hold', 'chord', 'stick', 'title', 'version', 'heap', 'peek', 'raw'):
         b = Bot(host)
+        if pad:
+            b.send('pad %d' % pad)
         try:
             if cmd == 'shot':
                 out = rest[0] if rest else time.strftime('shot_%H%M%S.jpg')
@@ -365,6 +378,8 @@ def main():
                     sys.exit('refused: raw takes only ' + ', '.join(RAW_ALLOWED))
                 print(b.ask(' '.join(rest)))
         finally:
+            if pad and pad != 1:
+                b.send('pad 1')  # the next caller's presses go to pad 1, as before
             b.close()
     elif cmd in ('album-ls', 'album-get'):
         # sasrt-nx (2026-11-09): the Album, read only (album_path above).
@@ -396,9 +411,10 @@ def main():
         remote = sd_path('logs/rex/stall_dump')
         ftp_retry(host, lambda f: f.storbinary('STOR ' + remote, io.BytesIO(b'')))
         print('requested a stall dump:', remote, time.strftime('%H:%M:%S'))
-    elif cmd in ('ls', 'get', 'put', 'mv'):
-        # Refused before any connection is made: the card path is rest[1] for put, rest[0] for the others (both for mv).
-        sd_path(rest[1] if cmd == 'put' else (rest[0] if rest else ''))
+    elif cmd in ('ls', 'get', 'put', 'mv', 'append'):
+        # Refused before any connection is made: the card path is rest[1] for put and append, rest[0] for the others (both
+        # for mv).
+        sd_path(rest[1] if cmd in ('put', 'append') else (rest[0] if rest else ''))
         if cmd == 'mv':
             sd_path(rest[1])
         if cmd == 'ls':
@@ -429,6 +445,24 @@ def main():
                 print('%d files, %d failed' % (len(sizes), len(failed)))
         elif cmd == 'put':
             print('put', rest[0], '->', sd_path(rest[1]), ftp_put_file(host, rest[0], sd_path(rest[1])), 'bytes')
+        elif cmd == 'append':
+            # banjo-nx (2026-11-22): a file's bytes added at the end of one in the port's folder (FTP APPE), its size
+            # checked to have grown by exactly that much: records added to the DKSH shader cache, whose loader walks
+            # the ones after its index. Nothing already there is changed.
+            remote = sd_path(rest[1])
+            want = os.path.getsize(rest[0])
+
+            def run(f):
+                f.voidcmd('TYPE I')
+                before = f.size(remote)
+                with open(rest[0], 'rb') as src:
+                    f.storbinary('APPE ' + remote, src, blocksize=1 << 16)
+                f.voidcmd('TYPE I')
+                return before, f.size(remote)
+            before, after = ftp_retry(host, run, tries=1)
+            if after != before + want:
+                sys.exit('append: %s grew from %d to %d bytes, not by %d' % (remote, before, after, want))
+            print('appended', rest[0], '->', remote, want, 'bytes (now %d)' % after)
         elif cmd == 'mv':
             # blur-nx (2026-11-18): a rename inside the port's folder (both paths checked), in place of a delete: an A/B of
             # packed and raw game files sets the raw ones aside and puts them back. Here it also refuses a destination

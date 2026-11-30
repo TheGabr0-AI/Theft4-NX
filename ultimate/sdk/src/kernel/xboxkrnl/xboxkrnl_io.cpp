@@ -20,6 +20,7 @@
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_file.h>
+#include <rex/kernel/xboxkrnl/io_hooks.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -60,6 +61,12 @@ REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
+// deadpool-nx (v1.0.1, 25a2e309): NtOpenFile is (handle, access, attributes, io status, ShareAccess, OpenOptions).
+REXCVAR_DEFINE_BOOL(deadpool_ntopenfile_share_access, true, "Kernel",
+                    "deadpool-nx: NtOpenFile reads its six arguments: the fifth is the share access, the sixth the open "
+                    "options. false: the fifth taken as the open options and the sixth not read, as before (a "
+                    "FILE_SHARE_READ of 1 then reads as FILE_DIRECTORY_FILE)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
@@ -449,6 +456,10 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
   return true;
 }
 
+// gears-nx (2026-11-28): rex/kernel/xboxkrnl/io_hooks.h.
+std::atomic<BeforeOpenHook> g_before_open{nullptr};
+void SetBeforeOpenHook(BeforeOpenHook hook) { g_before_open.store(hook); }
+
 u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
                        ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs,
                        ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_u64 allocation_size_ptr,
@@ -481,6 +492,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (!IsValidPath(target_path, false)) {
     return X_STATUS_OBJECT_NAME_INVALID;
   }
+  if (const BeforeOpenHook hook = g_before_open.load(std::memory_order_relaxed)) hook(target_path);
 
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
@@ -493,7 +505,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   // Attempt open (or create).
   rex::filesystem::File* vfs_file;
-  rex::filesystem::FileAction file_action;
+  rex::filesystem::FileAction file_action{};  // port 396 (Fable 2 NX): set on every path the log reads it
   const uint64_t io_us_start = NowUs();
   X_STATUS result = REX_KERNEL_FS()->OpenFile(
       root_entry, target_path, rex::filesystem::FileDisposition((uint32_t)creation_disposition),
@@ -522,7 +534,10 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   *handle_out = handle;
   if (XFAILED(result)) {
-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    // Port 396 (Fable 2 NX, 2026-11-24): what was asked, and whether the folder resolved (action 3: not there).
+    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {})",
+                        target_path, result, (uint32_t)desired_access, (uint32_t)creation_disposition,
+                        (uint32_t)create_options, (uint32_t)file_action);
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
@@ -531,9 +546,18 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
 u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
                      ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attributes,
-                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 open_options) {
+                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 share_access,
+                     u32 open_options) {
+  static const bool six_args = REXCVAR_GET(deadpool_ntopenfile_share_access);
+  if (!six_args) {
+    // The reading before deadpool-nx's fix: the fifth argument (the game's ShareAccess) as the open options.
+    return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
+                              0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                              share_access);
+  }
   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
-                            0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                            0, share_access,
+                            static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
                             open_options);
 }
 
@@ -845,7 +869,8 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
                                mapped_void object_attribs, u32 num_concurrent_threads) {
-  auto completion = new XIOCompletion(REX_KERNEL_STATE());
+  // Port 396 (Fable 2 NX, the himdo fork): held by reference (the creation's reference was never released).
+  auto completion = object_ref<XIOCompletion>(new XIOCompletion(REX_KERNEL_STATE()));
   if (out_handle) {
     *out_handle = completion->handle();
   }
@@ -878,7 +903,7 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
 
   auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
   if (!port) {
-    status = X_STATUS_INVALID_HANDLE;
+    return X_STATUS_INVALID_HANDLE;  // port 396 (Fable 2 NX): it went on to wait on the null port
   }
 
   uint64_t timeout_ticks = timeout ? static_cast<uint32_t>(*timeout)

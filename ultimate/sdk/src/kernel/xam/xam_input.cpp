@@ -154,6 +154,10 @@ void WatchWords() {
 }
 }  // namespace
 
+// gears-nx (2026-11-21, gyro aiming): called after a successful XamInputGetState with the guest's state (big-endian
+// fields), on the thread that asked (the game's input poll): a port's own input on top of the pad's.
+void (*g_after_input_state)(uint32_t user, void* state) = nullptr;
+
 u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> input_state) {
   SwitchKeyboardTestTick();
   SignInLateGuests();
@@ -182,6 +186,8 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
     if (r != X_ERROR_SUCCESS && input_state && REXCVAR_GET(xam_input_clear_disconnected)) {
       std::memset(input_state, 0, sizeof(X_INPUT_STATE));
     }
+    if (r == X_ERROR_SUCCESS && input_state && g_after_input_state)  // gears-nx (2026-11-21)
+      g_after_input_state(actual_user_index, static_cast<X_INPUT_STATE*>(input_state));
     return r;
   }
   // peggle2-nx (input_diag_users): [user][0] calls, [1] connected, [2] something held; user 4 = any.

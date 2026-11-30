@@ -199,6 +199,13 @@ static constexpr int kIdToSampleRate[4] = {24000, 32000, 44100, 48000};
 // enabled). Only XmaContext::set_is_enabled writes it.
 uint32_t XmaEnabledWord(uint32_t word);
 
+// blur-nx 1.0.2 (2026-11-26, GitHub issue #9; for every port with the frame cache): the XMA frame cache under memory
+// pressure. LimitXmaFrameCache caps it at 'percent' of banjo_xma_frame_cache_mb (100: the cvar alone) and evicts its
+// least answered nodes down to that at once; it returns the bytes freed. The memory governor (renut's
+// sasrt_memory_governor) calls it at its marks.
+size_t LimitXmaFrameCache(uint32_t percent);
+size_t XmaFrameCacheBytes();
+
 class XmaContext {
  public:
   static const uint32_t kBytesPerPacket = 2048;
@@ -368,6 +375,14 @@ class XmaContext {
   AVCodecContext* chain_context_ = nullptr;
   AVFrame* chain_frame_ = nullptr;
   std::array<uint8_t, kBytesPerFrameChannel * 2> chain_raw_;
+
+  // culdcept-nx (2026-11-20, the user: the game's audio in Opus): a frame of a NAME.xmo (rex/filesystem/xmo.h: its
+  // packet has a tag) gets its 512 samples from the sound's Opus stream instead of FFmpeg (xma_context.cpp). `packet` is
+  // the frame's packet and `frame_offset` its first bit in it. -1: not such a frame (decode it as XMA); 1: raw_frame_
+  // holds its samples (silence when they could not be had).
+  struct XmoState;
+  XmoState* xmo_ = nullptr;
+  int DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, bool stereo);
 
 };
 

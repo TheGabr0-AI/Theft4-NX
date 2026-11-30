@@ -151,6 +151,16 @@ uint32_t RexSwitchCurrentThreadId(void);
 void RexSwitchSetCurrentThreadPriority(int priority);
 /* Same, but reports whether the kernel really accepted it. Use it when that must be checked. */
 bool RexSwitchSetCurrentThreadPriorityOk(int priority);
+/* gears-nx (2026-11-20): the current thread's core mask (bits 0-3), 0 when the kernel does not say. */
+unsigned RexSwitchCurrentThreadCoreMask(void);
+/* gears-nx (2026-11-20): the current thread's kernel handle (0 if unknown) and priority (-1 if unknown), and another
+ * thread's priority set by its handle (whether the kernel accepted it). */
+unsigned RexSwitchCurrentThreadHandle(void);
+int RexSwitchCurrentThreadPriority(void);
+bool RexSwitchSetThreadPriorityOf(unsigned handle, int priority);
+/* gears-nx (2026-11-20): the current thread's cores, any of the process's (core 3 too, unlike
+ * RexSwitchSetCurrentThreadMask); its priority is left alone. Whether the kernel accepted it. */
+bool RexSwitchSetCurrentThreadCores(int preferred, unsigned mask);
 
 /*
  * Preferred core of the current thread, without touching its mask (not an exclusive affinity: the
@@ -226,6 +236,10 @@ bool RexSwitchSystemCoreXma(void);
 int RexSwitchSystemCoreMixerPriority(void);
 /* One line: the cores, the system core, the mode and the NPDM's state (for the log). */
 void RexSwitchSystemCoreDescribe(char* out, size_t out_len);
+/* deadpool-nx: system_core_duty_cap_pct (0 = off), and the sleep that keeps a pass of the calling thread on the system
+ * core under it (a no-op off the system core or with the cap at 0). */
+int RexSwitchSystemCoreDutyCapPct(void);
+void RexSwitchThrottleSystemCoreSlice(uint64_t active_ticks);
 /* Records the idle ticks of the calling thread's core (InfoType_IdleTickCount, which only a thread on that core can
  * read; a thread on the system core calls it, and it reads at most every 100 ms). */
 void RexSwitchSampleCoreIdle(void);

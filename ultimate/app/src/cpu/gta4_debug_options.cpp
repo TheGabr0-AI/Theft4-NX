@@ -30,7 +30,7 @@ const char* PresetName(int preset) {
                                        "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
                                        "U40base", "U40fast", "U40aggressive", "U40prof",
                                        "U41base", "U41fast", "U41aggressive", "U41prof",
-                                       "U42base", "U42fast", "U42aggressive"};
+                                       "U42base", "U42fast", "U42aggressive", "U43base", "U43", "U43old"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -289,6 +289,12 @@ std::vector<Option> Make() {
                "visibility test (a vertex shader reading the depth around each light) waits for it. The log counts "
                "the barriers it adds.",
                {}});
+  // U43: live (render/textures.cpp VertexTextureBarrierLocked at each vertex-texture draw); only U43base / U43old set it
+  // false.
+  o.push_back({"t4_vs_barrier_precise", "Renderer", "Vertex-texture barrier only when needed", OnOff(), 0, false,
+               "The vertex-texture barrier (a whole GPU drain and texture cache drop) only when an image the vertex "
+               "shader samples was written since the last one; off: after any write of the frame, as before U43.",
+               {}});
   // U41: live (gta4_population.cpp, once a frame); 1 = the console's; only U41aggressive / U41prof set them.
   static const char* const kDensity[][2] = {{"t4_density_traffic", "Traffic density"},
                                             {"t4_density_parked", "Parked car density"},
@@ -456,6 +462,18 @@ std::vector<Option> Make() {
     if (key == "t4_prio_main") x.preset[kU42Aggressive] = "57";
     if (key == "t4_prio_task_workers" || key == "t4_prio_anim_workers") x.preset[kU42Aggressive] = "58";
     if (key == "t4_prio_render") x.preset[kU42Aggressive] = "-1";  // its own 0x3B (registered there)
+  }
+  // U43 (gta4_debug_options.h): base = U42base with the barrier as before; U43 = U42aggressive + the precise barrier + a
+  // cleared target's resolve as a clear; old = U43 with the barrier as before.
+  for (Option& x : o) {
+    x.preset[kU43Base] = x.preset[kU42Base];
+    x.preset[kU43] = x.preset[kU43Old] = x.preset[kU42Aggressive];
+    const std::string_view key = x.key;
+    if (key == "t4_vs_barrier_precise") {
+      x.preset[kU43Base] = x.preset[kU43Old] = "false";
+      x.preset[kU43] = "true";
+    }
+    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU43] = x.preset[kU43Old] = "true";
   }
   return o;
 }

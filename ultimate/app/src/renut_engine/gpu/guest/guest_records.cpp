@@ -2,8 +2,10 @@
  * @file    gpu/guest/guest_records.cpp
  */
 #include "renut_engine/gpu/guest/guest_records.h"
+#include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/lean_mutex.h"  // blur-nx (2026-11-17, audit #7)
 
+#include <algorithm>  // port 441: std::clamp
 #include <atomic>
 #include <mutex>
 #include <shared_mutex>
@@ -15,6 +17,15 @@
 
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/ultimate.h"
+
+// Port 441 (2026-11-30; Theft4-NX's R3: GTA IV's guest physical memory is short, it cut the record heap to 1 MiB).
+REXCVAR_DEFINE_INT32(renut_record_heap_mb, 64, "Renut",
+                     "The record heap's size in MiB at most (natively created resources' records): 1 to 64; with less "
+                     "guest physical memory left the heap takes 48, 32, 24 or 16 below it, the first that can be "
+                     "reserved (port 161). A port whose game keeps its own Direct3D (its resources are not created "
+                     "here) can give its memory back with a small value. 64: as before")
+    .range(1, 64)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu::records {
 
@@ -137,10 +148,13 @@ bool Init() {
   // Port 161 (from fnxf_xiii, its note of 2026-11-11): kHeapSize at most; with less guest physical memory left (a
   // game's own pools grown for a larger scene) 48, 32, 24 or 16 MiB, the first that can be reserved, instead of no
   // record heap at all. The lock-free table keeps kHeapSize's span: offsets past the heap are never allocated.
+  // Port 441 (renut_record_heap_mb): the first size tried is the key's (kHeapSize at most), then the smaller of
+  // port 161's; a key below 16 MiB tries only itself.
+  const u32 cap_mb = u32(std::clamp(int(REXCVAR_GET(renut_record_heap_mb)), 1, int(kHeapSize >> 20)));
   u32 guest_va = 0, size = 0;
-  for (const u32 mb : {kHeapSize >> 20, 48u, 32u, 24u, 16u}) {
+  for (const u32 mb : {cap_mb, 48u, 32u, 24u, 16u}) {
     size = mb << 20;
-    if (size > kHeapSize)
+    if (size > kHeapSize || mb > cap_mb)
       continue;
     if ((guest_va = AllocPhysicalBlock(size, true)) != 0)
       break;
@@ -149,8 +163,10 @@ bool Init() {
     RGPU_ERROR("Record heap: reserving even {} bytes failed", size);
     return false;
   }
-  if (size != kHeapSize)
-    RGPU_WARN("Record heap: {} MiB (the {} MiB could not be reserved)", size >> 20, kHeapSize >> 20);
+  if (size != (cap_mb << 20))
+    RGPU_WARN("Record heap: {} MiB (the {} MiB could not be reserved)", size >> 20, cap_mb);
+  else if (cap_mb != (kHeapSize >> 20))
+    RGPU_INFO("Record heap: {} MiB (renut_record_heap_mb)", cap_mb);
   g_heap = o1heapInit(memory->TranslateVirtual<void *>(guest_va), size);
   if (!g_heap) {
     RGPU_ERROR("Record heap: o1heapInit failed");
@@ -182,14 +198,38 @@ void FreeRaw(void *host) {
     o1heapFree(g_heap, host);
 }
 
+// Port 452 (2026-11-30; found by the review of the day's ports): Register and Unregister of a record the lock-free table
+// holds take neither the map's lock nor its hash. The table's addresses are the record heap's, which exist only once
+// Init has set its base; after that every map entry is an address the table cannot hold (Mark fails only outside it),
+// so the map's erase for a table address found nothing. A record registered before Init (none expected) keeps the
+// locked path for good (g_registered_before_init). The byte's own CAS (Mark) was already the table's only write.
+std::atomic<bool> g_registered_before_init{false};
+
 void Register(u32 guest_va, RecordKind kind) {
+  if (banjo::renut_gpu::RecordsLockFreeOn() && !g_registered_before_init.load(std::memory_order_acquire) &&
+      Mark(guest_va, kKindMask, u8(u32(kind) + 1)))  // port 452
+    return;
   std::unique_lock lock(g_registry_mutex);
+  if (!g_base_va.load(std::memory_order_acquire))
+    g_registered_before_init.store(true, std::memory_order_release);  // port 452
+  // fable2-nx (2026-11-19, the 3D Engine thread's heap-lock waits: Register was 42% of its operator new): with the
+  // lock-free table on, a record the table holds is answered there (Lookup's Fast path), so the map's node (made here,
+  // freed at the Unregister, at every record the game makes and drops) is not made. The map keeps the ones outside.
+  if (banjo::renut_gpu::RecordsLockFreeOn() && Mark(guest_va, kKindMask, u8(u32(kind) + 1))) {
+    g_registry.erase(guest_va);  // one kept from before (none expected); a no-op otherwise
+    return;
+  }
   const bool added = g_registry.insert_or_assign(guest_va, kind).second;
   if (!Mark(guest_va, kKindMask, u8(u32(kind) + 1)) && added)  // rr6-nx (2026-11-08, rr6_records_lockfree)
     g_outside.fetch_add(1, std::memory_order_release);
 }
 
 void Unregister(u32 guest_va) {
+  if (banjo::renut_gpu::RecordsLockFreeOn() && !g_registered_before_init.load(std::memory_order_acquire) &&
+      Mark(guest_va, kKindMask, 0)) {  // port 452: a table address, never in the map
+    g_generation.fetch_add(1, std::memory_order_release);
+    return;
+  }
   std::unique_lock lock(g_registry_mutex);
   const bool erased = g_registry.erase(guest_va) != 0;
   if (!Mark(guest_va, kKindMask, 0) && erased)  // rr6-nx (2026-11-08, rr6_records_lockfree)
@@ -244,7 +284,8 @@ REXCVAR_DEFINE_BOOL(blur_renut_lean_rwlock, true, "Banjo/Renut",
 
 namespace renut::gpu {
 bool LeanRwlockOn() {
-  static const bool on = REXCVAR_GET(blur_renut_lean_rwlock);
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(blur_renut_lean_rwlock)); });
   return on;
 }
 }  // namespace renut::gpu

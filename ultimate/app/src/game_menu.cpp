@@ -405,14 +405,38 @@ std::vector<Setting> MakeSettings(const std::string& file) {
       {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
        C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
       5, Tr(H_HANDHELD));
+  // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's switch
+  // under its fixed resolution; the help says its range (banjo_renut_dynamic_*_low / _high, as set).
+  const auto lines = [](const char *key) { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); };
+  add(T_DYN_HANDHELD, "banjo_renut_dynamic_resolution_handheld", false, on_off(), 1,
+      TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"), lines("banjo_renut_dynamic_handheld_high")));
   add(T_DOCKED, "banjo_renut_render_height_docked", false,
       {C("1280x720", "720", "720"), C("1408x792", "792", "792"), C("1536x864", "864", "864"),
        C("1600x900", "900", "900"), C("1664x936", "936", "936"), C("1728x972", "972", "972"),
        C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
       5, Tr(H_DOCKED));
+  add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
+      TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
+  // ssasr-nx (2026-11-28, the user: "could we also add an option in the games config in game menu to adjust the gamma
+  // or something like that because it's so bright"): ssasr_brightness (present.cpp), -5 darker to +3 brighter, live.
+  // Only where the key is defined (the add above skips it elsewhere).
+  {
+    std::vector<Choice> steps;
+    for (int b = -5; b <= 3; ++b)
+      steps.push_back(C(b > 0 ? "+" + std::to_string(b) : std::to_string(b), std::to_string(b), std::to_string(b)));
+    add(T_BRIGHTNESS, "ssasr_brightness", false, std::move(steps), 5, Tr(H_BRIGHTNESS));  // 0
+  }
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
-  add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, 0, Tr(H_MSAA));
+  // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
+  // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
+#if defined(KATAMARI_BUILTIN_CONFIG)
+  constexpr int kMsaaDefault = 2;
+#else
+  constexpr int kMsaaDefault = 0;
+#endif
+  add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
+      Tr(H_MSAA));
   // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly
   // reccomended to be left on").
   add(T_FOURCORE, "four_core_mode", true, on_off(), 0, Tr(H_FOURCORE));
@@ -433,6 +457,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
       0, Tr(H_MENUCOLOR));
   for (Setting& x : s)  // the render targets are made anew for these: once, when the menu closes
     if (x.key == "banjo_renut_render_height_handheld" || x.key == "banjo_renut_render_height_docked" ||
+        x.key == "banjo_renut_dynamic_resolution_handheld" || x.key == "banjo_renut_dynamic_resolution_docked" ||
         x.key == "msaa_level")
       x.apply_on_close = true;
   add(T_MENUFONT, "menu_font", false,
@@ -766,7 +791,7 @@ void GameMenuDialog::Open() {
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
   scroll_to_row_ = true;
-  draws_since_open_ = 0;
+  draws_since_open_ = 0;  // port 436
   REXLOG_INFO("game menu: open");
 }
 
@@ -1040,16 +1065,16 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
     Open();
   if (state_ == State::kClosed)
     return;
-  // theft4-nx (U21): proof in the log that the menu is drawn and presented (the console's deko3d path), not only open.
-  ++draws_since_open_;
-  if (draws_since_open_ == 1 || draws_since_open_ == 120) {
+  // Port 436 (2026-11-30; Theft4-NX's U21): proof in the log that the menu is drawn and presented, not only open (its
+  // first frame and its 120th), with the overlay's counts.
+  if (++draws_since_open_ == 1 || draws_since_open_ == 120) {
 #if BANJO_RENUT_RENDERER
     const std::string overlay = renut::gpu::OverlayDiag();
 #else
     const std::string overlay = "not Renut's renderer";
 #endif
-    REXLOG_INFO("game menu: ImGui frame {} drawn ({:.0f}x{:.0f}); overlay so far: {}", draws_since_open_,
-                io.DisplaySize.x, io.DisplaySize.y, overlay);
+    REXLOG_INFO("game menu: frame {} drawn ({:.0f}x{:.0f}); the overlay so far: {}", draws_since_open_, io.DisplaySize.x,
+                io.DisplaySize.y, overlay);
   }
   if (state_ == State::kClosing) {
     // Nothing drawn; the game gets its controllers back once every button is up (the + that closed the menu too).
