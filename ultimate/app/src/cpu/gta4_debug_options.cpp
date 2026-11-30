@@ -30,7 +30,7 @@ const char* PresetName(int preset) {
                                        "U39base", "U39fast", "U39aggressive", "U39jobs", "U39hr", "U39prof",
                                        "U40base", "U40fast", "U40aggressive", "U40prof",
                                        "U41base", "U41fast", "U41aggressive", "U41prof",
-                                       "U42base", "U42fast", "U42aggressive", "U43base", "U43", "U43old"};
+                                       "U42base", "U42fast", "U42aggressive", "U43base", "U43", "U43old", "U43nohelp"};
   return preset >= 0 && preset < kPresetCount ? kNames[preset] : "?";
 }
 
@@ -291,6 +291,11 @@ std::vector<Option> Make() {
                {}});
   // U43: live (render/textures.cpp VertexTextureBarrierLocked at each vertex-texture draw); only U43base / U43old set it
   // false.
+  // U43: live (gta4_job_poll.cpp RexAppBeforeMultiWait, at each multiple wait); only the U43 presets but U43nohelp set it.
+  o.push_back({"t4_main_helps_jobs", "Renderer", "Main thread runs physics pairs while waiting", OffOn(), 0, false,
+               "GTA IV's main thread claims and runs the remaining collision pairs of the physics job it is about to "
+               "wait for, as a fourth task worker, instead of sleeping until the three workers finish them.",
+               {}});
   o.push_back({"t4_vs_barrier_precise", "Renderer", "Vertex-texture barrier only when needed", OnOff(), 0, false,
                "The vertex-texture barrier (a whole GPU drain and texture cache drop) only when an image the vertex "
                "shader samples was written since the last one; off: after any write of the frame, as before U43.",
@@ -467,13 +472,18 @@ std::vector<Option> Make() {
   // cleared target's resolve as a clear; old = U43 with the barrier as before.
   for (Option& x : o) {
     x.preset[kU43Base] = x.preset[kU42Base];
-    x.preset[kU43] = x.preset[kU43Old] = x.preset[kU42Aggressive];
+    x.preset[kU43] = x.preset[kU43Old] = x.preset[kU43NoHelp] = x.preset[kU42Aggressive];
     const std::string_view key = x.key;
     if (key == "t4_vs_barrier_precise") {
       x.preset[kU43Base] = x.preset[kU43Old] = "false";
       x.preset[kU43] = "true";
     }
-    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU43] = x.preset[kU43Old] = "true";
+    if (key == "t4_vs_barrier_precise") x.preset[kU43NoHelp] = "true";
+    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU43] = x.preset[kU43Old] = x.preset[kU43NoHelp] = "true";
+    if (key == "t4_main_helps_jobs") {
+      x.preset[kU43] = x.preset[kU43Old] = "true";
+      x.preset[kU43Base] = x.preset[kU43NoHelp] = "false";
+    }
   }
   return o;
 }

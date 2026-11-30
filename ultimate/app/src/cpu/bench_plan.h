@@ -22,7 +22,7 @@ inline int PresetIndex(std::string_view name) {
   // U37: U37base 31, U37fast 32, U37risk 33, U37smaa 34. U38: U38base 35, U38fast 36, U38risk 37, U38stream 38.
   // U39: U39base 39, U39fast 40, U39aggressive 41, U39jobs 42, U39hr 43, U39prof 44.
   // U40: U40base 45 .. U40prof 48. U41: U41base 49, U41fast 50, U41aggressive 51, U41prof 52.
-  // U42: U42base 53, U42fast 54, U42aggressive 55. U43: U43base 56, U43 57, U43old 58.
+  // U42: U42base 53, U42fast 54, U42aggressive 55. U43: U43base 56, U43 57, U43old 58, U43nohelp 59.
   static const char* const kKeys[] = {"baseline", "cpu", "cpuaudio", "gpu", "full", "audionx", "cpuaudionx",
                                       "fpcraudio", "fpcrall", "u22audio", "voicefast", "profile",
                                       "u24base", "u25audio", "u25cpu", "u25all", "u27jobs", "u27anim", "u28resolve",
@@ -33,7 +33,7 @@ inline int PresetIndex(std::string_view name) {
                                       "u39base", "u39fast", "u39aggressive", "u39jobs", "u39hr", "u39prof",
                                       "u40base", "u40fast", "u40aggressive", "u40prof",
                                       "u41base", "u41fast", "u41aggressive", "u41prof",
-                                      "u42base", "u42fast", "u42aggressive", "u43base", "u43", "u43old"};
+                                      "u42base", "u42fast", "u42aggressive", "u43base", "u43", "u43old", "u43nohelp"};
   for (int i = 0; i < int(sizeof(kKeys) / sizeof(kKeys[0])); ++i)
     if (k == kKeys[i]) return i;
   return -1;

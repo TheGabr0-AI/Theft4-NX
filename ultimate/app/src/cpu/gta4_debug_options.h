@@ -22,13 +22,14 @@ enum Preset {
   kU34MixR, kU34Fpcr3, kU34Cap10, kU35Base, kU35Safe, kU35Aggr, kU35NoHand, kU36Base, kU36, kU36Smaa,
   kU37Base, kU37Fast, kU37Risk, kU37Smaa, kU38Base, kU38Fast, kU38Risk, kU38Stream,
   kU39Base, kU39Fast, kU39Aggressive, kU39Jobs, kU39Hr, kU39Prof, kU40Base, kU40Fast, kU40Aggressive, kU40Prof,
-  kU41Base, kU41Fast, kU41Aggressive, kU41Prof, kU42Base, kU42Fast, kU42Aggressive, kU43Base, kU43, kU43Old,
+  kU41Base, kU41Fast, kU41Aggressive, kU41Prof, kU42Base, kU42Fast, kU42Aggressive, kU43Base, kU43, kU43Old, kU43NoHelp,
   kPresetCount
 };
 // U43 (docs/switch-port/22 section 29): the base synced to port 460. U43base = U42base (720 lines) with the
 // vertex-texture barrier as before (t4_vs_barrier_precise false): the reference; U43 = U42aggressive + the
 // vertex-texture barrier only for a written image (t4_vs_barrier_precise) + a resolve of a cleared target as a clear
-// (ssasr_resolve_cleared_as_clear, exact); U43old = U43 with the barrier as before (the barrier alone, in one launch).
+// (ssasr_resolve_cleared_as_clear, exact) + the main thread running the rest of the physics job it waits for
+// (t4_main_helps_jobs); U43old = U43 with the barrier as before; U43nohelp = U43 without the main thread's help.
 // Population 1 in all three.
 // U42 (docs/switch-port/22 section 28): the population at the console's density in all three (t4_density_* 1).
 // U42base = U41base (720 lines); U42fast = U41fast (the dynamic resolution at 540, U39fast's layout, the mixer at 0x2A);

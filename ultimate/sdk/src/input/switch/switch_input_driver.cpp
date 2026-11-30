@@ -1007,8 +1007,6 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   };
 
   const bool modifier = (held & kModifier) == kModifier;
-  // theft4-nx (U21): a shortcut on the game menu's own buttons (L+R+UP by default) is the game menu's alone.
-  const uint64_t game_menu_combo = g_game_menu_combo.load(std::memory_order_relaxed);
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
     const bool now = modifier && (held & kShortcuts[i].button) != 0 &&

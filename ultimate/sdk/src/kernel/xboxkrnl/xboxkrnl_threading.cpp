@@ -1116,10 +1116,18 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
 // port 59 (2026-11-10): the objects a multiple wait keeps on the stack (the 360's MAXIMUM_WAIT_OBJECTS).
 static constexpr uint32_t kInlineWaitObjects = 64;
 
+// theft4-nx (U43, docs/switch-port/22 section 29): the app sees a guest thread's multiple wait before it blocks, on that
+// thread with its guest context bound (count, wait type: 0 = all). GTA IV's main thread runs there the rest of the
+// physics pairs it is about to wait for (app/src/cpu/gta4_job_poll.cpp, t4_main_helps_jobs). This weak empty
+// definition stands in when the app defines none, as port 424's RexAppGuestThreadStarting.
+extern "C" void RexAppBeforeMultiWait(uint32_t count, uint32_t wait_type);
+extern "C" __attribute__((weak)) void RexAppBeforeMultiWait(uint32_t, uint32_t) {}
+
 u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_type,
                                    u32 wait_reason, u32 processor_mode, u32 alertable,
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
+  RexAppBeforeMultiWait(count, wait_type);  // theft4-nx (U43)
   assert_true(wait_type <= 1);
   wait_census::Scope census(3);
 
@@ -1159,6 +1167,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
                                       uint32_t wait_type, uint32_t wait_mode, uint32_t alertable,
                                       uint64_t* timeout_ptr) {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
+  RexAppBeforeMultiWait(count, wait_type);  // theft4-nx (U43)
   assert_true(wait_type <= 1);
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
