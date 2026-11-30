@@ -1004,18 +1004,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
   // comes before the next frame's commands (one render thread). Port 169's scaler crop is not taken (Katamari's device
   // offset; GTA IV renders its whole front buffer).
   static const bool after = REXCVAR_GET(banjo_renut_bookkeeping_after_present);
-  // Port 169 (banjo_renut_scaler_crop): the scaler's source rect, given (D3DVIDEO_SCALER_PARAMETERS: a D3DRECT first) or
-  // the device's own (SetScalerParameters' copy at +0x3584).
-  static const bool crop = REXCVAR_GET(banjo_renut_scaler_crop);
-  std::array<i32, 4> scaler{};
-  if (crop) {
-    const be_u32 *p = parameters ? GuestPtr<const be_u32>(parameters)
-                                 : (device_va ? GuestPtr<const be_u32>(device_va + kDeviceOffsetScalerParameters)
-                                              : nullptr);
-    if (p)
-      for (int i = 0; i < 4; ++i)
-        scaler[i] = i32(u32(p[i]));
-  }
+  std::array<i32, 4> scaler{};  // theft4-nx (U43): port 169's crop not taken (above); all zero: the whole image
   render_thread::QueueFrame([front_buffer, swap_ordinal, scaler] {
     PresentImage image;
     {
@@ -1452,7 +1441,7 @@ void Gta4CreateDevice(PPCContext &ctx, uint8_t *base) {
     return;
   }
   if (!g_ring_sink)
-    g_ring_sink = records::AllocPhysicalBlock(kRingSinkSize);
+    g_ring_sink = records::AllocPhysicalBlock(RingSinkSize());
   if (!g_ring_data)
     g_ring_data = records::AllocPhysicalBlock(kRingDataSize);
   const u32 fence_va = records::AllocPhysicalBlock(0x80 + 0x20);
@@ -1461,7 +1450,7 @@ void Gta4CreateDevice(PPCContext &ctx, uint8_t *base) {
     ctx.r3.u64 = kE_OUTOFMEMORY;
     return;
   }
-  std::memset(GuestPtr<u8>(g_ring_sink), 0, kRingSinkSize);
+  std::memset(GuestPtr<u8>(g_ring_sink), 0, RingSinkSize());
   std::memset(GuestPtr<u8>(fence_va), 0, 0x80 + 0x20);
 
   // GTA IV's own no-hardware device.
