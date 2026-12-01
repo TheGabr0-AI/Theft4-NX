@@ -160,6 +160,13 @@ REXCVAR_DEFINE_BOOL(banjo_renut_snapshot_deltas_verify, false, "Banjo/Enhancemen
                     "counts the draws whose rebuilt device differs from it in any byte (the 10 s \"[renut] device "
                     "snapshots\" line)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// theft4-nx (U45): see kAlwaysCompareBits.
+REXCVAR_DEFINE_BOOL(t4_marked_tail_compare, true, "Theft4/U45",
+                    "ssasr_renut_host50 #2 (the marked deltas): the device's chunks at 0x3140 (the viewport, which GTA "
+                    "IV writes inline with no mark or dirty tag) and 0x3180 (scissor, shaders, predication) compared at "
+                    "every delta. Off: the sparse check finds their changes unmarked within a minute and turns the "
+                    "marked deltas off for the run (every U43-U44 console run), the whole compare at every draw after")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-20, from futari-nx's futari_renut_deferred_chain): see QueueDeferredDraw.
 REXCVAR_DEFINE_BOOL(banjo_renut_deferred_chain, false, "Banjo/Enhancements",
                     "Renut's renderer (banjo_renut_snapshot_deltas): a Begin*Vertices draw joins the delta chain too "
@@ -1716,6 +1723,21 @@ constexpr TouchBitTable MakeTouchBitTable() {
 }
 constexpr TouchBitTable kTouchBit = MakeTouchBitTable();
 static_assert(std::popcount(kTouchBit.short_bits & kReadTouchBits) <= 1);
+// theft4-nx (U45): the touch bits of GTA IV's two chunks whose changes nothing marks (the sparse check's misses in
+// every U43-U44 console run: +12608 0x3140 and +12672 0x3180), compared at every marked delta (t4_marked_tail_compare).
+constexpr uint64_t MakeAlwaysCompareBits() {
+  uint64_t m = 0;
+  for (u32 b = 0; b < 64; ++b)
+    if (((kReadTouchBits >> b) & 1) && (kTouchBit.at[b] == 0x3140 || kTouchBit.at[b] == 0x3180))
+      m |= uint64_t(1) << b;
+  return m;
+}
+constexpr uint64_t kAlwaysCompareBits = MakeAlwaysCompareBits();
+static_assert(std::popcount(kAlwaysCompareBits) == 2, "GTA IV's 0x3140 and 0x3180 chunks are read touch chunks");
+[[gnu::always_inline]] inline uint64_t AlwaysCompareBits() {
+  static std::atomic<int8_t> latch{0};
+  return ::rex::LatchedFlag(latch, [&] { return bool(REXCVAR_GET(t4_marked_tail_compare)); }) ? kAlwaysCompareBits : 0;
+}
 
 // The chunks of 'bits' that differ from the shadow, as touch bits: every line asked for first, then the compares.
 [[gnu::always_inline]] inline uint64_t DifferingChunks(uint64_t bits, const u8 *bytes, const u8 *shadow, bool neon) {
@@ -1785,7 +1807,8 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     mask = 0;
   const bool blind = h50::On(45);
   const uint64_t blind_take = blind ? touched : 0;
-  const uint64_t compare = (tagged | touched) & ~blind_take;
+  const uint64_t always = AlwaysCompareBits();  // theft4-nx (U45)
+  const uint64_t compare = (tagged | touched | always) & ~blind_take;
   uint64_t take = blind_take | DifferingChunks(compare, bytes, c.shadow, neon);
   // The check: the chunks nothing named compared too (each a change the marks missed: taken, and counted).
   const int every = h50::MarkCheckEvery();
@@ -1794,7 +1817,7 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     g_marked_deltas = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    const uint64_t missed = DifferingChunks(kReadTouchBits & ~(tagged | touched), bytes, c.shadow, neon);
+    const uint64_t missed = DifferingChunks(kReadTouchBits & ~(tagged | touched | always), bytes, c.shadow, neon);
     for (uint64_t m = missed; m; m &= m - 1)
       h50::MarksMissed(kTouchBit.at[std::countr_zero(m)], tagged | touched);
     take |= missed;
@@ -2010,7 +2033,8 @@ bool StagingOn() {
     mask = 0;
   const uint64_t blind_take = h50::On(45) ? touched : 0;
   StageHeader sh;
-  sh.compare = (tagged | touched) & ~blind_take;
+  const uint64_t always = AlwaysCompareBits();  // theft4-nx (U45)
+  sh.compare = (tagged | touched | always) & ~blind_take;
   sh.blind = blind_take;
   const int every = h50::MarkCheckEvery();
   bool check_draw = false;
@@ -2018,7 +2042,7 @@ bool StagingOn() {
     g_marked_deltas = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    sh.check = kReadTouchBits & ~(tagged | touched);
+    sh.check = kReadTouchBits & ~(tagged | touched | always);
     check_draw = true;
   }
   sh.vs = vs;

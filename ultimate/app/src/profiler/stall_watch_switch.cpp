@@ -243,6 +243,29 @@ namespace
                 out += line;
             }
 
+            // theft4-nx (U45, the user: the owner of a lock waited on for over a second): an Event inside a guest
+            // RTL_CRITICAL_SECTION (the waits of RtlEnterCriticalSection's slow path): its words and its owner by name.
+            if (w.object_host != nullptr && w.object_type == 2 /* Event */)
+            {
+                int32_t lockCount = 0, recursion = 0;
+                uint32_t owner = 0;
+                wr::ReadCriticalSection(w.object_host, lockCount, recursion, owner);
+                char ownerName[64];
+                snprintf(ownerName, sizeof(ownerName), "unknown");
+                const uint32_t host = wr::HostThreadOfKthread(owner);
+                for (size_t t = 0; host != 0 && t < threadCount; t++)
+                {
+                    if (g_captures[t].handle == host)
+                    {
+                        snprintf(ownerName, sizeof(ownerName), "%.47s", g_captures[t].name);
+                        break;
+                    }
+                }
+                snprintf(line, sizeof(line), "; at 0x%08x, as a critical section: lock count %d, recursion %d, owner KTHREAD "
+                    "0x%08x (%s)", w.object_guest, lockCount, recursion, owner, owner == 0 ? "none" : ownerName);
+                out += line;
+            }
+
             const wr::SignalView s = wr::FindSignal(w.handle);
             if (!s.seen)
                 out += "; never set or released (since the watchdog started)";

@@ -38,6 +38,13 @@ inline void Begin(uint32_t handle, uint32_t object_type, uint32_t count, uint32_
 inline void End() {
   if (g_on.load(std::memory_order_relaxed)) EndSlow();
 }
+// theft4-nx (U45): right after Begin, the waited object's guest address and its host pointer (an Event inside a
+// guest RTL_CRITICAL_SECTION: the dump reads its LockCount, RecursionCount and OwningThread there) and the waiting
+// thread's own KTHREAD (so a dump can name an owner by its KTHREAD). 0: unknown.
+void NoteObjectSlow(uint32_t object_guest, const void* object_host, uint32_t own_kthread);
+inline void NoteObject(uint32_t object_guest, const void* object_host, uint32_t own_kthread) {
+  if (g_on.load(std::memory_order_relaxed)) NoteObjectSlow(object_guest, object_host, own_kthread);
+}
 inline void NoteSignal(uint32_t handle, uint32_t kind) {
   if (g_on.load(std::memory_order_relaxed) && handle != 0) NoteSignalSlow(handle, kind);
 }
@@ -70,9 +77,17 @@ struct WaitView {
   int64_t timeout_ms;    // < 0: none
   uint64_t since_ns;
   uint32_t guest[5];     // port 167: the guest LR and four callers above it (0: unknown)
+  uint32_t object_guest; // theft4-nx (U45, NoteObject): the object's guest address (0: unknown)
+  const void* object_host;
 };
 // The waits blocked right now (at most max), in slot order.
 size_t CopyWaits(WaitView* out, size_t max);
+
+// theft4-nx (U45): the host thread whose guest thread has this KTHREAD (any thread that has blocked once), 0: none
+// known. And a guest critical section's words around an Event at object_host (big-endian guest memory): LockCount
+// (+16), RecursionCount (+20), OwningThread (+24), read now (a moment stale is fine for a dump).
+uint32_t HostThreadOfKthread(uint32_t kthread);
+void ReadCriticalSection(const void* object_host, int32_t& lock_count, int32_t& recursion, uint32_t& owner);
 
 struct SignalView {
   bool seen = false;

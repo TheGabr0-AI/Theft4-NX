@@ -261,6 +261,13 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
   // blur-nx (2026-11-14, rex/system/wait_registry.h): the stall dumps' record of a blocked wait (polls are not marked).
   waitreg::Begin(handles_.empty() ? 0u : uint32_t(handles_[0]), uint32_t(type_), 1, waitreg::kWaitOne,
                  opt_timeout ? int64_t(timeout_ms.count()) : -1);
+  // theft4-nx (U45): the object's guest address (a critical section's event: the dump names its owner) and our KTHREAD.
+  if (waitreg::g_on.load(std::memory_order_relaxed) && timeout_ms.count() != 0) {
+    XThread* self = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
+    waitreg::NoteObject(guest_object_ptr_,
+                        guest_object_ptr_ ? memory()->TranslateVirtual<const uint8_t*>(guest_object_ptr_) : nullptr,
+                        self ? self->guest_object() : 0u);
+  }
   auto result = rex::thread::Wait(wait_handle, alertable ? true : false, timeout_ms);
   waitreg::End();
   XThread::CheckTitleTermination();

@@ -2615,8 +2615,12 @@ namespace plume {
         job.urgent = t_urgentVariants;  // banjo-nx (2026-11-20): no compile rest (see the uam loop)
         // banjo-nx (2026-10-18): the waiting thread's priority, lent to the uam thread while it waits (the render
         // thread must not wait behind the game's threads for a low-priority compile).
+        // theft4-nx (U45): only a drawing thread lends. U44's console run: the prebuild worker (0x3B) lent its priority
+        // for 13 s compiles on core 3, where the game's path thread (0x3B, core 3 only) then never ran while holding a
+        // lock the audio update and the main thread wait for: freezes of 1-8 s. A background wait draws nothing.
         s32 waiterPriority = 0;
-        bool lend = g_deko3dOptions.compilePriority > 0 && R_SUCCEEDED(svcGetThreadPriority(&waiterPriority, CUR_THREAD_HANDLE));
+        bool lend = job.drawWaits && g_deko3dOptions.compilePriority > 0 &&
+                    R_SUCCEEDED(svcGetThreadPriority(&waiterPriority, CUR_THREAD_HANDLE));
         const uint64_t waitStart = armTicksToNs(armGetSystemTick());
         {
             std::lock_guard<std::mutex> lock(compileMutex);
