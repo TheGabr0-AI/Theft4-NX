@@ -544,6 +544,16 @@ REXCVAR_DEFINE_INT32(sasrt_retire_current_idle_frames, 1800, "SASRT/Graphics",
                      "next use); 0 keeps them unless memory is low")
     .range(0, 1000000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// theft4-nx (U44, doc 22 section 31): the U44 session 1's PROFILO launch had 46 height changes in ~5 minutes (540-720,
+// six heights) and each move to a height whose set was gone made its targets again on Renut's render thread (deko3d
+// memory blocks of 5-10 ms each, kernel waits in the samples): a set that was neither the 3D's nor its previous one went
+// 8 frames after the move. With this on, while dynamic resolution acts, the sets of the settable codes (4 and 6: with
+// banjo_renut_dynamic_steps = 1 the range's two heights below its top, held for good; 2: 1080) stay as the 3D's own set
+// does (sasrt_retire_current_idle_frames). Memory low or an emergency: as before.
+REXCVAR_DEFINE_BOOL(t4_drs_keep_sets, true, "Theft4/U44",
+                    "banjo_renut_dynamic_resolution: keep the render targets of the range's heights (render scale codes "
+                    "2, 4, 6) while memory is not low, instead of dropping a set 8 frames after the height moves on")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx 1.0.1 (2026-11-24): see the dynamic resolution's start in the latch below. Off in the base (on in SASRT,
 // where it does nothing now: SASRT 1.0.1's docked range ends at 720, where the climb starts anyway).
@@ -572,6 +582,8 @@ void RetireIdleTargetsLocked(bool emergency = false) {
   // while memory is low, targets of the 3D's or the HUD's own scale go too after 900 frames (30 s) unused (a menu's or a
   // cutscene's targets during a race); made again at their next use.
   const bool low = banjo::renut_gpu::MemoryLow();
+  static const bool keep_drs = REXCVAR_GET(t4_drs_keep_sets);  // theft4-nx (U44)
+  const bool drs_keep_on = keep_drs && !low && !emergency && g_dynamic_active.load(std::memory_order_relaxed) > 0;
   for (auto &[key, surface] : g_targets) {
     if (!surface || !surface->texture)
       continue;
@@ -580,14 +592,18 @@ void RetireIdleTargetsLocked(bool emergency = false) {
     if (surface->scale == g_resolution_scale)
       current_bytes += target_bytes;  // sasrt_dynamic_up_memory's figure
     const bool current = surface->scale == g_resolution_scale || surface->scale == g_ui_scale;
+    // theft4-nx (U44, t4_drs_keep_sets): a set of the dynamic range's codes is kept as the 3D's own set is
+    const uint32_t code = surface->scale.code;
+    const bool drs_set = drs_keep_on && !current &&
+                         (code == 2u || code == RenderScale::kHandheldCode || code == RenderScale::kDockedCode);
     // sasrt_retire_current_idle_frames: the 3D's and the HUD's own scale's targets too after that long unused whatever
     // memory says (900 frames when low)
-    if (current && !low && current_idle <= 0)
+    if ((current || drs_set) && !low && current_idle <= 0)
       continue;
     // sasrt_retire_stale_sets: the 3D's previous set keeps 'idle' (not in an emergency, nor while memory is low); any
     // other set 'stale'
-    int32_t limit = current ? (low ? std::max(idle, 900) : current_idle) : idle;
-    if (!current && stale_sets && (emergency || low || !(surface->scale == g_prev_resolution_scale)))
+    int32_t limit = current ? (low ? std::max(idle, 900) : current_idle) : drs_set ? std::max(idle, current_idle) : idle;
+    if (!current && !drs_set && stale_sets && (emergency || low || !(surface->scale == g_prev_resolution_scale)))
       limit = emergency ? 4 : stale;
     if (g_sasrt_frames - surface->sasrt_used_frame < uint64_t(limit))
       continue;

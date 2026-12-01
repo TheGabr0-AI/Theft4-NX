@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of 79b7648",
+ "tree": "WORKTREE of ad06c10",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -1818,8 +1818,8 @@
   },
   "banjo_renut_dynamic_steps": {
    "type": "int",
-   "value": "4",
-   "source": "cpp"
+   "value": "1",
+   "source": "toml"
   },
   "banjo_renut_dynamic_test_s": {
    "type": "int",
@@ -1833,8 +1833,8 @@
   },
   "banjo_renut_dynamic_up_s": {
    "type": "float",
-   "value": "1.0",
-   "source": "cpp"
+   "value": "2.0",
+   "source": "toml"
   },
   "banjo_renut_edram_carry": {
    "type": "bool",
@@ -7458,8 +7458,8 @@
   },
   "sasrt_gpu_one_x": {
    "type": "bool",
-   "value": "true",
-   "source": "cpp"
+   "value": "false",
+   "source": "toml"
   },
   "sasrt_gpu_plain_fetches": {
    "type": "bool",
@@ -7933,8 +7933,8 @@
   },
   "ssasr_oob_triangles": {
    "type": "bool",
-   "value": "true",
-   "source": "cpp"
+   "value": "false",
+   "source": "toml"
   },
   "ssasr_renut_depth_slices": {
    "type": "bool",
@@ -8311,6 +8311,11 @@
    "value": "-1",
    "source": "cpp"
   },
+  "t4_drs_keep_sets": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "t4_gpu_binning": {
    "type": "bool",
    "value": "false",
@@ -8393,7 +8398,7 @@
   },
   "t4_vs_barrier_precise": {
    "type": "bool",
-   "value": "true",
+   "value": "false",
    "source": "cpp"
   },
   "t4_vs_tex_barrier_depth_draws": {

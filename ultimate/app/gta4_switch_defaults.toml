@@ -116,3 +116,22 @@ renut_stage_core3_fallback = true
 # Port 419's nine fetch-type slots make new pipeline keys: every pipeline of the U10 DKSH cache would miss and compile
 # on the console. Four, as before, until the cache is remade with the new keys.
 renut_fetch_spec_slots = 4
+
+# U44 (2026-12-01, docs/switch-port/22 section 31): from the U44 session 1's PROFILO launch (the U43 NRO, the stack
+# sampler, the same street). Each key removes work GTA IV gets nothing from; none changes what is drawn.
+# Port 394/448's out-of-range triangle test runs at every indexed draw and reads the guest's index buffer header and the
+# list's last triangle (two cache misses: the two hottest instructions of DrawStateLocked, ~3.3 % of the render thread's
+# samples) and cut nothing in the whole session (no "ssasr_oob_triangles" report line: GTA IV's lists stay in range).
+# Rollback: ssasr_oob_triangles = true in gta4.toml.
+ssasr_oob_triangles = false
+# sasrt's one_x bit (constant 926 bit 31) is set only at the dynamic range's 720 lines, so every pipeline had a 720 copy
+# and a scaled copy: ~250 compiles in play in U43, and the scaled copy drawn on the generic variant while the other
+# compiled at each crossing of 720 (46 height changes in ~5 minutes). Off: one variant at every height (the SD's cache
+# already holds the scaled ones). Rollback: sasrt_gpu_one_x = true.
+sasrt_gpu_one_x = false
+# The dynamic range on three heights (handheld 540 648 720, docked 972 1044 1080) in place of six: 540 and 648 keep the
+# two settable render scale codes for good, so with t4_drs_keep_sets (on by default) no move makes a set of targets
+# again on the render thread; a step up after 2 s of room, not 1. Rollback: banjo_renut_dynamic_steps = 4,
+# banjo_renut_dynamic_up_s = 1.0.
+banjo_renut_dynamic_steps = 1
+banjo_renut_dynamic_up_s = 2.0

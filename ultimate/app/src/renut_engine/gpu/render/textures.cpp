@@ -2433,7 +2433,10 @@ void NoteDepthDrawWriteLocked() {
 // one (the image's t4WriteSerial against the serial of that barrier). Writes made while an image stays in a write
 // layout are covered by its move out of it, which comes before any sample; the depth draws of
 // t4_vs_tex_barrier_depth_draws (no layout move) keep the global rule. Live, so one launch compares (U43base: false).
-REXCVAR_DEFINE_BOOL(t4_vs_barrier_precise, true, "Theft4/U43",
+// U44 (doc 22 section 31): off by default. U43's console run measured it neutral (U43 = U43old, the GPU the same), and an
+// image the slot table does not know (a slot bound by a path that does not call NoteSlotImageLocked: a null entry reads as
+// "not written") skips a barrier the global rule makes: the outdoor lights' depth taps are what this barrier is for.
+REXCVAR_DEFINE_BOOL(t4_vs_barrier_precise, false, "Theft4/U43",
                     "With banjo_deko3d_vertex_texture_barrier: the vertex-texture barrier only when an image the "
                     "vertex shader samples was written (moved into or out of a write layout) since the last one. "
                     "false: at the first vertex-texture draw after any write, as before");

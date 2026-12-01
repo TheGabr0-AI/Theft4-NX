@@ -296,7 +296,8 @@ std::vector<Option> Make() {
                "GTA IV's main thread claims and runs the remaining collision pairs of the physics job it is about to "
                "wait for, as a fourth task worker, instead of sleeping until the three workers finish them.",
                {}});
-  o.push_back({"t4_vs_barrier_precise", "Renderer", "Vertex-texture barrier only when needed", OnOff(), 0, false,
+  // U44: off by default (render/textures.cpp): the menu's first choice is the default.
+  o.push_back({"t4_vs_barrier_precise", "Renderer", "Vertex-texture barrier only when needed", OffOn(), 0, false,
                "The vertex-texture barrier (a whole GPU drain and texture cache drop) only when an image the vertex "
                "shader samples was written since the last one; off: after any write of the frame, as before U43.",
                {}});
@@ -485,14 +486,16 @@ std::vector<Option> Make() {
       x.preset[kU43Base] = x.preset[kU43NoHelp] = "false";
     }
   }
-  // U44 (gta4_debug_options.h): ref = U42aggressive with the U43 keys at U42's behaviour; U44 = U43nohelp; prof = U44 and
-  // the stack sampler.
+  // U44 (gta4_debug_options.h): ref = U42aggressive with the U43 keys at U42's behaviour; prof = U44 and the stack sampler.
+  // U44 final (doc 22 section 31): U44 = ref. U43's precise barrier was neutral on the console and is a correctness risk
+  // (the white lines and the lights' flicker are open), and the cleared resolve as a clear saves only a few resolves; the
+  // U44 gains are in the build (the new PGO profile) and in gta4_switch_defaults.toml (U44 section).
   for (Option& x : o) {
     x.preset[kU44Ref] = x.preset[kU42Aggressive];
-    x.preset[kU44] = x.preset[kU44Prof] = x.preset[kU43NoHelp];
+    x.preset[kU44] = x.preset[kU44Prof] = x.preset[kU42Aggressive];
     const std::string_view key = x.key;
-    if (key == "t4_vs_barrier_precise") x.preset[kU44Ref] = "false";
-    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU44Ref] = "false";
+    if (key == "t4_vs_barrier_precise") x.preset[kU44Ref] = x.preset[kU44] = x.preset[kU44Prof] = "false";
+    if (key == "ssasr_resolve_cleared_as_clear") x.preset[kU44Ref] = x.preset[kU44] = x.preset[kU44Prof] = "false";
     if (key == "t4_main_helps_jobs") x.preset[kU44Ref] = x.preset[kU44] = x.preset[kU44Prof] = "false";
     if (key == "switch_profile_stacks") x.preset[kU44Prof] = "true";
   }

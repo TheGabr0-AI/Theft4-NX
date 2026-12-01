@@ -25,9 +25,9 @@ enum Preset {
   kU41Base, kU41Fast, kU41Aggressive, kU41Prof, kU42Base, kU42Fast, kU42Aggressive, kU43Base, kU43, kU43Old, kU43NoHelp, kU44Ref, kU44, kU44Prof,
   kPresetCount
 };
-// U44 (docs/switch-port/22 section 30): U44ref = U42aggressive as it was (the reference inside a launch); U44 = U43nohelp,
-// the best of U43's console run (the precise vertex-texture barrier, a cleared target's resolve as a clear; the main
-// thread's help left out: no gain in U43); U44prof = U44 with the stack sampler (the render thread's functions).
+// U44 (docs/switch-port/22 sections 30-31): U44ref = U42aggressive as it was (the reference inside a launch); U44 = the
+// same keys (U44 final: the precise barrier and the cleared resolve as a clear left out, U43's help off; its gains are
+// the build's PGO profile and gta4_switch_defaults.toml's U44 section); U44prof = U44 with the stack sampler.
 // U43 (docs/switch-port/22 section 29): the base synced to port 460. U43base = U42base (720 lines) with the
 // vertex-texture barrier as before (t4_vs_barrier_precise false): the reference; U43 = U42aggressive + the
 // vertex-texture barrier only for a written image (t4_vs_barrier_precise) + a resolve of a cleared target as a clear
