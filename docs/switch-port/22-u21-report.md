@@ -3678,3 +3678,84 @@ non si rifà l'addestramento. **I 23 fps non sono dimostrati finché la console 
 - **Non verificato sulla Switch: niente della U43.** Primi rischi: l'avvio con ~200 port nuovi (host50, gli hook fusi),
   l'aiuto del thread principale (spento nell'avvio 2), le chiavi del kernel (spente nell'avvio 2), la cache DKSH con le
   chiavi della lista di pipeline versione 8.
+
+## 30. U44 (2026-11-30): U43 letta (−10 % contro la U42: il thread di render di Renut +35-40 % a draw, ~250 shader compilati in gioco, l'aiuto e le attese del kernel senza effetto), la sessione 1 (profilo e addestramento PGO)
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**.
+
+### 30.1 La sessione U43 [SW, `out/console-runs/u43` AVVIO1, AVVIO2, FLICKER; CSV, `seg_*.txt`, `renut_001.log`, `banjo_profiler.log`, `deko3d_variants.txt` letti]
+
+| avvio | preset | fasce | ms | fps | p99 | max | GPU | render Renut ms | uam % |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 (401-403 accese) | U43 | 1, 5, 8 | 60,48 | 16,6 | 93,8 | **2.680** | 40,8 | 42,2 | 6,6 |
+| 1 | U43base | 2 | 69,13 | 14,5 | 77,9 | 139 | 48,8 | 35,5 | **43,9** |
+| 1 | U43old | 3, 7 | 59,05 | 16,9 | 93,7 | 751 | 41,1 | 41,9 | 6,5 |
+| 1 | U43nohelp | 4, 6 | 58,97 | 17,0 | 98,2 | 1.166 | 41,6 | 42,2 | 6,6 |
+| 2 (401-403 spente) | U43nohelp | 1, 3, 5 | 58,79 | 17,0 | 101,4 | 336 | 41,9 | 45,3 | 3,7 |
+| 2 | U43base | 2 | 67,57 | 14,8 | 77,8 | 160 | 49,1 | 37,6 | 30,4 |
+| 2 | U43old | 4 | 61,49 | 16,3 | 116,9 | 203 | 45,5 | 48,9 | 0,5 |
+| U42 | U42aggressive | 1, 4, 7 | 52,89 | 18,9 | 74,3 | 441 | 44,0 | 33,2 | 2,5 |
+| U42 | U42base | 2, 6 | 62,58 | 16,0 | 72,6 | 77 | 49,5 | 26,8 | 1,3 |
+
+**La U43 è una regressione del ~10 % a parità di preset** (U43nohelp ≈ U42aggressive senza novità: 58,8-59,0 contro
+52,9 ms; U43base contro U42base: 67,6-69,1 contro 62,6). Le cause, dai log:
+
+1. **Il thread di render di Renut costa di più a draw** [SW]: nello stesso preset a 720 righe 8,4 µs (U42base:
+   27,7 ms / 3.305 draw) → 11,3-11,6 µs (U43base); nei preset "aggressive" 9,9 → 13,9 µs (+35-40 %). Nella scena del
+   menu (60 fps, ~157 draw a frame) la U43 è invece **più economica** (1,58 contro 1,85 ms a frame): il codice nuovo non
+   è più lento in sé, lo è nel gioco. Il gioco aspetta il renderer: **attese sulle fence 15 → 149 ms al secondo**
+   (`[renut] game thread's waits for the renderer`), ~10 ms a frame. Il percorso critico della U43 è il thread di
+   render, non più la GPU (40-42 ms) né i worker.
+   Ipotesi principale: **il profilo PGO** (addestrato sul codice U38) non copre più le funzioni del renderer cambiate
+   dal sync, compilate quindi senza profilo (nella U34 la PGO valeva −13,3 % sul frame e `FastDrawLocked` +22 %). In più
+   `FastDrawLocked` ha ~110 righe nuove di controlli di altri port (header dei target spostati, depth inutilizzata, dmc,
+   asura, ssasr), ciascuno piccolo. Senza campioni per funzione non si può dire quanto pesa ognuno (30.3).
+2. **~250 shader compilati durante il gioco** [SW] (U42: 14 in tutto l'avvio): 137 nell'avvio 1, 115 nell'avvio 2,
+   altri nella FLICKER, 2-4 s l'uno sul core 3 (il core 3 al 99,7 % anche in U43base; `uam` 43,9 % di un core nella fascia
+   a 720). Le varianti nuove differiscono quasi tutte nella costante 926 (`fetch_pad`) col **bit 31 spento**: è
+   `one_x` di sasrt ("i target del draw a scala 1"), che ora si spegne alle altezze della risoluzione dinamica; la U42 non
+   aveva mai varianti così. Ogni pipeline esiste quindi due volte (720 e scalata). La cache della SD le impara (2.183 →
+   2.372 colpi), ma ogni fascia a 720 dopo fasce a 540 ne chiede di nuove.
+3. **L'aiuto del thread principale (MH1): nessun guadagno** [SW]: 196.249 coppie eseguite dal thread principale, ma
+   U43 = U43nohelp (60,5 contro 59,0 ms) e la CPU del thread principale 56 → 67 %. Conferma che la broadphase non è il
+   percorso critico della U43. Tolto dai preset (il codice resta, spento).
+4. **Le attese del kernel dei port 401-403 (KW1): nessun guadagno, blocchi lunghi** [SW]: U43nohelp avvio 1 contro
+   avvio 2 uguale (58,97 contro 58,79 ms), ma l'avvio 1 ha 7 blocchi oltre 1 s (fino a 2,68 s) contro 2 dell'avvio 2. I
+   blocchi dell'avvio 1 hanno il thread principale nell'attesa della broadphase e i worker nel loro ciclo. Spente.
+5. **La barriera precisa (VB1) funziona ma non cambia il frame** [SW]: 437.071 barriere lasciate fuori, 16.385 fatte
+   (−96 %), U43 contro U43old uguale (60,5 contro 59,1 ms), GPU uguale. Le barriere non erano il costo della GPU. Tenuta
+   (nessun danno, meno lavoro).
+6. **FLICKER** [SW, l'utente]: con lo Zcull spento il lampeggio resta → FL2 **N**.
+7. Audio 100 % in ogni fascia; l'I/O lento (`[io] SLOW`, 300 righe) è come nella U42.
+
+### 30.2 Cosa cambia nella U44 [codice]
+
+| file | cosa | perché |
+|---|---|---|
+| `cpu/gta4_debug_options.*`, `bench_plan.h` | preset **U44ref** (U42aggressive com'era), **U44** (= U43nohelp: barriera precisa, resolve di un target pulito come clear, niente aiuto), **U44prof** (U44 + campionatore) | 30.1 punti 3-5 |
+| toml | 401-403 spenti, `t4_main_helps_jobs` spento | 30.1 punti 3-4 |
+| build | **NRO di addestramento PGO** dal codice attuale (`build_switch.bat pgogen`, `THEFT4_BUILD_LABEL=u44trn`) | 30.1 punto 1 |
+
+### 30.3 Il piano: due sessioni sulla console
+
+La regola "la prossima build non deve essere una regressione" esclude una U44 col profilo U38: sarebbe la U43. E le
+ottimizzazioni del renderer vanno messe **prima** dell'addestramento (GCC scarta il profilo di una funzione che cambia).
+
+- **Sessione 1** (`out/console-runs/u44s1`, ~25 min): avvio PROFILO con la NRO U43 già sulla SD e il campionatore
+  acceso (dove il thread di render passa il tempo sul codice sincronizzato); avvio ADDESTRAMENTO con la NRO T (14 minuti
+  a fasi: a piedi, in auto, azione, interni).
+- Poi sul PC: le funzioni calde del thread di render dai campioni → correzioni mirate (togliere o rendere economici i
+  controlli dei port che costano a GTA IV); il profilo nuovo (`tools/pgo_merge.py`); la U44 finale `build_switch.bat pgo`.
+- **Sessione 2**: U44 contro la NRO U42 nello stesso giorno (stessa strada), un avvio ciascuna; poi giocare.
+
+### 30.4 Build e pacchetto della sessione 1 [PC, Switch toolchain]
+
+- `run_all` **PASS 11/11** (`test_bench_plan` con i preset 60-62); `config_check` sui tre toml della sessione: PASS.
+- **NRO T** (`build_switch.bat pgogen`, build completa, 755 passi, `-k 0`, nessun errore): `323b6660f597+u44trn`,
+  102.971.589 byte, SHA-256 `30df68ed1b6f582843d8ed92b37c3910f839b818cca742e5505dd31e9aad79b7`, NACP "Theft4-NX U44 - PGO
+  training" / `0.7.0-u44trn`, `BANJO_PGO=generate`, senza LTO.
+- Pacchetto `out/console-runs/u44s1` (`tools/ultimate/run_packages/u44`): PROFILO (toml per la NRO U43 già sulla SD,
+  `switch_profile_stacks = true`, preset U43nohelp), PGO_TRAINING (T e il suo toml: U43base, 720 righe, mixer fuori dal
+  core 3), GIOCARE (U43 a U43nohelp), `LEGGIMI-U44-sessione1.txt`.
+- **Niente di U44 è stato misurato sulla Switch.** Le cause del 30.1 punto 1 sono un'ipotesi da confermare con i campioni
+  del PROFILO.

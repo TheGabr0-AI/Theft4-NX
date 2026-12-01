@@ -1,0 +1,60 @@
+Theft4-NX U44 - SESSIONE 1 di 2 (circa 25 minuti in tutto): un avvio di PROFILO e un avvio di ADDESTRAMENTO PGO.
+Nessuna misura di fps in questa sessione: serve a preparare la U44 vera. Documentazione: docs/switch-port/22-u21-report.md,
+sezione 30 (U44).
+
+PERCHE' QUESTA SESSIONE
+ La U43 era piu' lenta della U42 (~17 contro ~19 fps). I log dicono perche':
+  - il thread di rendering di Renut spende +35-40 % per draw rispetto alla U42 (8,4 -> 11,4 us nello stesso preset), e il
+    gioco aspetta lui (attese sulle fence 15 -> 149 ms al secondo). La causa piu' probabile e' il profilo PGO: era stato
+    fatto sul codice della U38 e non vale piu' per le funzioni del renderer cambiate dal sync;
+  - ~250 shader compilati durante il gioco (U42: ~14), quasi tutti nella fascia a 720 righe;
+  - l'aiuto del thread principale e le attese del kernel nuove non hanno dato nulla (sono tolte) e l'avvio 1 ha avuto blocchi
+    fino a 2,7 s.
+ Per sistemare il renderer servono due cose che solo la console puo' dare: DOVE il thread di rendering passa il tempo
+ (avvio PROFILO, con la NRO U43 gia' sulla SD) e un profilo PGO nuovo (avvio ADDESTRAMENTO, con la NRO nuova).
+ Dopo questa sessione preparo la U44 finale (profilo nuovo + correzioni mirate) e la sessione 2 la confronta con la U42.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u44s1
+NRO T:  theft4-ultimate-u44-pgo-training.nro   nome "Theft4-NX U44 - PGO training"   (solo per l'addestramento)
+        {BYTES_T} byte, SHA-256 {SHA_T}
+        build {STAMP_T}
+La NRO U43 ("Theft4-NX U43 - PGO", theft4-ultimate-u43-pgo.nro) e' quella gia' sulla SD: NON toglierla.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz, PORTATILE. Popolazione originale.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U43-fine  e la cartella  pgo  in  pgo-vecchio  (se ci sono).
+ 2. Copia  ...\u44s1\PGO_TRAINING\theft4-ultimate-u44-pgo-training.nro  in  sdmc:/switch/theft4-ultimate/  e crea il
+    forwarder "Theft4-NX U44 - PGO training" (Title ID nuovo).
+ 3. Copia  ...\u44s1\PROFILO\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+
+===================================================================================================================
+AVVIO 1 - PROFILO (NRO U43 "Theft4-NX U43 - PGO", circa 6 minuti)
+===================================================================================================================
+ 1. Avvia la U43, carica il salvataggio, vai nella STESSA strada delle prove U42/U43 e resta li' 4 minuti: un po' fermo
+    con la telecamera ferma, un po' a piedi tra la gente. Il campionatore delle funzioni e' acceso: va un po' piu' lento,
+    e' normale.
+ 2. Chiudi (HOME, X). SD nel PC: copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u44s1\PROFILO\ ; sulla SD rinomina
+    logs  in  logs-U44-profilo .
+
+===================================================================================================================
+AVVIO 2 - ADDESTRAMENTO PGO (NRO T "Theft4-NX U44 - PGO training", circa 15 minuti)
+===================================================================================================================
+ 1. Copia  ...\u44s1\PGO_TRAINING\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml  (IMPORTANTE: senza questo il
+    profilo esce sporco, come nella U37).
+ 2. Avvia T. Sara' piu' lenta (conta ogni funzione): e' normale. Gioca a FASI, nell'ordine:
+      fase 1, 3 min: a piedi tra la gente (marciapiedi affollati, negozi);
+      fase 2, 5 min: in auto per piu' quartieri, con traffico, anche veloce;
+      fase 3, 3 min: azione (una sparatoria o una fuga dalla polizia), qualche esplosione se capita;
+      fase 4, 3 min: misto: entra in un edificio o in un locale, poi torna in strada; un po' di sera se puoi.
+    Niente menu, niente filmati lunghi. Se l'audio si rompe o il mondo sparisce, annota il minuto e la fase.
+ 3. Esci con HOME (il profilo si salva ogni 2 minuti e quando il gioco perde il fuoco), aspetta 5 secondi, poi X.
+ 4. SD nel PC: copia la cartella  sdmc:/switch/theft4-ultimate/pgo  in  ...\u44s1\  e  logs  in
+    ...\u44s1\PGO_TRAINING\ . Poi rimetti sulla SD il gta4.toml di  ...\u44s1\GIOCARE\  per giocare.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Scrivimi: come e' andato l'addestramento (audio, mondo mancante, crash), e se nella U43 hai visto il lampeggio di insegne
+   e cassonetti.
