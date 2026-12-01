@@ -3759,3 +3759,92 @@ ottimizzazioni del renderer vanno messe **prima** dell'addestramento (GCC scarta
   core 3), GIOCARE (U43 a U43nohelp), `LEGGIMI-U44-sessione1.txt`.
 - **Niente di U44 è stato misurato sulla Switch.** Le cause del 30.1 punto 1 sono un'ipotesi da confermare con i campioni
   del PROFILO.
+
+## 31. U44 finale (2026-12-01): la sessione 1 letta (campioni del thread di render, profilo PGO nuovo, stalli), il lavoro che GTA IV non usa tolto dal thread di render, la risoluzione dinamica senza ricreare target, la NRO col PGO nuovo
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**.
+
+### 31.1 La sessione 1 [SW, `out/console-runs/u44s1` PROFILO e PGO_TRAINING]
+
+**PROFILO** (NRO U43 a U43nohelp, campionatore delle pile a 1 ms; `rex_profile.log`, `renut_001.log`,
+`banjo_profiler.log`; simboli dall'ELF `out/console-runs/u43/elf-B`; `tools/ultimate/run_analysis/thread_samples.py` e `sym_offsets.py`):
+
+- In strada a 15-21 fps: il thread di render di Renut 38-62 ms a frame, la GPU 36-50 ms, ~3.300 draw a frame
+  (~11,5 µs a draw, come la U43). Il gioco aspetta il renderer sulle fence 21-100 ms al secondo.
+- **Dove passa il tempo il thread di render** (campioni "in esecuzione" di 7 intervalli in gioco, 1.148 campioni; tra
+  parentesi la U41 `DIAGNOSI`, 2.220 campioni, stessa misura): `FastDrawLocked` 22,4 % (19,9), `PushFloatConstants`
+  7,7 (7,6), `WholeGeometryTry` 7,4 (10,8), `PagesClean` 4,2 (4,1), `DrawStateLocked` 4,0 (1,0), `Run` 3,9 (7,0),
+  `DeviceForDraw` 3,5 (nuova), `FillTextures` 2,7 (3,7), `BindWholeStreams` 2,4, `RenderStateIdLocked` 2,4 (nuova),
+  `CapturePool::Give` 2,4, `GetHostSurfaceLocked` 2,2 (1,8). La ripartizione è quasi quella della U41: il +35-40 % a draw
+  della U43 è un rallentamento **uniforme**, il segno del profilo PGO perso (le funzioni del renderer cambiate dal sync
+  compilate senza profilo, 30.1 punto 1), più le funzioni nuove dei port (~6 punti).
+- **Le istruzioni calde** (`tools/ultimate/run_analysis/insn_around.py`): le due di `DrawStateLocked` (38 campioni, ~3,3 % del thread) sono due letture
+  della memoria del gioco del test dei triangoli fuori dal buffer dei port 394/448 (`ssasr_oob_triangles`: l'header
+  dell'index buffer e l'ultimo triangolo, due cache miss a ogni draw indicizzato), che in tutta la sessione **non ha
+  tagliato nessun draw** (nessuna riga del suo rapporto). Le altre calde sono cache miss sugli oggetti del renderer (le
+  `CachedStream` in `WholeGeometryTry`/`ProveCopyRange`/`BindWholeStreams`, le catture in `CapturePool::Give`, lo slot
+  dell'anello in `Run`): un oggetto freddo toccato per draw.
+- **Shader**: in questo avvio solo 7 compilazioni (la cache della SD ha imparato le varianti della U43), 0 draw in
+  attesa di una compilazione. Ma la risoluzione dinamica è cambiata **46 volte in ~5 minuti** (540-720, sei altezze) e a
+  ogni passaggio per 720 le pipeline passano alla loro copia col bit 31 di 926 (`sasrt_gpu_one_x`), un'altra variante.
+- **Target ricreati**: un insieme di target che non è né quello della 3D né il precedente va dopo 8 frame
+  (`sasrt_retire_stale_sets`); con sei altezze ogni cambio ne ricreava uno sul thread di render (`deko3d.log`: blocchi
+  di memoria da 5-10 ms l'uno, attese del kernel in `dkMemBlockCreate`/`MapBufferEx` tra i campioni).
+- **Stalli oltre 1 s** (5 dump del watchdog, 1,4-2,3 s ciascuno): in 4 su 5 il thread principale aspetta l'Event
+  0xf80012c8 (impostato ~30 volte in tutta la sessione) dentro `sub_827F13D8`, che è un `RtlEnterCriticalSection`, mentre
+  smonta un albero (`sub_822EAD18`, ricorsiva, un `sub_8218BE78` per nodo: probabilmente il rilascio di oggetti di una
+  zona): **aspetta una sezione critica tenuta da un altro thread per più di un secondo**. Tutti gli altri thread del
+  gioco aspettano; in 3 dump su 5 l'unico che lavora è `uam compile`; il thread di render del gioco (T4 Render) non
+  compare nei dump. Chi tiene la sezione critica **non è identificato**: non è un'attesa di fence del renderer (in quei
+  frame 0-8 ms). Il prossimo passo: il dump che stampa il proprietario (`OwningThread`) di una sezione critica attesa.
+- Negli scatti sotto il secondo (`== during the hitches`): il thread di render del gioco è in `CaptureDelta` e
+  nell'anello verso Renut pieno (la contropressione del thread di render di Renut), il principale nell'attesa dei suoi
+  worker.
+
+**PGO_TRAINING** (NRO T `323b6660f597+u44trn`, U43base, 14 minuti a fasi): uno stream `banjo_pgo_1.stream` (8,8 MB),
+572 file. Fuso con `ultimate/tools/pgo_merge.py` in `ultimate/pgo-inplace` (il profilo U33 di prima spostato, non
+cancellato, in `ultimate/pgo-inplace-pre-u44`) e copiato in **`ultimate/pgo-u44-trn`** (quello che la build usa).
+**Copertura** [PC, `tools/ultimate/run_analysis/pgo_counts.py`: i record `__gcov_.` dell'ELF di T legati agli ident dei .gcda]: 73.860 funzioni
+del renderer, di plume e del backend nel profilo, 23.121 con conteggi; tutte le funzioni calde dei campioni hanno
+conteggi alti (`FastDrawLocked` 246 M, `PushFloatConstants` 296 M, `GatherTargets` 201 M, `RenderStateIdLocked`
+263 M, `DeviceForDraw` 75 M, `CaptureDelta` 113 M, ...; ~22 M draw nell'addestramento). Il codice della U44 è quello
+di T (`323b666`) più le modifiche del 31.2: solo le funzioni toccate lì perdono il profilo (nessuna calda).
+
+### 31.2 Cosa cambia nella U44 [codice, `fa808f3`]
+
+| dove | cosa | perché (31.1) |
+|---|---|---|
+| build | NRO **col profilo nuovo** (`build_switch.bat pgo`, `THEFT4_PGO_DIR=ultimate\pgo-u44-trn`) | il profilo U38 non valeva più per il renderer sincronizzato |
+| `gta4_switch_defaults.toml` | `ssasr_oob_triangles = false` | due cache miss a draw, ~3,3 % del thread di render, nessun taglio in GTA IV |
+| `gta4_switch_defaults.toml` | `sasrt_gpu_one_x = false` | una sola variante di ogni pipeline a ogni altezza (prima: copia a 720 e copia scalata) |
+| `gta4_switch_defaults.toml` | `banjo_renut_dynamic_steps = 1` (540 648 720; docked 972 1044 1080), `banjo_renut_dynamic_up_s = 2.0` | 540 e 648 tengono per sempre i due codici di scala impostabili |
+| `render/surfaces.cpp` | **`t4_drs_keep_sets`** (nuova, accesa): con la risoluzione dinamica attiva e la memoria non bassa, gli insiemi di target dei codici 2, 4, 6 restano come quello della 3D (`sasrt_retire_current_idle_frames`) invece di andare dopo 8 frame | nessun cambio di altezza ricrea più target sul thread di render |
+| `render/textures.cpp`, preset | `t4_vs_barrier_precise` spenta di default; **U44 = U44ref = le chiavi di U42aggressive** (senza la barriera precisa né il resolve di un target pulito come clear) | neutra sul frame nella U43 e un rischio di correttezza: un'immagine che la tabella degli slot non conosce salta una barriera necessaria (le luci esterne la usano per i loro test di profondità) |
+
+Non cambiato: popolazione 1, audio, luci, ombre, effetti; l'aiuto del thread principale (MH1) e le attese del kernel
+(KW1) restano spenti. `run_all` **PASS 11/11** dopo il nuovo snapshot dei default (i cinque cambi sopra);
+`config_check --toml` PASS sui quattro toml della sessione 2.
+
+**Stime** [stima, da confermare nella sessione 2]: il profilo nuovo dovrebbe riportare il thread di render vicino alla
+U42 (8,4-9,9 µs a draw contro 11,3-13,9), cioè ~28-33 ms a frame in strada invece di ~39; il test dei triangoli ~1 ms
+in meno; niente target ricreati ai cambi di altezza. Il frame resta però limitato anche dalla GPU (36-41 ms nella U43 e
+nel PROFILO): 23 fps fissi richiedono anche lavoro sulla GPU (luci locali, ombre), non fatto in questo ciclo.
+
+### 31.3 Non fatto in questo ciclo (e perché)
+
+- Riscritture delle funzioni calde (`FastDrawLocked`, `WholeGeometryTry`, `PushFloatConstants`): ogni funzione cambiata
+  dopo l'addestramento perde il profilo (nella U34 la PGO valeva +22 % su `FastDrawLocked`), e i loro costi sono cache
+  miss su oggetti del renderer, non istruzioni in più: serve un cambio della disposizione dei dati, da addestrare di nuovo.
+- Lo stallo oltre 1 s del thread principale (31.1): il thread principale aspetta una sezione critica durante lo
+  smontaggio di un albero; chi la tiene non è nei dump. Serve il proprietario della sezione critica nel dump del watchdog
+  (una build in più: non in questa, già avviata quando è emerso).
+- GJK, IA, animazioni, priorità, aiuto del thread principale, attese del kernel: fuori da questo ciclo (la richiesta).
+- Lampeggio e linee bianche: la barriera precisa è tolta (era l'unica novità della U43 sulla sincronizzazione della GPU);
+  le linee bianche vanno confermate nella sessione 2 (anche: pioveva?).
+
+### 31.4 Build e pacchetto della sessione 2 [PC, Switch toolchain]
+
+- **NRO F** (`build_switch.bat pgo`, LTO, `THEFT4_PGO_DIR=ultimate\pgo-u44-trn`): `fa808f38c4b4+u44`, 73210053 byte, SHA-256 `1af2210098c8e3aa69bb40f35fd3c52a557a4f08c56a331bc884b78df8bbc72a`, NACP "Theft4-NX U44 - PGO" / `0.7.0-u44`.
+- **NRO N** (`build_switch.bat lto`, stesso commit, senza PGO): `fa808f38c4b4+u44nopgo`, 73312453 byte, SHA-256 `1c8c6862e300d244f6171b6354325aac773f84101db953c1fe506a7f4d5428b6`, NACP "Theft4-NX U44 - senza PGO" / `0.7.0-u44nopgo`.
+- Pacchetto `out/console-runs/u44` (`tools/ultimate/run_packages/u44`: `make_tomls_s2.py`, `assemble_u44s2.py`, `LEGGIMI-U44.template.txt`): AVVIO1-U42 (la NRO U42 a U42aggressive), AVVIO2-U44 (F a U44), AVVIO3-U44-senza-PGO (N a U44, facoltativo), GIOCARE; ogni avvio da 120 s, 6 fasce da 10 + 45 s, stessa strada, popolazione 1. `LEGGIMI-U44.txt` in italiano.
+- **Niente della U44 è stato misurato sulla Switch**: le stime del 31.2 restano stime fino alla sessione 2.

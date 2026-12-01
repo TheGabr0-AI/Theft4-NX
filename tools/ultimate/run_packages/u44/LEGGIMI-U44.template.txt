@@ -1,0 +1,81 @@
+Theft4-NX U44 - SESSIONE 2: la prova della U44 contro la U42 (2 avvii di circa 8 minuti, 1 facoltativo).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 31 (U44); registro:
+docs/switch-port/23-registro-ottimizzazioni.md.
+
+COSA C'E' NELLA U44
+ Dai campioni del thread di render presi nella sessione 1 (avvio PROFILO) e dal profilo PGO nuovo (avvio ADDESTRAMENTO):
+   - PGO NUOVO: la U44 e' compilata col profilo raccolto sulla Switch nella sessione 1, sul codice di adesso. La U43
+     usava il profilo della U38, che non valeva piu' per le funzioni del renderer cambiate dal sync: e' la causa
+     principale del -10 % della U43 (il thread di render +35-40 % a draw).
+   - Il controllo dei triangoli fuori dal buffer (un port di un altro gioco) e' spento: leggeva due volte la memoria del
+     gioco a ogni draw (le due istruzioni piu' calde di DrawStateLocked, ~3 % del thread di render) e in GTA IV non ha mai
+     tagliato niente.
+   - Shader: una sola variante di ogni pipeline a tutte le altezze. Prima ogni pipeline esisteva due volte (720 righe e
+     scalata): ~250 compilazioni nella U43 e la variante generica (piu' lenta) a ogni passaggio per 720.
+   - Risoluzione dinamica su 3 altezze (540, 648, 720) invece di 6, e i render target di ogni altezza tenuti in memoria:
+     nella sessione 1 l'altezza e' cambiata 46 volte in 5 minuti e ogni cambio ricreava i target sul thread di render
+     (blocchi di memoria da 5-10 ms l'uno: scatti). Ora un cambio non crea piu' niente.
+   - La barriera "precisa" della U43 e' tolta: non dava fps e poteva saltare una barriera necessaria (sospettata per le
+     linee bianche e il lampeggio delle luci).
+ Popolazione ORIGINALE, audio invariato, nessun effetto spento. NESSUN numero di fps e' promesso: lo dice questa prova.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u44
+NRO F (quella da provare e da giocare):  theft4-ultimate-u44-pgo.nro   nome "Theft4-NX U44 - PGO"   versione 0.7.0-u44
+        {BYTES_F} byte, SHA-256 {SHA_F}
+        build {STAMP_F}
+[[N]]NRO N (facoltativa, solo per misurare quanto vale il PGO): theft4-ultimate-u44-senza-pgo.nro
+        nome "Theft4-NX U44 - senza PGO"   {BYTES_N} byte, SHA-256 {SHA_N}
+        build {STAMP_N}
+[[/N]]La NRO U42 ("Theft4-NX U42 - PGO", theft4-ultimate-u42-pgo.nro) serve per l'avvio 1: se non e' piu' sulla SD, e'
+in  C:\dev\Theft4-NX-clean\out\console-runs\u42\COPY_TO_SD\switch\theft4-ultimate\ .
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz, PORTATILE. 720p, frame_cap Off, risoluzione dinamica accesa.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U44-sessione1  (se c'e').
+ 2. Copia  ...\u44\COPY_TO_SD\switch\theft4-ultimate\theft4-ultimate-u44-pgo.nro  in  sdmc:/switch/theft4-ultimate/
+    (NON cancellare deko3d_shaders.bin, pipeline_list.bin, la cartella renut, le NRO vecchie) e crea il forwarder
+    "Theft4-NX U44 - PGO" (Title ID nuovo).
+[[N]] 3. (Facoltativo) Copia anche  ...\u44\AVVIO3-U44-senza-PGO\theft4-ultimate-u44-senza-pgo.nro  e crea il forwarder
+    "Theft4-NX U44 - senza PGO".
+[[/N]] 4. Copia  ...\u44\AVVIO1-U42\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+
+In ogni avvio: STESSA strada e stessa inquadratura delle prove U42/U43, telecamera ferma, possibilmente alla stessa ora
+del gioco; NON aprire il menu del gioco, cerca di NON morire. Controller collegati PRIMA di avviare.
+CRONOMETRO: parte quando il caricamento finisce e controlli il personaggio (il gioco riconosce da solo quel momento).
+
+===================================================================================================================
+AVVIO 1 - U42 (il riferimento): circa 8 minuti
+===================================================================================================================
+ 1. Avvia la U42 ("Theft4-NX U42 - PGO"), carica il salvataggio, CRONOMETRO, vai nella strada entro 2:00.
+ 2. Da 2:00 a 7:30 fermo (6 fasce da 55 s, tutte U42aggressive: le misura da solo).
+ 3. A 7:40 chiudi (HOME, X). SD nel PC: copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u44\AVVIO1-U42\  e il file
+    deko3d.log  accanto. Sulla SD rinomina  logs  in  logs-U44-avvio1 .
+
+===================================================================================================================
+AVVIO 2 - U44: circa 8 minuti
+===================================================================================================================
+ 1. Copia  ...\u44\COPY_TO_SD\switch\theft4-ultimate\gta4.toml  sopra quello della SD.
+ 2. Avvia la U44 ("Theft4-NX U44 - PGO"), carica, CRONOMETRO, strada entro 2:00, poi fermo da 2:00 a 7:30.
+    Il primo avvio di una NRO nuova puo' compilare qualche shader nei primi minuti: e' normale.
+ 3. A 7:40 chiudi. SD nel PC: copia  logs  in  ...\u44\AVVIO2-U44\  e  deko3d.log  accanto; sulla SD rinomina  logs  in
+    logs-U44-avvio2 .
+ Annota (come per la U42): fps percepiti, scatti, audio, difetti grafici: le LINEE BIANCHE che scendono dall'alto (ci
+ sono ancora? piove nel gioco in quel momento? la pioggia di GTA IV sono righe bianche che cadono), il lampeggio di
+ insegne, cassonetti, ombre e lampioni.
+[[N]]
+===================================================================================================================
+AVVIO 3 - U44 senza PGO (FACOLTATIVO): circa 8 minuti
+===================================================================================================================
+ Misura quanto vale il profilo PGO nuovo (stesso codice della U44, compilato senza profilo). Gli fps di questa NRO NON
+ sono quelli da giocare.
+ 1. Copia  ...\u44\AVVIO3-U44-senza-PGO\gta4.toml  sopra quello della SD.
+ 2. Avvia "Theft4-NX U44 - senza PGO", come l'avvio 2 (strada entro 2:00, fermo da 2:00 a 7:30, chiudi a 7:40).
+ 3. SD nel PC: copia  logs  in  ...\u44\AVVIO3-U44-senza-PGO\  e  deko3d.log  accanto.
+[[/N]]
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Per giocare: copia  ...\u44\GIOCARE\gta4.toml  sopra quello della SD e usa "Theft4-NX U44 - PGO".
+ - Scrivimi: fps percepiti U42 contro U44, scatti, audio, le linee bianche, il lampeggio, crash.
