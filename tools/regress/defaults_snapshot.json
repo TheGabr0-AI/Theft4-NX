@@ -1,5 +1,5 @@
 {
- "tree": "WORKTREE of ad06c10",
+ "tree": "WORKTREE of ffaa3ac",
  "cvars": {
   "allow_game_relative_writes": {
    "type": "bool",
@@ -8311,6 +8311,11 @@
    "value": "-1",
    "source": "cpp"
   },
+  "t4_drs_game_frames_only": {
+   "type": "bool",
+   "value": "true",
+   "source": "cpp"
+  },
   "t4_drs_keep_sets": {
    "type": "bool",
    "value": "true",
@@ -8334,6 +8339,11 @@
   "t4_main_helps_jobs": {
    "type": "bool",
    "value": "false",
+   "source": "cpp"
+  },
+  "t4_marked_tail_compare": {
+   "type": "bool",
+   "value": "true",
    "source": "cpp"
   },
   "t4_menu_open_after_s": {

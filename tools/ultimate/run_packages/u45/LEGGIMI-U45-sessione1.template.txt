@@ -1,0 +1,62 @@
+Theft4-NX U45 - SESSIONE 1 di 2: l'addestramento PGO della U45 (un avvio di circa 20 minuti) e la cache shader.
+Nessuna misura di fps in questa sessione: serve a preparare la U45 vera (sessione 2). Documentazione:
+docs/switch-port/22-u21-report.md, sezione 32 (U45); registro: docs/switch-port/23-registro-ottimizzazioni.md.
+
+PERCHE' QUESTA SESSIONE
+ La sessione 2 della U44 ha mostrato:
+  - U44 PGO ~20 fps in strada (U42 ~19,5), U44 senza PGO ~15 fps: il profilo PGO vale circa +30 %.
+  - I BLOCCHI di 1-8 secondi (3:20, 3:40, 4:30) hanno una causa precisa, trovata nei log: il compilatore degli shader
+    riceveva la priorita' del thread che prepara le pipeline e girava per ~13 s a compilazione sul core 3; li' il thread
+    dei percorsi del gioco (stessa priorita', solo core 3) non poteva girare mentre teneva un lock che l'audio e il thread
+    principale aspettano. La U45 lo corregge (il compilatore non prende piu' quella priorita').
+  - Un'ottimizzazione del renderer arrivata con il sync (i "delta marcati": il thread di render del gioco confronta solo
+    lo stato cambiato invece di tutti i 12,7 KB del device a ogni draw) si spegneva da sola entro un minuto in OGNI avvio
+    U43/U44, per due campi di GTA IV (viewport, shader) che nessuno segnava. La U45 li confronta sempre: resta accesa.
+ Queste correzioni cambiano il codice: il profilo PGO va rifatto sul codice nuovo, e questa volta su una sessione di
+ gioco VERA (a piedi, in auto, combattimento, interni, strada trafficata), non solo la strada ferma.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u45s1
+NRO T:  theft4-ultimate-u45-pgo-training.nro   nome "Theft4-NX U45 - PGO training"   (solo per l'addestramento)
+        {BYTES_T} byte, SHA-256 {SHA_T}
+        build {STAMP_T}
+E' una NRO "strumentata": va piu' lenta della U44 (normale) e scrive il profilo nella cartella pgo della SD.
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz, PORTATILE. Popolazione originale.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U44-sessione2  e la cartella  pgo  in  pgo-U44  (se ci
+    sono).
+ 2. CACHE SHADER (per la beta pubblica: chi installa da zero non dovra' compilare gli shader giocando). COPIA (non
+    spostare: sulla SD devono restare) questi file da sdmc:/switch/theft4-ultimate/ in  ...\u45s1\CACHE_SD\ :
+      deko3d_shaders.bin   deko3d_shaders.bin.idx   pipeline_list.bin   deko3d_variants.txt
+ 3. Copia  ...\u45s1\PGO_TRAINING\theft4-ultimate-u45-pgo-training.nro  in  sdmc:/switch/theft4-ultimate/  e crea il
+    forwarder "Theft4-NX U45 - PGO training" (Title ID nuovo). NON cancellare le NRO vecchie ne' la cache.
+ 4. Copia  ...\u45s1\PGO_TRAINING\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+
+===================================================================================================================
+AVVIO UNICO - ADDESTRAMENTO (NRO "Theft4-NX U45 - PGO training"), circa 20 minuti
+===================================================================================================================
+ Controller collegati PRIMA di avviare. Cronometro dal momento in cui controlli il personaggio. Gioca normalmente:
+ il profilo deve somigliare a una vera partita. Cerca di non morire (se succede, continua pure).
+ 1. ( 0:00 - 5:00) A PIEDI: vai nella solita strada delle prove e cammina tra la gente, muovendo la telecamera.
+ 2. ( 5:00 - 11:00) IN AUTO: prendi un'auto e guida per 6 minuti in strade trafficate, quartieri diversi, anche veloce;
+    qualche urto va bene.
+ 3. (11:00 - 14:00) COMBATTIMENTO: scendi, spara (arma in mano, qualche colpo), prendi 1-2 stelle e scappa dalla
+    polizia a piedi o in auto.
+ 4. (14:00 - 16:00) INTERNI: entra in un edificio/negozio/rifugio, gira un po', poi esci.
+ 5. (16:00 - 19:00) STRADA: torna nella solita strada e resta FERMO con la telecamera ferma per 3 minuti.
+ 6. Chiudi (HOME, X) e ASPETTA che la console torni al menu: il profilo si scrive alla chiusura.
+ DURANTE IL GIOCO annota: blocchi lunghi (a che minuto), scatti, audio, LINEE BIANCHE (pioveva?), lampeggio di insegne,
+ cassonetti, vetri, OCCHIALI DA SOLE troppo luminosi. FOTOGRAFA I DIFETTI con il tasto Cattura della Switch (2-4 foto:
+ occhiali, insegne, vetri, cassonetti): mi servono per capire quale materiale sbaglia.
+
+===================================================================================================================
+DOPO (con la scheda SD nel PC)
+===================================================================================================================
+ 1. Copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u45s1\PGO_TRAINING\ , il file  deko3d.log  accanto, e la cartella
+    sdmc:/switch/theft4-ultimate/pgo  in  ...\u45s1\PGO_TRAINING\pgo\  (IL PROFILO: senza questa non c'e' U45).
+ 2. Le foto: da sdmc:/Nintendo/Album/... copia quelle di oggi in  ...\u45s1\FOTO\ .
+ 3. Sulla SD rinomina  logs  in  logs-U45-addestramento  e  pgo  in  pgo-U45 .
+ 4. Per giocare nel frattempo: copia  ...\u45s1\GIOCARE\gta4.toml  sopra quello della SD e usa "Theft4-NX U44 - PGO".
+ 5. Scrivimi: blocchi (minuto), scatti, audio, linee bianche, lampeggio, occhiali, crash.

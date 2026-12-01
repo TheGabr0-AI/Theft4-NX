@@ -1061,12 +1061,30 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
                     "targets free above sasrt_memory_low_mb (the 3D's set now times the pixel ratio)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// theft4-nx (U45): see NoteGpuFrameForDynamicResolution.
+REXCVAR_DEFINE_BOOL(t4_drs_game_frames_only, true, "Theft4/U45",
+                    "banjo_renut_dynamic_resolution averages only the GPU frames that carry a new game frame. U44's "
+                    "console run: while the game stalled, Renut's repeated presents (~1 ms of GPU each, 521 in 10 s "
+                    "against 53 game frames) took the average down and the height up to 720 lines, where the GPU then "
+                    "cost 41-43 ms a frame for seconds after the stall. Off: every GPU frame, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   theft4::bench::OnRenderLines(g_resolution_scale.Size(720));  // theft4-nx (U40): the segment's mean 3D height
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
   if (count < 2 || gpu_ms <= 0.0)
     return;
+  // theft4-nx (U45, t4_drs_game_frames_only): a GPU frame with no game frame since the last one (a repeated present
+  // while the game is stopped) says nothing about the 3D's cost.
+  static const bool game_frames_only = REXCVAR_GET(t4_drs_game_frames_only);
+  if (game_frames_only) {
+    static uint64_t last_game_frames = 0;
+    const uint64_t game_frames = frame_stats::GameFrames();
+    if (game_frames == last_game_frames)
+      return;
+    last_game_frames = game_frames;
+  }
   // banjo-nx (2026-10-28): up after banjo_renut_dynamic_up_s in a row of fitting, 1 s by default (the user: "be
   // aggressive"). h9 had 20 s, after a loading screen's light frames took the city's 540 to 720 for 12 s (each change
   // makes a set of targets); the h10 GPU region is what keeps that memory in check now.
