@@ -1,0 +1,58 @@
+Theft4-NX U45 - SESSIONE 2 di 2: la prova della U45 contro la U44 (2 avvii di circa 8 minuti).
+Nessun menu. Documentazione: docs/switch-port/22-u21-report.md, sezione 32 (U45); registro:
+docs/switch-port/23-registro-ottimizzazioni.md.
+
+COSA C'E' NELLA U45
+   - BLOCCHI DI SECONDI: la causa trovata nei log della U44 e' corretta. Il compilatore degli shader prendeva la priorita'
+     del thread che prepara le pipeline e girava ~13 s a compilazione sul core 3, dove il thread dei percorsi del gioco
+     (stessa priorita', solo core 3) restava fermo con in mano un lock che l'audio e il thread principale aspettano.
+     Ora il compilatore resta sotto tutti i thread del gioco quando non aspetta un draw.
+   - Se un blocco dovesse ancora capitare, i log ora dicono CHI tiene il lock (nome del thread).
+   - Renderer: i "delta marcati" (il thread di render del gioco confronta solo lo stato cambiato invece dei 12,7 KB del
+     device a ogni draw) restano accesi per tutta la partita; nella U43/U44 si spegnevano da soli entro un minuto.
+   - Risoluzione dinamica: dopo uno scatto non sale piu' a 720 righe (contava i frame ripetuti durante lo scatto).
+   - PGO rifatto sul codice della U45 con la tua sessione di gioco vera (a piedi, auto, combattimento, interni).
+ Popolazione ORIGINALE, audio invariato, nessun effetto spento. NESSUN numero di fps e' promesso: lo dice questa prova.
+
+Cartella sul PC:  C:\dev\Theft4-NX-clean\out\console-runs\u45
+NRO F (quella da provare e da giocare):  theft4-ultimate-u45-pgo.nro   nome "Theft4-NX U45 - PGO"   versione 0.7.0-u45
+        {BYTES_F} byte, SHA-256 {SHA_F}
+        build {STAMP_F}
+La NRO U44 ("Theft4-NX U44 - PGO", theft4-ultimate-u44-pgo.nro) serve per l'avvio 1: se non e' piu' sulla SD, e' in
+C:\dev\Theft4-NX-clean\out\console-runs\u44\COPY_TO_SD\switch\theft4-ultimate\ .
+Clock standard: CPU 1020, GPU 460.8, memoria 1331.2 MHz, PORTATILE. 720p, frame_cap Off, risoluzione dinamica accesa.
+
+===================================================================================================================
+PRIMA (con la scheda SD nel PC)
+===================================================================================================================
+ 1. In sdmc:/switch/theft4-ultimate/ rinomina  logs  in  logs-U45-prima  (se c'e').
+ 2. Copia  ...\u45\COPY_TO_SD\switch\theft4-ultimate\theft4-ultimate-u45-pgo.nro  in  sdmc:/switch/theft4-ultimate/
+    (NON cancellare deko3d_shaders.bin, pipeline_list.bin, la cartella renut, le NRO vecchie) e crea il forwarder
+    "Theft4-NX U45 - PGO" (Title ID nuovo).
+ 3. Copia  ...\u45\AVVIO1-U44\gta4.toml  sopra  sdmc:/switch/theft4-ultimate/gta4.toml .
+
+In ogni avvio: STESSA strada e stessa inquadratura delle prove U42/U44, telecamera ferma; NON aprire il menu del
+gioco, cerca di NON morire. Controller collegati PRIMA di avviare. CRONOMETRO dal momento in cui controlli il personaggio.
+
+===================================================================================================================
+AVVIO 1 - U44 (il riferimento): circa 8 minuti
+===================================================================================================================
+ 1. Avvia la U44 ("Theft4-NX U44 - PGO"), carica il salvataggio, CRONOMETRO, vai nella strada entro 2:00.
+ 2. Da 2:00 a 7:30 fermo (6 fasce da 55 s: le misura da sola).
+ 3. A 7:40 chiudi (HOME, X). SD nel PC: copia  sdmc:/switch/theft4-ultimate/logs  in  ...\u45\AVVIO1-U44\  e il file
+    deko3d.log  accanto. Sulla SD rinomina  logs  in  logs-U45-avvio1 .
+
+===================================================================================================================
+AVVIO 2 - U45: circa 8 minuti
+===================================================================================================================
+ 1. Copia  ...\u45\COPY_TO_SD\switch\theft4-ultimate\gta4.toml  sopra quello della SD.
+ 2. Avvia la U45 ("Theft4-NX U45 - PGO"), carica, CRONOMETRO, strada entro 2:00, poi fermo da 2:00 a 7:30.
+ 3. A 7:40 chiudi. SD nel PC: copia  logs  in  ...\u45\AVVIO2-U45\  e  deko3d.log  accanto; sulla SD rinomina  logs  in
+    logs-U45-avvio2 .
+ Annota: fps percepiti, BLOCCHI (a che minuto), scatti, audio, linee bianche, lampeggio, occhiali troppo luminosi.
+
+===================================================================================================================
+ALLA FINE
+===================================================================================================================
+ - Per giocare: copia  ...\u45\GIOCARE\gta4.toml  sopra quello della SD e usa "Theft4-NX U45 - PGO".
+ - Scrivimi: fps percepiti U44 contro U45, blocchi, scatti, audio, linee bianche, lampeggio, crash.

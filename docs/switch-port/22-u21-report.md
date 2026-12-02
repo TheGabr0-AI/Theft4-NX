@@ -3848,3 +3848,120 @@ nel PROFILO): 23 fps fissi richiedono anche lavoro sulla GPU (luci locali, ombre
 - **NRO N** (`build_switch.bat lto`, stesso commit, senza PGO): `fa808f38c4b4+u44nopgo`, 73312453 byte, SHA-256 `1c8c6862e300d244f6171b6354325aac773f84101db953c1fe506a7f4d5428b6`, NACP "Theft4-NX U44 - senza PGO" / `0.7.0-u44nopgo`.
 - Pacchetto `out/console-runs/u44` (`tools/ultimate/run_packages/u44`: `make_tomls_s2.py`, `assemble_u44s2.py`, `LEGGIMI-U44.template.txt`): AVVIO1-U42 (la NRO U42 a U42aggressive), AVVIO2-U44 (F a U44), AVVIO3-U44-senza-PGO (N a U44, facoltativo), GIOCARE; ogni avvio da 120 s, 6 fasce da 10 + 45 s, stessa strada, popolazione 1. `LEGGIMI-U44.txt` in italiano.
 - **Niente della U44 è stato misurato sulla Switch**: le stime del 31.2 restano stime fino alla sessione 2.
+
+## 32. U45 (2026-12-02): la sessione 2 della U44 letta (U44 ~20 fps in strada, U42 ~19,5, senza PGO ~15), la causa dei blocchi di 1-8 s trovata e corretta, i delta marcati del renderer tenuti per tutta la partita, il proprietario dei lock nei dump, l'addestramento PGO su una partita vera
+
+Etichette: **[SW]** console, **[PC]**, **[codice]**, **[stima]**.
+
+### 32.1 La sessione 2 della U44 [SW, `out/console-runs/u44`]
+
+Tre avvii, stessa strada, 6 fasce da 45 s da 120 s (`t4_bench.csv`), clock standard, popolazione 1:
+
+| avvio | fps per fascia | media | GPU | render thread | note |
+|---|---|---|---|---|---|
+| AVVIO1 U42 (U42aggressive) | 19,88 19,59 19,55 19,28 19,43 19,34 | **19,51** | 33,2-34,0 ms | 31,8-34,2 ms | 0 stalli; 1 compilazione |
+| AVVIO2 U44 F (U44) | 20,45 **8,10** **12,12** 19,10 20,10 19,36 | 19,97 nelle fasce 1, 5, 6 | 31,6-33,7 ms | 30,2-32,9 ms | **16 stalli** (fino a 7.886 ms), 20 compilazioni da 13,4 s in media |
+| AVVIO3 U44 N (senza PGO) | 16,40 15,01 14,57 15,26 15,43 (5 fasce) | **15,33** | 40,6-48,8 ms | 49,3-54,1 ms | 0 stalli; 3 compilazioni |
+
+- **Il PGO nuovo vale**: F contro N +30 % di fps; il thread di render di Renut 30-32 contro 49-54 ms a frame. (N girava a
+  621-720 righe: la risoluzione dinamica, che guarda anche la CPU, saliva perché il frame era della CPU; la GPU più
+  alta di N è anche per questo.)
+- **F contro U42: +2,4 % nelle fasce senza stalli** (19,97 contro 19,51), con il p50 47,9-50,7 contro 49,7-51,4 ms.
+- **Dove va la CPU** (fascia 1 di F, % di un core): main 62,8, render di Renut 57,6, render di GTA IV 55,2, mixer 47,5,
+  3 task worker 55,7, RageAudio 21,0, animazioni 17,2, XMA 6,7, uam 6,5, AudioUpd 5,9; i core 94,3 / 94,4 / 93,9 /
+  99,7 % occupati. **La CPU è satura su tutti e quattro i core**: il frame (49 ms) non è limitato da un thread solo né
+  dalla GPU (33 ms), ma dal lavoro totale; il thread principale aspetta i worker ~40 % del frame (sessione 1).
+
+**I blocchi di 1-8 s della U44** (3:20, 3:40, 4:30 dell'utente; 16 dump del watchdog in `banjo_profiler.log`, i nomi
+dall'ELF `elf-F` con `tools/ultimate/run_analysis/sym_offsets.py`): in ogni dump
+- il thread principale (Main XThread) aspetta il semaforo 0xf8000fe8, rilasciato una volta a frame dal thread
+  dell'aggiornamento audio (AudioUpd);
+- AudioUpd (da `sub_8229FC10`) e il thread dei percorsi T4 Path (da `sub_82639D00`) aspettano la stessa sezione critica
+  globale **0x82C8E1F0** (l'Event 0xf800129c; `sub_827F13D8` è il lock con scope; 11 funzioni la prendono, in due
+  gruppi: 0x8229F-0x822A2 e 0x82639-0x8263A); T4 Path risulta svegliato ("set AFTER the wait began") ma non gira per
+  6 s;
+- in quel momento lavorano solo il mixer, RageAudio e **`uam compile`** (438-448 ms di CPU ogni 2 s, in
+  `nv50_ir::PostRADualIssue`), e il thread di render di GTA IV è a 0 % (la GPU 1-4 ms a frame).
+La causa: **`Deko3DDevice::compile` prestava la priorità di chi aspetta al thread di uam anche quando aspettava il
+worker delle pipeline (0x3B, un thread che non disegna)**. Con la U44 (`sasrt_gpu_one_x = false`) servivano varianti
+nuove che la cache della SD non aveva: 20 compilazioni "blocking (prebuild waits)" da 13,4 s in media (il core 3 è
+pieno del mixer), ciascuna a 0x3B sul core 3. T4 Path è 0x3B e **solo sul core 3** (`t4_core_path_server = 2`); Horizon
+non alterna i thread di pari priorità: finché uam compila, T4 Path non gira, e con lui la sezione critica che AudioUpd
+aspetta, e il thread principale che aspetta AudioUpd. La U42 (1 compilazione) e la N (3, dopo che la F aveva riempito la
+cache) non ne hanno. Gli scatti di 100-480 ms scendendo in strada (frame 2412-3426) cadono sulla compilazione delle
+23:01:28 (stesso meccanismo, più breve) e sul cambio dei delta marcati (sotto).
+
+**I delta marcati spenti in ogni avvio U43-U44**: il sync ha portato `ssasr_renut_host50` #2 (il thread di render del
+gioco confronta solo i pezzi del device che i setter o i tag sporchi nominano, invece di tutti i 40 pezzi letti a ogni
+draw). Il controllo a campione lo spegne alla prima modifica non marcata, e in **tutti** gli avvii U43, U44 e
+nell'addestramento U44 è successo entro un minuto, sempre sui pezzi **0x3140** (il viewport, che GTA IV scrive in
+linea) o **0x3180** (scissor, shader, predication). Da lì il confronto di tutto il device a ogni draw
+(`Lines64DifferMask` 8,9 % del thread di render di GTA IV nella sessione 1, più parte di `CaptureDelta` 7,7 %).
+
+**La risoluzione dinamica dopo uno stallo**: mentre il gioco è fermo Renut presenta frame ripetuti da ~1 ms di GPU
+(521 in 10 s contro 53 frame del gioco); la media scende, l'altezza sale a 720 righe, e quando il gioco riparte la GPU
+costa 41-43 ms per qualche secondo (23:04:41-23:05:18).
+
+**Glitch**: l'utente li vede meno, ma restano su insegne, cassonetti, vetri, occhiali da sole (troppo luminosi). La
+pista R13 (le occlusion query di D3D non eseguite) è **esclusa [codice]**: nel codice ricompilato di GTA IV non c'è
+nessun pacchetto `EVENT_WRITE_ZPD` (ci sono `EVENT_WRITE`, `EVENT_WRITE_SHD`, `WAIT_REG_MEM`). I materiali colpiti
+hanno in comune riflessi e speculare (la mappa di riflessione che GTA IV rende a ogni frame): da verificare con le foto
+della sessione 1 della U45; nessuna modifica alla cieca.
+
+### 32.2 Cosa cambia nella U45 [codice]
+
+| dove | cosa | perché (32.1) |
+|---|---|---|
+| `plume_deko3d.cpp` | `Deko3DDevice::compile` presta la priorità solo quando aspetta un thread che disegna | i blocchi di 1-8 s: uam resta a 0x3E (sotto tutti i thread del gioco) quando aspetta il worker delle pipeline |
+| `wait_registry`, `xobject.cpp`, `stall_watch_switch.cpp` | ogni attesa registra l'indirizzo guest dell'oggetto e il KTHREAD di chi aspetta; il dump stampa, per un Event dentro una `RTL_CRITICAL_SECTION`, lock count, ricorsione e **il proprietario per nome** | il proprietario che i dump della U44 non sapevano nominare (la richiesta dell'utente) |
+| `queued.cpp`, `t4_marked_tail_compare` (accesa) | i delta marcati confrontano sempre i pezzi 0x3140 e 0x3180 | restano accesi per tutta la partita; se un terzo pezzo non marcato salta fuori, il controllo a campione torna al confronto completo di oggi |
+| `surfaces.cpp`, `frame_stats` (`t4_drs_game_frames_only`, accesa) | la risoluzione dinamica conta solo i frame della GPU con un frame nuovo del gioco | niente 720 righe dopo uno stallo |
+| build | il profilo PGO rifatto sul codice della U45 su una partita vera (sessione 1: a piedi, auto, combattimento, interni, strada ferma) | il profilo U44 era di 14 minuti nella strada; le funzioni dei delta marcati non avevano conteggi |
+
+### 32.3 La sessione 1 della U45 [PC, Switch toolchain; da fare sulla console]
+
+- **NRO T** (`build_switch.bat pgogen`, senza LTO, strumentata): `ffaa3ac7ad62+u45trn`, 102,979,781 byte,
+  SHA-256 `6a1b014269704acbbef2798aaaff15133b23d89af2029111186cafa3d953aa4a`, NACP "Theft4-NX U45 - PGO training" / `0.7.0-u45trn`; cache delle shader
+  `uam110-sw8-bnx4 1d6f7737741daedb` (quella della U44: la cache della SD resta valida).
+- Pacchetto `out/console-runs/u45s1` (`tools/ultimate/run_packages/u45`: `make_tomls_s1.py`, `assemble_u45s1.py`,
+  `LEGGIMI-U45-sessione1.template.txt`): un avvio di ~20 minuti a fasi (a piedi 5, in auto 6, combattimento 3, interni
+  2, strada ferma 3), al preset U44 con il mixer al core della base; la copia della cache shader della SD in
+  `CACHE_SD` (per una cache già pronta nella beta) e le foto dei glitch in `FOTO`.
+- Dopo la sessione: `ultimate/pgo-inplace` (il profilo U44) rinominato `pgo-inplace-u44`, lo stream fuso in un
+  `pgo-inplace` nuovo (`ultimate/tools/pgo_merge.py --gen-build`), copiato in `ultimate/pgo-u45-trn`; la NRO F con
+  `THEFT4_PGO_DIR` lì; sessione 2: U44 contro U45 nella stessa strada (`make_tomls_s2.py`, `assemble_u45s2.py`,
+  `LEGGIMI-U45.template.txt`).
+- `t4_drs_game_frames_only` è entrata dopo la NRO T (`93e5710`): una volta a frame, nessun peso per il PGO.
+- La compilazione dei due oggetti cambiati è stata provata per la Switch; `run_all` PASS 11/11.
+
+### 32.4 Il disco C (2026-12-02)
+
+Prima: C 227,3 GB occupati, 10,1 GB liberi. Archivio ordinato in **`D:\Archivio-C`** (robocopy `/E /COPY:DAT`, i log in
+`D:\Archivio-C\_logs`), ogni file confrontato con SHA-256 (originale contro copia riletta da D) prima di toccare C:
+
+| cosa | dimensione | verifica | su C |
+|---|---|---|---|
+| `C:\Backup Switch` (emuMMC) → `D:\Archivio-C\Backup Switch` | 29,72 GB, 4.206 file | identici, 0 problemi | **originale ancora su C**: lo strumento blocca la cancellazione di una cartella della radice di C; da cancellare a mano |
+| `C:\dev\Theft4` (repository vecchio, con `eu-private`) → `D:\Archivio-C\dev\Theft4` | 8,31 GB, 172.586 file | identici, 0 problemi | sostituito da una **giunzione** `C:\dev\Theft4` → D (i percorsi di `renut_switch_shaders.ps1` e `build_variants.sh` funzionano ancora) |
+| `Downloads\StarCraft64-NX-v1.5-personal`, `Downloads\gameloft` → `D:\Archivio-C\Downloads` | 1,84 + 1,16 GB | identici, 0 problemi | originali nel **Cestino** |
+| `AppData\Local\Temp`: 81 cartelle estratte dal Visual Studio Installer (una ogni 3 ore da ottobre) e `aw4aehul` (i pacchetti temporanei dell'installazione del 16-17 novembre) | ~10,8 GB | — (inutili: copie temporanee dell'installer; la più recente lasciata) | nel **Cestino** |
+
+Dopo: C 19,7 GB liberi (+9,6 GB). Il Cestino (~13,8 GB) **non è stato svuotato**: svuotandolo, C arriva a ~33 GB liberi;
+cancellando `C:\Backup Switch` (già verificato su D) a ~63 GB. Non toccati: `C:\dev\Theft4-NX-clean`, `C:\dev\refs`
+(cloni di riferimento, citati dagli strumenti), il disco di WSL (14,9 GB), le cache di Edge e dei driver, `Program
+Files`, i profili PGO, le cache shader, i log e le build.
+
+### 32.5 Non fatto in questo ciclo, e le stime
+
+- **Niente della U45 è stato misurato sulla Switch.** [stima] I blocchi di 1-8 s non dovrebbero più esserci (la causa
+  è nel codice e nei log); i delta marcati tolgono la maggior parte di `Lines64DifferMask` (8,9 %) e una parte di
+  `CaptureDelta` dal thread di render del gioco, ~2-4 ms di CPU a frame su core saturi: **+2-4 % di fps** [stima]; il
+  profilo nuovo, su una partita vera, qualche punto in più [stima, non misurabile prima della sessione 2]. Con la
+  media della U44 a ~20 fps nella strada, **23 fps fissi non sono attesi da questa build**: la CPU è satura su tutti e
+  quattro i core e nessuna funzione singola pesa più di qualche %.
+- Le leve più grandi che restano, per il ciclo dopo: l'audio (~82 % di un core in tutto, il mixer 47,5 %: le parti
+  native sono già NEON), il thread di render di Renut (57,6 %, profilo piatto: la funzione più calda 2,2 %), i target
+  della risoluzione dinamica creati in partita (7-76 ms l'uno, una volta 242 ms, sul thread di render: da creare in
+  anticipo), una cache shader pronta per chi installa da zero.
+- I glitch (insegne, cassonetti, vetri, occhiali troppo luminosi): nessuna modifica alla cieca; R13 escluso; le foto
+  della sessione 1 dicono quale materiale sbaglia.
